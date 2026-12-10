@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — optional semantic `KnowledgeIndex` over a `MemoryStore`
+
+### Added
+
+- **`EngramIndex` and `ingest_catalog`** (`cogno_engram.knowledge_index`), exported from the
+  package root. An opt-in semantic topic index: `ingest_catalog` embeds each topic of a
+  catalog once and writes it to a `MemoryStore` scope (stamped `product_doc`), and
+  `EngramIndex.search(query, k)` ranks topics by embedding similarity and returns their names.
+  The adapter is decoupled from any particular catalog — it consumes any object exposing
+  `topics()` with entries that carry `name`/`title`/`summary` — and from any embedder with an
+  awaitable `embed(text) -> list[float]`. Topic names round-trip through the `name: title`
+  content prefix. Zero new runtime dependencies; a host wires it in only when it wants
+  embedding-based topic resolution instead of a pure lexical index.
+
 ## 0.1.2 — 2026-11-06 — release to PyPI of the changes below
 
 Publishes every «Unreleased» entry below, merged since 0.1.1. No change of its own.

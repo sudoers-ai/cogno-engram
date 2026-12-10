@@ -8,6 +8,7 @@ from cogno_engram.adapters.in_memory import (
     InMemoryStore,
 )
 from cogno_engram.graph_context import format_graph_context, ingest_entities
+from cogno_engram.knowledge_index import EngramIndex, ingest_catalog
 from cogno_engram.reranker import RerankConfig, recency_score, rerank
 from cogno_engram.ports import (
     ConversationBuffer,
@@ -93,4 +94,6 @@ __all__ = [
     # consolidation + maintenance + reranking + graph helpers
     "hypnos", "maintenance", "rerank", "RerankConfig", "recency_score",
     "ingest_entities", "format_graph_context",
+    # optional semantic KnowledgeIndex over a MemoryStore (see knowledge_index.py)
+    "EngramIndex", "ingest_catalog",
 ]

@@ -117,9 +117,16 @@ _SQL = ("SELECT n.id FROM knowledge_nodes n WHERE n.scope = %s AND n.embedding I
 
 
 async def _plain(conn, scope: str) -> "list[int]":
-    """The query WITHOUT the iterative scan — the world before the fix."""
-    cur = await conn.execute(_SQL, (scope, _lit(QUERY), LIMIT))
-    return [r["id"] for r in await cur.fetchall()]
+    """The query WITHOUT the iterative scan — the world before the fix.
+
+    The scan is turned OFF explicitly (``SET LOCAL`` inside a transaction) rather than left to
+    the server default, which varies by image: ``pgvector/pgvector:pg16`` floats, and a drifted
+    digest ships a non-``off`` default. Mirrors ``_exact``, which likewise pins its own GUC.
+    """
+    async with conn.transaction():
+        await conn.execute("SET LOCAL hnsw.iterative_scan = off")
+        cur = await conn.execute(_SQL, (scope, _lit(QUERY), LIMIT))
+        return [r["id"] for r in await cur.fetchall()]
 
 
 async def _exact(conn, scope: str) -> "list[int]":
@@ -213,6 +220,9 @@ async def test_the_MEMORY_search_returns_its_rows_in_the_SAME_crowded_shape(worl
 
 
 async def test_the_setting_lives_ONLY_for_its_transaction(world):
+    # Start from a SESSION-level `off` (no LOCAL) so the pre-transaction value is OURS and
+    # differs from the in-transaction one, for any server default the CI image happens to ship.
+    await world.execute("SET hnsw.iterative_scan = off")
     async with world.transaction():
         await world.execute(HNSW_ITERATIVE_SCAN, (str(HNSW_MAX_SCAN_TUPLES),))
         inside = await (await world.execute("SHOW hnsw.iterative_scan")).fetchone()
@@ -220,4 +230,6 @@ async def test_the_setting_lives_ONLY_for_its_transaction(world):
     after = await (await world.execute("SHOW hnsw.iterative_scan")).fetchone()
     assert inside["hnsw.iterative_scan"] == "strict_order"
     assert tuples["hnsw.max_scan_tuples"] == str(HNSW_MAX_SCAN_TUPLES)
+    # The SET LOCAL must not outlive its transaction: a later statement on the same (pooled)
+    # session falls back to the session value set above, not the transaction's strict_order.
     assert after["hnsw.iterative_scan"] == "off", "a pooled connection must return clean"

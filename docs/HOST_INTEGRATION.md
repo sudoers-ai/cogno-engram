@@ -74,6 +74,22 @@ await hypnos.periodic_consolidate(store, backend, scope=scope, session_id=sessio
 await hypnos.consolidate_session(store, backend, session=session, kg=kg, embedder=embedder)
 ```
 
+A host that keeps ONE long-lived session per contact re-reads the whole thread on every idle
+pass. To bound that read to what is NEW without losing the whole-conversation summary, pass:
+
+```python
+await hypnos.consolidate_session(
+    store, backend, session=session, kg=kg, embedder=embedder,
+    since=session.started_at,     # keep only turns at/after this instant (None = no cut, whole history)
+    prior_summary=prior_summary,  # the summary of the turns BEFORE `since`, so the model can revise it
+    known=recent_memory_contents) # what the host already holds, so it is not re-extracted
+```
+
+`since` narrows ONLY what the LLM reads and extracts — the host's `close_session` still stamps
+`consolidated_at` on every turn up to `ended_at`, so erasure/idle bookkeeping is untouched. An
+undateable turn is always kept. `prior_summary` and `known` add the only new bytes a model reads;
+with both empty the prompt is byte-for-byte the historical one.
+
 ## Edge curation — the host owns the verdict
 
 A graph edge becomes a sentence the agent states about a person **as if it knew**. So the host

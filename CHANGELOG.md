@@ -4,6 +4,18 @@
 
 ### Added
 
+- **Incremental Tier-3 consolidation** (`hypnos.consolidate_session`): new keyword-only
+  `since` / `prior_summary` / `known`. `since` keeps only turns at or after that instant
+  (`None` = NO cut, the whole history as a non-incremental pass; an undateable turn is always
+  kept), so a host with one long-lived session per contact can consolidate just the NEW turns
+  instead of re-reading the whole thread each pass. `prior_summary` is rendered into the prompt so
+  the model revises it to keep covering the whole conversation (the saved summary is never shrunk
+  to a burst-only or empty stats line — a quiet re-pick or a garbled generation keeps it); `known`
+  lists what the host already holds so it is not re-extracted. `prior_summary`/`known` add the
+  only new bytes a model reads — with both empty the final prompt is byte-for-byte the historical
+  one. `since` narrows only what the LLM reads; feedback pruning reads the whole session (a late
+  dislike still prunes); `consolidated_at` stamping and session close are unchanged.
+
 - **`EngramIndex` and `ingest_catalog`** (`cogno_engram.knowledge_index`), exported from the
   package root. An opt-in semantic topic index: `ingest_catalog` embeds each topic of a
   catalog once and writes it to a `MemoryStore` scope (stamped `product_doc`), and

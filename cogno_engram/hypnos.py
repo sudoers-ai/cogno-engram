@@ -30,6 +30,7 @@ import inspect
 import json
 import logging
 from collections.abc import Sequence
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 
 from cogno_engram.ports import KnowledgeGraph, MemoryStore
@@ -91,6 +92,37 @@ identifiers (those must come from live data, never from a recap).
 Respond with the JSON object only."""
 
 DEFAULT_FINAL_PROMPT = "Analyse this complete conversation ({turn_count} turns):\n\n{transcript}"
+
+#: Used in place of the final prompt when a PRIOR SUMMARY is present: the turns shown are only the
+#: NEW ones since that summary, so the framing says so rather than claiming a complete transcript.
+#: With only `known` (a first pass that has no prior summary yet) the turns ARE the whole
+#: conversation so far, so the historical "complete conversation" line stands unchanged.
+DEFAULT_INCREMENTAL_PROMPT = "Analyse these {turn_count} new turns:\n\n{transcript}"
+
+# ── Incremental Tier-3 preamble (opt-in) ──────────────────────────────────────
+# These two blocks are the ONLY new bytes a model reads when Tier 3 runs incrementally
+# (`since` + `prior_summary`/`known`). They render ONLY when the caller passes a non-empty
+# `prior_summary` or `known`; with both absent the final prompt is byte-for-byte the historical
+# one, so existing prompt digests hold and nothing changes until a host opts in. Keep them
+# MINIMAL: a prompt does not grow by a byte without a deliberate change.
+DEFAULT_PRIOR_SUMMARY_PREAMBLE = (
+    "Summary of this conversation so far:\n{prior_summary}\n\n"
+    "Below are only the turns SINCE that summary. In \"summary\", revise it to still cover the "
+    "whole conversation, keeping anything still open; extract only NEW memories.\n\n"
+)
+DEFAULT_KNOWN_PREAMBLE = (
+    "Already recorded (do not repeat these unless the new turns change them):\n{known}\n\n"
+)
+
+#: A ``known`` item is capped here before it renders as a ``- `` bullet, so one item cannot crowd
+#: out the turns the pass is actually about.
+_KNOWN_ITEM_MAX = 300
+
+
+def _known_line(item: str) -> str:
+    """One ``known`` item, safe to render as a ``- `` bullet: whitespace collapsed to single
+    spaces (a multi-line item cannot break the list or imitate a header) and length capped."""
+    return " ".join(item.split())[:_KNOWN_ITEM_MAX]
 
 DEFAULT_RELATION_SYSTEM = """You extract a knowledge graph from a conversation. \
 Return ONLY JSON:
@@ -475,34 +507,79 @@ async def consolidate_session(
     system: str = DEFAULT_FINAL_SYSTEM,
     prompt: str = DEFAULT_FINAL_PROMPT,
     confidence: float = DEFAULT_CONFIDENCE["goal_abandoned"],   # 0.85
+    since: Optional[datetime] = None,
+    prior_summary: str = "",
+    known: Sequence[str] = (),
 ) -> SessionSummary:
     """Tier 3 — holistic consolidation at session close/idle.
 
-    Loads all turns (dropping disliked ones), runs a holistic LLM pass, writes a
+    Loads the turns of a session (dropping disliked ones), runs a holistic LLM pass, writes a
     summary to the session, and prunes KG edges asserted by this session when any
     turn was disliked (feedback-driven cleanup). ``kg_scope`` mirrors Tier 2:
     when the graph lives at a broader scope than the session (host keeps it per
     tenant), pass it so the feedback pruning hits the edges Tier 2 actually
     wrote; default is ``session.scope``.
+
+    **Incremental read (``since`` / ``prior_summary`` / ``known``).** A host that keeps ONE
+    long-lived session per contact re-reads the whole thread on every idle pass; these three
+    bound that read to what is NEW without losing the whole-conversation summary:
+
+      * ``since`` — keep only turns with ``created_at`` at or after this instant (an UNDATEABLE
+        turn is KEPT: a turn we cannot place is never silently dropped from the pass). ``None``
+        means NO cut — the whole history is read, exactly as a non-incremental pass does.
+      * ``prior_summary`` — the summary of the turns BEFORE ``since`` (what the host saved on the
+        previous pass). Rendered into the prompt so the model can revise it to still cover the
+        whole conversation, not just the new turns.
+      * ``known`` — recent memory contents the host already holds, so the model does not
+        re-extract them.
+
+    ``prior_summary`` and ``known`` add the only new bytes a model reads here; with both empty
+    the prompt is byte-for-byte the historical one.
     """
-    turns = await store.load_turns(session.id, scope=session.scope)   # isolate to this session's scope
+    all_turns = await store.load_turns(session.id, scope=session.scope)   # isolate to this session's scope
+    # ``since`` narrows ONLY what the LLM reads and extracts: an undateable turn is KEPT (never
+    # silently dropped from the pass) and a dated one is kept when it is at or after the cut.
+    # ``None`` means NO cut — the whole history, exactly as a non-incremental pass. The host's
+    # `close_session` still stamps `consolidated_at` on every turn up to `ended_at`, so the
+    # erasure/idle bookkeeping is untouched by this filter.
+    turns = (all_turns if since is None
+             else [t for t in all_turns if t.created_at is None or t.created_at >= since])
     active = [t for t in turns if t.feedback != -1]
-    disliked = len(turns) - len(active)
+    # Feedback pruning reads the WHOLE session, not just the cut: a 👎 given LATER to a reply from
+    # an already-consolidated burst must still prune the edges that burst asserted, even though the
+    # disliked turn is no longer in the incremental window.
+    disliked = sum(1 for t in all_turns if t.feedback == -1)
 
     mems: list[MemoryRecord] = []
     narrative = ""
     if active:
-        text = await _generate(backend, system,
-                               prompt.format(turn_count=len(active), transcript=_transcript(active)))
+        preamble = ""
+        if prior_summary.strip():
+            preamble += DEFAULT_PRIOR_SUMMARY_PREAMBLE.format(prior_summary=prior_summary.strip())
+        known_items = [_known_line(k) for k in known if k and k.strip()]
+        if known_items:
+            preamble += DEFAULT_KNOWN_PREAMBLE.format(
+                known="\n".join(f"- {k}" for k in known_items))
+        body = prompt
+        if prior_summary.strip() and prompt is DEFAULT_FINAL_PROMPT:
+            # Only a PRIOR SUMMARY makes the turns "new" (new SINCE that summary). With just
+            # `known` and no prior summary — a first pass included — the turns are the whole
+            # conversation so far, so the historical "complete conversation" line stands.
+            body = DEFAULT_INCREMENTAL_PROMPT
+        text = await _generate(backend, system, preamble + body.format(
+            turn_count=len(active), transcript=_transcript(active)))
         mems = _parse_memories(text, session.scope, confidence, _sole_voice(active))
         narrative = _parse_narrative(text)
         await _embed_and_save(store, mems, embedder)
 
-    # The narrative recap (same LLM call) is what a host can inject as EARLIER CONTEXT on the
-    # next session; the stats line is the fallback when the model omitted/garbled it.
+    # The narrative recap (same LLM call) is what a host can inject as EARLIER CONTEXT on the next
+    # session. When the model omits/garbles the summary, the saved summary falls back to the PRIOR
+    # one — a whole-conversation summary is NEVER shrunk to a burst-only or empty stats line — and
+    # only to the stats line when there is no prior summary either.
     domains = sorted({d for t in active for d in t.domains})
-    summary = narrative or (f"Session with {len(turns)} turns. "
-                            f"Domains: {', '.join(domains) or 'general'}. Memories: {len(mems)}.")
+    summary = narrative or prior_summary.strip() or (
+        f"Session with {len(turns)} turns. "
+        f"Domains: {', '.join(domains) or 'general'}. Memories: {len(mems)}.")
 
     if disliked and kg is not None:
         # The prune REFUSES a blank session id (a blank is not a wildcard). Check it HERE rather

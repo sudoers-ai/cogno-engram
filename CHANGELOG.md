@@ -2,6 +2,19 @@
 
 ## Unreleased — optional semantic `KnowledgeIndex` over a `MemoryStore`
 
+### Fixed
+
+- **Tier-1 (`hypnos.micro_consolidate`) names the ABANDONED goal from the PREVIOUS turn.**
+  When a turn's goal routing reports `ABANDONED`, `turn.goal` already holds the NEW objective
+  the user moved to, not the one they left — so the memory read "Abandoned goal: <the new
+  goal>". The abandoned name now comes from `prev.goal`. With no known previous turn, a blank
+  previous goal, or a previous goal equal to the new one, NO abandonment memory is written: the
+  abandoned goal is not a fact we hold, and a later recall must not surface a guess. The new
+  objective is still not recorded as "started" on an `ABANDONED` turn (unchanged: only
+  `goal_status == NEW` emits "Started goal"). `prev` stays optional: a caller that omits it
+  now gets no abandonment memory instead of a wrong one; to keep it, pass as `prev` a record
+  whose `goal` is the goal that was active before this turn.
+
 ### Added
 
 - **Incremental Tier-3 consolidation** (`hypnos.consolidate_session`): new keyword-only

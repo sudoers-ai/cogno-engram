@@ -145,6 +145,9 @@ def micro_consolidate(turn: TurnRecord, prev: Optional[TurnRecord] = None) -> li
     goal_status / sentiment / domains / pii_types) and emits memories for the
     structural changes since the previous turn. Pure and cheap — same nature as
     cogno-anima's ID/Drift heuristics, but it writes I/O so it lives here.
+
+    On an ``ABANDONED`` turn, ``prev.goal`` must be the goal that was active BEFORE this turn: it
+    names the abandoned goal (``turn.goal`` is already the new one). Without it nothing is said.
     """
     mems: list[MemoryRecord] = []
     scope = turn.scope
@@ -162,9 +165,19 @@ def micro_consolidate(turn: TurnRecord, prev: Optional[TurnRecord] = None) -> li
                                          DEFAULT_CONFIDENCE["goal_completed"],
                                          first_heard_by=turn.voiced_by))
             elif status == "ABANDONED":
-                mems.append(MemoryRecord(scope, "goal", f"Abandoned goal: {turn.goal}",
-                                         DEFAULT_CONFIDENCE["goal_abandoned"],
-                                         first_heard_by=turn.voiced_by))
+                # The goal that was ABANDONED is the PREVIOUS turn's, not this one's.
+                # By the time the router reports ABANDONED it has already switched the
+                # turn's `goal` to the NEW objective, so `turn.goal` here names what the
+                # user just moved TO, not what they left. The abandoned name must come
+                # from `prev.goal`. With no known previous turn, or a blank previous
+                # goal, or a previous goal identical to the new one, the thing abandoned
+                # is not a fact we hold — and a fact we do not know, we do not write
+                # (rather than record "abandoned <the new goal>", which a later recall
+                # could surface to the user as a memory).
+                if prev is not None and prev.goal and prev.goal != turn.goal:
+                    mems.append(MemoryRecord(scope, "goal", f"Abandoned goal: {prev.goal}",
+                                             DEFAULT_CONFIDENCE["goal_abandoned"],
+                                             first_heard_by=turn.voiced_by))
 
     if turn.sentiment.upper() == "FRUSTRATED" and (prev is None or prev.sentiment.upper() != "FRUSTRATED"):
         mems.append(MemoryRecord(scope, "sentiment", "User became frustrated.",

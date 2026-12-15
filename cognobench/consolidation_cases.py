@@ -38,8 +38,14 @@ CASES: list[ConsolidationCase] = [
     ),
     ConsolidationCase(
         id="goal_abandoned",
-        turn=_t(goal="reservar mesa", goal_status="ABANDONED"),
+        turn=_t(goal="pagar conta", goal_status="ABANDONED"),
+        prev=_t(goal="reservar mesa", goal_status="ONGOING"),
         expect=[("goal", "Abandoned goal: reservar mesa")],
+    ),
+    ConsolidationCase(
+        id="goal_abandoned_without_prev_silent",
+        turn=_t(goal="reservar mesa", goal_status="ABANDONED"),
+        expect_empty=True,
     ),
     ConsolidationCase(
         id="goal_unchanged_silent",

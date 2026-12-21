@@ -1,5 +1,7 @@
 # cogno-engram
 
+> 📖 *The story behind it* (in Portuguese): A História do Bit — [Chapter 11 · the intelligent cell](https://medium.com/@aquino.vale/cap%C3%ADtulo-11-a-c%C3%A9lula-inteligente-quando-as-m%C3%A1quinas-aprenderam-a-evoluir-7c64a1560619): how a cell preserves information. Full playlist: [A História do Bit](https://www.youtube.com/playlist?list=PLN6BLxkzCZuM).
+
 **Persistence substrate for the [Cogno](https://github.com/sudoers-ai/cogno-anima) cognitive pipeline** — memory store, knowledge graph, conversation buffer, and sleep-time consolidation.
 
 `cogno-engram` is the *memory* to [`cogno-anima`](https://github.com/sudoers-ai/cogno-anima)'s *mind*. Where `cogno-anima` is pure, infrastructure-agnostic cognition (no I/O), `cogno-engram` is the opinionated **substrate** that remembers: it persists conversation turns, consolidates them into long-term semantic memories, and threads them into a relational knowledge graph.

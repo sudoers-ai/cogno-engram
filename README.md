@@ -226,6 +226,24 @@ The missing flag is deliberate: a walk feeds the prompt, and "show me the unrevi
 
 **Graph audience.** Every read that can return contact data takes a required `audience` keyword: `AUDIENCE_STAFF` for a tenant/staff read, `audience_for(identity_id)` inside a contact's turn. The filter is on the EDGE — `knowledge_nodes` is unique on `(scope, lower(label), node_type)`, so a node is one row per tenant and cannot carry it — and node visibility is derived from the edges the reader may see. `""` means unclassified: staff sees it, no contact does. Required, not defaulted, because with an optional argument forgetting it returns everything. `has_edges` is the one read with no audience: it answers the orphan question for `prune_orphan_nodes`, which deletes.
 
+**One node per label (opt-in).** The unique index on `knowledge_nodes` includes the type, so the same label typed `OBJECT` by one extraction and `CONCEPT` by the next is two rows, and the second is usually left with no edge. Build the adapter with the option to keep one:
+
+```python
+kg = PostgresKnowledgeGraph(dsn=dsn, one_node_per_label=True)   # InMemoryGraph takes it too
+```
+
+| Stored | Arrives | Result |
+|--------|---------|--------|
+| same type | same type | updated, as always |
+| any other type | `CONCEPT` | the stored node |
+| only `CONCEPT` | a specific type | the stored node, promoted to that type |
+| a specific type | another specific type | the stored node, keeping its type |
+| `PERSON` or `ANIMAL` on either side | another specific type | two nodes |
+
+On a node of another type the incoming attributes only fill gaps; a stored `identity_id` is never replaced. Labels are stored with their whitespace collapsed (`"Casa  Azul"` becomes `"Casa Azul"`), so look them up that way; plurals are different labels. It needs no migration and leaves rows stored before it alone: `fold_migration.merge_fold_collisions(conn, across_types=True)` plans their merge by the same rule and applies it with `dry_run=False`. That merge also joins a `PERSON` with a `CONCEPT` of the same label, so read the plan before applying it.
+
+`hypnos.periodic_consolidate(node_filter=...)` takes a `label -> bool` predicate for what should not become a node at all (a price, a date). A vetoed label takes its edges with it, and nodes no surviving edge links are not written.
+
 `hypnos.periodic_consolidate(propose_relations=True)` makes Tier 2 propose instead of assert. **Opt-in**, because flipping the default would silently empty the graph block of every host already running. It also takes a **predicate** — `propose_relations(source, target, relation) -> bool` — because "review everything or review nothing" is the wrong granularity: the edges that become a sentence about a PERSON ("your wife Maria") are a small, nameable class, while the rest ("the clinic accepts Unimed") are domain facts a walk should keep stating. All-or-nothing forces a host to choose between speaking unreviewed claims about someone's family and losing its whole knowledge block. Same seam as `edge_filter`. A predicate that raises yields `proposed`, never `accepted`, and one of the wrong shape (wrong arity, or `async`) is refused at wiring time rather than silently holding every edge. It receives the relation **as the model emitted it**, so normalise before comparing — a miss stamps the edge `accepted`, which fails open. Turning it on does **not** demote rows already `accepted`: `upsert_edge` only promotes, so existing edges keep being spoken until a host migrates them with `set_edge_status`. Re-asserting an edge merges its attributes and may *promote* a proposal, but never demotes a verdict — a review the next LLM pass could expire is a review nobody would do. `rejected` is **sticky**: `upsert_edge` cannot tell a deliberate correction from the LLM re-emitting the same edge, and it defaults to `accepted`, so promoting from `rejected` would resurrect every rejected edge on the next Tier-2 run. `set_edge_status` is the way back, and undoing a human verdict taking a human is the point.
 
 `pending_edges` returns **oldest first** in both adapters: with a `limit` and no cursor, newest-first would make the oldest proposals — the ones a curator most needs to clear — permanently unreachable, and the queue would never drain.

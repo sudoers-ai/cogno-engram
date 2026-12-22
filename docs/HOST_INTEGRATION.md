@@ -187,6 +187,12 @@ anchoring anything on a node — *"this is the contact's own node"* — needs it
 `lower(label)` and `knowledge_nodes` has no unique constraint on `(scope, label)` alone, so a
 label can name more than one node and the walk will expand from all of them.
 
+`PostgresKnowledgeGraph(one_node_per_label=True)` stops new ones from appearing, except where a
+`PERSON` or an `ANIMAL` shares its label with another specific type. `PostgresKnowledgeGraph.one_node_per_label`
+exists (as `False`) on every version that knows the option, so a host can check before passing it.
+Turn it on in every process that writes the graph: the per-label lock only orders writers that take
+it.
+
 ## Documents — the host decides who, engram keeps what
 
 `DocumentStore` (`cogno_engram.documents`) is the store for text a tenant publishes to its

@@ -25,7 +25,11 @@ resolver. Só `id` as separa, e `id` é do adaptador.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
+
+from cogno_engram.folding import SQUEEZE_LABEL_SQL
+from cogno_engram.types import reuse_stored_node
 
 
 @dataclass
@@ -36,11 +40,15 @@ class CollidingNode:
     label: str
     degree: int                       # quantas arestas lhe tocam — o critério de sobrevivência
     attributes: dict = field(default_factory=dict)
+    node_type: str = ""               # the type STORED on this row
 
 
 @dataclass
 class Collision:
-    """Um grupo `(scope, node_type)` cujos rótulos dobram para a mesma chave."""
+    """Um grupo `(scope, node_type)` cujos rótulos dobram para a mesma chave.
+
+    With ``across_types`` the rows may carry different types; ``node_type`` is then the type the
+    survivor ENDS with, and each row's own type is in ``CollidingNode.node_type``."""
 
     scope: str
     node_type: str
@@ -63,9 +71,12 @@ class Collision:
 
     def __str__(self) -> str:
         s = self.survivor
-        others = ", ".join(f"{n.label!r} (id={n.id}, {n.degree} arestas)" for n in self.losers)
-        return (f"{self.scope} / {self.node_type}: fica {s.label!r} "
-                f"(id={s.id}, {s.degree} arestas) <- {others}")
+        def facts(n: CollidingNode) -> str:
+            kind = f", {n.node_type}" if n.node_type and n.node_type != self.node_type else ""
+            return f"(id={n.id}, {n.degree} arestas{kind})"
+
+        others = ", ".join(f"{n.label!r} {facts(n)}" for n in self.losers)
+        return f"{self.scope} / {self.node_type}: fica {s.label!r} {facts(s)} <- {others}"
 
 
 _COLLISIONS_SQL = """
@@ -87,20 +98,66 @@ HAVING count(*) > 1
 """
 
 
-async def fold_collisions(conn, *, scope: "str | None" = None) -> "list[Collision]":
+_SAME_LABEL_SQL = f"""
+WITH g AS (
+    SELECT n.id, n.scope, n.node_type, n.label, n.attributes,
+           engram_fold({SQUEEZE_LABEL_SQL.format(col="n.label")}) AS dobrado,
+           (SELECT count(*) FROM knowledge_edges e
+             WHERE e.source_id = n.id OR e.target_id = n.id) AS grau
+      FROM knowledge_nodes n
+     WHERE (%(scope)s::text IS NULL OR n.scope = %(scope)s)
+)
+SELECT scope, NULL AS node_type, dobrado,
+       json_agg(json_build_object('id', id, 'label', label, 'grau', grau, 'node_type', node_type,
+                                  'attributes', attributes) ORDER BY id) AS nos
+  FROM g
+ GROUP BY scope, dobrado
+HAVING count(*) > 1
+ ORDER BY scope, dobrado
+"""
+
+
+def group_across_types(nodes: "list[CollidingNode]") -> "list[tuple[str, list[CollidingNode]]]":
+    """Split the rows of ONE label (oldest first) into the nodes they should be.
+
+    Replays the rows through ``types.reuse_stored_node`` in the order they were stored, so the
+    result is what a store with ``one_node_per_label`` on from the start would hold. Returns
+    ``(final type, rows)`` per node, single-row ones included."""
+    groups: "list[tuple[str, list[CollidingNode]]]" = []
+    for node in nodes:
+        reuse = reuse_stored_node(node.node_type, [kind for kind, _ in groups])
+        if reuse is None:
+            groups.append((node.node_type, [node]))
+        else:
+            index, kind = reuse
+            groups[index] = (kind, [*groups[index][1], node])
+    return groups
+
+
+async def fold_collisions(conn, *, scope: "str | None" = None,
+                          across_types: bool = False) -> "list[Collision]":
     """O relatório — SÓ LEITURA, e é o que se lê antes de decidir seja o que for.
 
     Corre contra uma base que ainda NÃO tem a UNIQUE nova (se já a tem, não há colisões por
-    construção). Requer a função `engram_fold`, que o `ensure_schema` cria antes dos índices."""
-    cur = await conn.execute(_COLLISIONS_SQL, {"scope": scope})
+    construção). Requer a função `engram_fold`, que o `ensure_schema` cria antes dos índices.
+
+    ``across_types=True`` reports the rows ``types.reuse_stored_node`` would have kept as ONE node
+    (``OBJECT`` and ``CONCEPT``, say), labels that differ only in whitespace included. Those exist
+    legally under the unique index, so this mode is meant for a base that already has it. A
+    ``PERSON`` or an ``ANIMAL`` is grouped with a ``CONCEPT`` and with nothing else; a caller that
+    wants people decided by hand reads this report first."""
+    cur = await conn.execute(_SAME_LABEL_SQL if across_types else _COLLISIONS_SQL,
+                             {"scope": scope})
     out: "list[Collision]" = []
     for row in await cur.fetchall():
         row_scope, node_kind, folded, nodes = (row[0], row[1], row[2], row[3])\
             if not isinstance(row, dict) else\
             (row["scope"], row["node_type"], row["dobrado"], row["nos"])
-        out.append(Collision(row_scope, node_kind, folded, [
-            CollidingNode(n["id"], n["label"], n["grau"], n.get("attributes") or {})
-            for n in nodes]))
+        found = [CollidingNode(n["id"], n["label"], n["grau"], n.get("attributes") or {},
+                               n.get("node_type") or node_kind) for n in nodes]
+        groups = group_across_types(found) if across_types else [(node_kind, found)]
+        out.extend(Collision(row_scope, kind, folded, members)
+                   for kind, members in groups if len(members) > 1)
     return out
 
 
@@ -117,7 +174,8 @@ class Merge:
 
 
 async def merge_fold_collisions(conn, *, dry_run: bool = True,
-                                scope: "str | None" = None) -> "list[Merge]":
+                                scope: "str | None" = None,
+                                across_types: bool = False) -> "list[Merge]":
     """Funde cada colisão no seu sobrevivente. **`dry_run=True` por omissão, e é lei.**
 
     O default seguro aqui é o oposto do habitual: uma ferramenta que apaga nós de um grafo tem de
@@ -129,37 +187,56 @@ async def merge_fold_collisions(conn, *, dry_run: bool = True,
     próprias, guardar o rótulo perdido como alias, e SÓ ENTÃO apagar a linha. Apagar primeiro
     levaria as arestas atrás por `ON DELETE CASCADE` — silenciosamente.
 
-    Em `dry_run` os números são CONTADOS pelas mesmas consultas, não estimados: o relatório diz o
-    que a aplicação fará, ou não serve para decidir."""
+    Em `dry_run` os mesmos passos correm sobre uma cópia das arestas (`_EdgePlan`), não estimados:
+    o relatório diz o que a aplicação fará, ou não serve para decidir.
+
+    ``across_types=True`` merges the groups ``fold_collisions(across_types=True)`` reports. The
+    survivor takes the group's type, the losers' attributes fill its gaps (``identity_id`` is never
+    replaced), and a label becomes an alias only when its spelling differs. Each group is applied
+    in one transaction. No label lock is taken, so run it while nothing else writes the graph."""
     merges: "list[Merge]" = []
-    for col in await fold_collisions(conn, scope=scope):
+    collisions = await fold_collisions(conn, scope=scope, across_types=across_types)
+    plan = await _load_edge_plan(conn, collisions) if dry_run and collisions else None
+    for col in collisions:
         f = Merge(collision=col)
         survivor_id = col.survivor
-        for loser in col.losers:
-            f.aliases.append(loser.label)
-            # (a) arestas do perdido que, repontadas, colidiriam com uma que o sobrevivente já tem
-            dup = await _count_or_delete_duplicates(conn, survivor_id.id, loser.id, dry_run)
-            f.duplicate_edges_removed += dup
-            # (b) arestas entre o perdido e o sobrevivente — repontadas virariam laço sobre si
-            loops = await _count_or_delete_self_loops(conn, survivor_id.id, loser.id, dry_run)
-            f.self_loops_removed += loops
-            # (c) o resto muda de dono
-            f.edges_repointed += await _count_or_repoint(conn, survivor_id.id, loser.id, dry_run)
-            if not dry_run:
-                await _store_alias(conn, survivor_id.id, loser.label)
-                await conn.execute("DELETE FROM knowledge_nodes WHERE id = %s", (loser.id,))
-            f.nodes_deleted += 1
+        async with (conn.transaction() if across_types and plan is None else nullcontext()):
+            for loser in col.losers:
+                if not across_types or loser.label != survivor_id.label:
+                    f.aliases.append(loser.label)
+                if plan is not None:
+                    dup, loops, moved = plan.absorb(survivor_id.id, loser.id)
+                else:
+                    # (a) arestas do perdido que, repontadas, colidiriam com uma do sobrevivente
+                    dup = await _delete_duplicates(conn, survivor_id.id, loser.id)
+                    # (b) arestas entre os dois — repontadas virariam laço sobre si
+                    loops = await _delete_self_loops(conn, survivor_id.id, loser.id)
+                    # (c) o resto muda de dono
+                    moved = await _repoint(conn, survivor_id.id, loser.id)
+                    if across_types:
+                        await _absorb_node(conn, survivor_id.id, loser.id)
+                        for alias in loser.attributes.get("aliases") or []:
+                            if alias != survivor_id.label:
+                                await _store_alias(conn, survivor_id.id, alias)
+                    if not across_types or loser.label != survivor_id.label:
+                        await _store_alias(conn, survivor_id.id, loser.label)
+                    await conn.execute("DELETE FROM knowledge_nodes WHERE id = %s", (loser.id,))
+                f.duplicate_edges_removed += dup
+                f.self_loops_removed += loops
+                f.edges_repointed += moved
+                f.nodes_deleted += 1
+            if plan is None and survivor_id.node_type != col.node_type:
+                # Last: until its loser is gone, the type may still be taken by that row.
+                await conn.execute(
+                    "UPDATE knowledge_nodes SET node_type = %s, updated_at = now() WHERE id = %s",
+                    (col.node_type, survivor_id.id))
         merges.append(f)
     return merges
 
 
-async def _count_or_delete_duplicates(conn, survivor_id: int, loser: int, dry_run: bool) -> int:
-    """Arestas do perdido cuja versão repontada JÁ existe no sobrevivente.
-
-    Sem isto o `UPDATE` rebenta na `UNIQUE (source_id, target_id, relation)` — e rebentar a meio
-    de uma fusão deixa o grafo em estado misto, que é pior do que não ter começado."""
-    sql = """
-        SELECT {alvo} FROM knowledge_edges e
+_DUPLICATES_SQL = """
+    DELETE FROM knowledge_edges WHERE id IN (
+        SELECT e.id FROM knowledge_edges e
          WHERE (e.source_id = %(perdido)s OR e.target_id = %(perdido)s)
            AND EXISTS (
                SELECT 1 FROM knowledge_edges o
@@ -168,49 +245,88 @@ async def _count_or_delete_duplicates(conn, survivor_id: int, loser: int, dry_ru
                                          THEN %(vivo)s ELSE e.source_id END
                   AND o.target_id = CASE WHEN e.target_id = %(perdido)s
                                          THEN %(vivo)s ELSE e.target_id END
-                  AND o.id <> e.id)
-    """
-    p = {"perdido": loser, "vivo": survivor_id}
-    if dry_run:
-        cur = await conn.execute(sql.format(alvo="count(*)"), p)
-        row = await cur.fetchone()
-        return int(row[0] if not isinstance(row, dict) else list(row.values())[0])
-    cur = await conn.execute(
-        f"DELETE FROM knowledge_edges WHERE id IN ({sql.format(alvo='e.id')}) RETURNING id", p)
+                  AND o.id <> e.id)) RETURNING id
+"""
+
+
+async def _delete_duplicates(conn, survivor_id: int, loser: int) -> int:
+    """Arestas do perdido cuja versão repontada JÁ existe no sobrevivente.
+
+    Sem isto o `UPDATE` rebenta na `UNIQUE (source_id, target_id, relation)` — e rebentar a meio
+    de uma fusão deixa o grafo em estado misto, que é pior do que não ter começado."""
+    cur = await conn.execute(_DUPLICATES_SQL, {"perdido": loser, "vivo": survivor_id})
     return len(await cur.fetchall())
 
 
-async def _count_or_delete_self_loops(conn, survivor_id: int, loser: int, dry_run: bool) -> int:
+async def _delete_self_loops(conn, survivor_id: int, loser: int) -> int:
     """Arestas ENTRE os dois nós: repontadas, ficariam a apontar para si próprias.
 
     Um `José --CASADO_COM--> Jose` é artefacto da duplicação, não facto sobre a pessoa."""
-    where = ("(source_id = %(perdido)s AND target_id = %(vivo)s) OR "
-            "(source_id = %(vivo)s AND target_id = %(perdido)s)")
-    p = {"perdido": loser, "vivo": survivor_id}
-    if dry_run:
-        cur = await conn.execute(f"SELECT count(*) FROM knowledge_edges WHERE {where}", p)
-        row = await cur.fetchone()
-        return int(row[0] if not isinstance(row, dict) else list(row.values())[0])
     cur = await conn.execute(
-        f"DELETE FROM knowledge_edges WHERE {where} RETURNING id", p)
+        "DELETE FROM knowledge_edges "
+        " WHERE (source_id = %(perdido)s AND target_id = %(vivo)s) "
+        "    OR (source_id = %(vivo)s AND target_id = %(perdido)s) RETURNING id",
+        {"perdido": loser, "vivo": survivor_id})
     return len(await cur.fetchall())
 
 
-async def _count_or_repoint(conn, survivor_id: int, loser: int, dry_run: bool) -> int:
+async def _repoint(conn, survivor_id: int, loser: int) -> int:
     """O resto das arestas do perdido muda de dono."""
-    p = {"perdido": loser, "vivo": survivor_id}
-    if dry_run:
-        cur = await conn.execute(
-            "SELECT count(*) FROM knowledge_edges "
-            " WHERE source_id = %(perdido)s OR target_id = %(perdido)s", p)
-        row = await cur.fetchone()
-        return int(row[0] if not isinstance(row, dict) else list(row.values())[0])
     cur = await conn.execute(
         "UPDATE knowledge_edges "
         "   SET source_id = CASE WHEN source_id = %(perdido)s THEN %(vivo)s ELSE source_id END, "
         "       target_id = CASE WHEN target_id = %(perdido)s THEN %(vivo)s ELSE target_id END "
-        " WHERE source_id = %(perdido)s OR target_id = %(perdido)s RETURNING id", p)
+        " WHERE source_id = %(perdido)s OR target_id = %(perdido)s RETURNING id",
+        {"perdido": loser, "vivo": survivor_id})
     return len(await cur.fetchall())
+
+
+class _EdgePlan:
+    """The dry run: the three steps above, on a copy of the edges, in the same order.
+
+    A copy that CHANGES as the plan advances, because the steps are not independent: an edge
+    dropped as a duplicate is not repointed, and once one loser's edge has moved, the next loser's
+    may duplicate it. Counting each step against the untouched table reports both wrong."""
+
+    def __init__(self, edges: "dict[int, tuple[int, int, str]]") -> None:
+        self.edges = dict(edges)                      # id -> (source_id, target_id, relation)
+
+    def absorb(self, survivor: int, loser: int) -> "tuple[int, int, int]":
+        """``(duplicates dropped, self-loops dropped, edges repointed)`` for one loser."""
+        def moved(e: "tuple[int, int, str]") -> "tuple[int, int, str]":
+            return (survivor if e[0] == loser else e[0], survivor if e[1] == loser else e[1], e[2])
+
+        holders = {e: i for i, e in self.edges.items()}       # (source, target, relation) is UNIQUE
+        mine = [i for i, e in self.edges.items() if loser in e[:2]]
+        duplicates = [i for i in mine if holders.get(moved(self.edges[i]), i) != i]
+        for i in duplicates:
+            del self.edges[i]
+        loops = [i for i, e in self.edges.items() if {e[0], e[1]} == {survivor, loser}]
+        for i in loops:
+            del self.edges[i]
+        rest = [i for i, e in self.edges.items() if loser in e[:2]]
+        for i in rest:
+            self.edges[i] = moved(self.edges[i])
+        return len(duplicates), len(loops), len(rest)
+
+
+async def _load_edge_plan(conn, collisions: "list[Collision]") -> _EdgePlan:
+    ids = [n.id for c in collisions for n in c.nodes]
+    cur = await conn.execute(
+        "SELECT id, source_id, target_id, relation FROM knowledge_edges "
+        " WHERE source_id = ANY(%s) OR target_id = ANY(%s)", (ids, ids))
+    rows = [tuple(r.values()) if isinstance(r, dict) else tuple(r) for r in await cur.fetchall()]
+    return _EdgePlan({r[0]: (r[1], r[2], r[3]) for r in rows})
+
+
+async def _absorb_node(conn, survivor_id: int, loser: int) -> None:
+    """What the loser knew and the survivor did not: its attributes only fill gaps."""
+    await conn.execute(
+        "UPDATE knowledge_nodes s "
+        "   SET attributes = (coalesce(l.attributes, '{}'::jsonb) - 'aliases') "
+        "                    || coalesce(s.attributes, '{}'::jsonb), "
+        "       embedding = COALESCE(s.embedding, l.embedding) "
+        "  FROM knowledge_nodes l WHERE s.id = %s AND l.id = %s", (survivor_id, loser))
 
 
 async def _store_alias(conn, survivor_id: int, loser: str) -> None:

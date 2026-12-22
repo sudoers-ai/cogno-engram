@@ -76,6 +76,15 @@ def fold_label(label: str) -> str:
     return "".join(_TRANSLIT.get(c, c) for c in stripped)
 
 
+def squeeze_label(label: str) -> str:
+    """``label`` with surrounding whitespace removed and inner runs collapsed to one space.
+
+    Not part of :func:`fold_label`: that one mirrors the SQL ``engram_fold`` the unique index is
+    built on, and changing it would re-key every stored row. The stores apply this on WRITE, and
+    only when they were built with ``one_node_per_label=True``."""
+    return " ".join(label.split())
+
+
 def has_diacritics(label: str) -> bool:
     """O rótulo carrega informação que a dobragem apaga? (acento, cedilha, ligadura, `ł`…)
 
@@ -102,6 +111,11 @@ CREATE OR REPLACE FUNCTION engram_fold(text) RETURNS text
     LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS
 $$ SELECT public.unaccent('public.unaccent', lower($1 COLLATE "und-x-icu")) $$
 """
+
+
+#: The SQL counterpart of :func:`squeeze_label` (``\u00a0`` is spelled out because ``\s`` does not
+#: cover the no-break space under every collation).
+SQUEEZE_LABEL_SQL = r"btrim(regexp_replace({col}, '[\s\u00a0]+', ' ', 'g'))"
 
 
 #: O SQL equivalente de :func:`has_diacritics` — a mesma pergunta, do lado do banco.

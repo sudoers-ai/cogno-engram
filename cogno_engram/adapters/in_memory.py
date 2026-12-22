@@ -19,7 +19,7 @@ from typing import AsyncIterator, Iterable, Optional
 from uuid import uuid4
 
 
-from cogno_engram import textfold
+from cogno_engram import lexical, textfold
 from cogno_engram.folding import fold_label, has_diacritics, squeeze_label
 from cogno_engram.documents import (
     COMMIT_DELETED,
@@ -165,6 +165,13 @@ def _lexical(query: str, content: str) -> float:
     return len(q & c) / len(q)
 
 
+def _term_coverage(terms: "list[str]", content: str) -> float:
+    """Share of the query's terms the content carries, as whole words: the any-term score of the
+    Postgres store without its dictionaries, so ``lives`` does not match ``live`` here."""
+    have = set(lexical.words(content))
+    return sum(t in have for t in terms) / len(terms) if terms else 0.0
+
+
 class InMemoryStore:
     """Reference ``MemoryStore`` + ``SupportsVectorSearch``."""
 
@@ -179,7 +186,9 @@ class InMemoryStore:
     #: keeps numbering turns itself, exactly as before.
     allocates_turn_n = True
 
-    def __init__(self, *, trace_revision_window_s: float = TRACE_REVISION_WINDOW_S) -> None:
+    def __init__(self, *, trace_revision_window_s: float = TRACE_REVISION_WINDOW_S,
+                 memory_any_term: bool = False) -> None:
+        self.memory_any_term = bool(memory_any_term)      # see the Postgres store
         # Same knob, same default, same meaning as the Postgres adapter's — the two
         # are hand-written copies of one rule and a divergence here is invisible
         # until production.
@@ -432,7 +441,8 @@ class InMemoryStore:
 
     async def load_memories(self, scope: str, *, query: Optional[RetrievalQuery] = None,
                             limit: int = 50,
-                            weights: Optional[HybridWeights] = None) -> list[MemoryRecord]:
+                            weights: Optional[HybridWeights] = None,
+                            min_score: Optional[float] = None) -> list[MemoryRecord]:
         _require_scope(scope)
         weights = weights or HybridWeights()
         mems = [m for m in self._memories if m.scope == scope]
@@ -445,12 +455,22 @@ class InMemoryStore:
             mems.sort(key=lambda m: (m.created_at or _now()), reverse=True)
             return mems[:limit]
 
+        any_term = self.memory_any_term and bool(query.text.strip())
+        terms = lexical.query_terms(query.text) if any_term else []
+        if any_term:                                      # equal scores: the newest first
+            mems.sort(key=lambda m: (m.created_at or _now()), reverse=True)
         scored: list[tuple[float, MemoryRecord]] = []
         for m in mems:
             vec = _cosine(query.embedding, m.embedding) if (query.embedding and m.embedding) else 0.0
-            lex = _lexical(query.text, m.content) if query.text else 0.0
+            if any_term:
+                lex = _term_coverage(terms, m.content)
+                if query.embedding is None and not lex:
+                    continue                              # words alone: a candidate must match
+            else:
+                lex = _lexical(query.text, m.content) if query.text else 0.0
             score = weights.vector * vec + weights.lexical * lex + weights.feedback * m.feedback_score
-            scored.append((score, m))
+            if min_score is None or score >= min_score:
+                scored.append((score, m))
         scored.sort(key=lambda pair: pair[0], reverse=True)
         return [m for _, m in scored[:limit]]
 

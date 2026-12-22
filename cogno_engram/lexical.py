@@ -48,6 +48,7 @@ must stay Portuguese to work: it is what the tokenizer is FOR.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Iterable, Optional, Sequence
@@ -129,6 +130,26 @@ tem ter tenho temos foi era estao ha ate tambem so bem aqui ali la entao qualque
 the of and or to for in on at is are was be it this that with from by an my your we you they
 does what when where how which who
 """))
+
+
+_TERM = re.compile(r"\w+")
+
+
+def words(text: str) -> "list[str]":
+    """The words of ``text`` lower-cased with their accents KEPT, repeats included.
+
+    Not :func:`tokens`: that folds accents and plurals for a ranking done here, while these are
+    handed to a Postgres dictionary, which does its own stemming and does not know the folded
+    form."""
+    return _TERM.findall(unicodedata.normalize("NFC", text or "").lower())
+
+
+def query_terms(text: str) -> "list[str]":
+    """The distinct :func:`words` of a question that carry meaning, in order: no
+    :data:`STOPWORDS`, no single letter. What an any-term memory search counts its coverage over,
+    in both stores."""
+    return [w for w in dict.fromkeys(words(text))
+            if (len(w) > 1 or w.isdigit()) and fold(w) not in STOPWORDS]
 
 
 # ── the numbers ──────────────────────────────────────────────────────────────────────

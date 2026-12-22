@@ -73,6 +73,18 @@ store = PostgresStore(dsn=dsn, mask_pii=True)
 hits = await store.load_memories("acme/phone1", query=RetrievalQuery(text="...", embedding=[...]))
 ```
 
+**Any-term memory search (opt-in).** By default the word half of `load_memories` needs every word of the query in the memory, read through one dictionary (`ts_config`). With `memory_any_term=True` one word is enough:
+
+```python
+store = PostgresStore(dsn=dsn, ts_config="portuguese", memory_any_term=True,
+                      memory_extra_ts_configs=("english",))      # the default extra dictionary
+hits = await store.load_memories("acme/phone1", query=q, min_score=0.3)
+```
+
+The lexical score becomes the share of the query's words the memory carries, from 0 to 1, where the default is an unbounded `ts_rank_cd`: weights tuned for one do not carry over to the other. A word matches when any of the dictionaries finds it, and a word any of them calls a stopword, or `lexical.STOPWORDS` lists, is ignored. `adjust_feedback_score` keeps matching every word. With text and no vector, a memory must match at least one word. The extra dictionaries are applied while the query reads the scope, so they need no migration, and their cost grows with the number of memories in the scope. `InMemoryStore(memory_any_term=True)` scores the same way on whole words, without stemming.
+
+`min_score` works with or without the option. It compares the fused score (`0.60·vector + 0.40·lexical + 0.05·feedback` by default) and a missing signal counts as 0, so with default weights a query with text alone reaches 0.40 at most before feedback when any-term is on.
+
 **Nearest nodes under a scope filter — pgvector 0.8+ recommended.** One HNSW index serves every
 scope of `knowledge_nodes`, and the scope and audience conditions are applied to what the index
 returns; with the default `hnsw.ef_search` of 40, a scope whose nodes are all farther than 40 nodes

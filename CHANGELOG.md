@@ -1,9 +1,19 @@
 # Changelog
 
-## Unreleased — one graph node per label (opt-in)
+## Unreleased — one graph node per label, any-term memory search (both opt-in)
 
 ### Added
 
+- **`memory_any_term`** on `PostgresStore` and `InMemoryStore` (default `False`: the statements
+  `load_memories` sends are byte for byte the ones it sent before). The word half of the search
+  asked for EVERY word of the query, through the one dictionary `ts_config` names, so a natural
+  question over memories in another language found nothing. With the option on, any word is enough
+  and the lexical score is the share of the query's words the memory carries. A word matches
+  through `ts_config` or any of `memory_extra_ts_configs` (default `("english",)`), and a stopword
+  of any of them, or of `lexical.STOPWORDS`, counts for nothing. `adjust_feedback_score` is not
+  affected: it still reaches only the memories with every word. No schema change.
+- **`min_score`** on `MemoryStore.load_memories` (default `None`): drops memories whose fused score
+  is below it.
 - **`one_node_per_label`** on `PostgresKnowledgeGraph` and `InMemoryGraph` (default `False`, which
   keeps each adapter exactly as it was). The unique index includes the node type, so two extractions
   that typed the same label differently left two rows. With the option on, `upsert_node` and the

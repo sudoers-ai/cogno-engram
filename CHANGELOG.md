@@ -19,7 +19,8 @@
   when a surviving edge links it. `None` (the default) changes nothing.
 - **`across_types=True`** on `fold_migration.fold_collisions` / `merge_fold_collisions`: reports and
   merges the rows the same rule would have kept as one node. Default `False`: same label and same
-  type only, as before.
+  type only, as before. A label that names a `PERSON` or an `ANIMAL` is reported with
+  `Merge.report_only` and left untouched, unless `merge_people_and_animals=True` is also passed.
 
 ### Fixed
 

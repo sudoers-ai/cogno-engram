@@ -29,7 +29,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 
 from cogno_engram.folding import SQUEEZE_LABEL_SQL
-from cogno_engram.types import reuse_stored_node
+from cogno_engram.types import NODE_TYPES_KEPT_APART, reuse_stored_node
 
 
 @dataclass
@@ -54,6 +54,9 @@ class Collision:
     node_type: str
     folded: str
     nodes: "list[CollidingNode]"
+    #: ``across_types`` only: some row with this label is a PERSON or an ANIMAL, in this group or
+    #: beside it. The merge leaves such a label alone unless told otherwise.
+    needs_review: bool = False
 
     @property
     def survivor(self) -> CollidingNode:
@@ -144,8 +147,9 @@ async def fold_collisions(conn, *, scope: "str | None" = None,
     ``across_types=True`` reports the rows ``types.reuse_stored_node`` would have kept as ONE node
     (``OBJECT`` and ``CONCEPT``, say), labels that differ only in whitespace included. Those exist
     legally under the unique index, so this mode is meant for a base that already has it. A
-    ``PERSON`` or an ``ANIMAL`` is grouped with a ``CONCEPT`` and with nothing else; a caller that
-    wants people decided by hand reads this report first."""
+    ``PERSON`` or an ``ANIMAL`` is grouped with a ``CONCEPT`` and with nothing else, and every
+    group of a label that has one is marked ``needs_review``: which "Ana" the bare concept meant
+    is a question for a person."""
     cur = await conn.execute(_SAME_LABEL_SQL if across_types else _COLLISIONS_SQL,
                              {"scope": scope})
     out: "list[Collision]" = []
@@ -156,7 +160,8 @@ async def fold_collisions(conn, *, scope: "str | None" = None,
         found = [CollidingNode(n["id"], n["label"], n["grau"], n.get("attributes") or {},
                                n.get("node_type") or node_kind) for n in nodes]
         groups = group_across_types(found) if across_types else [(node_kind, found)]
-        out.extend(Collision(row_scope, kind, folded, members)
+        review = across_types and any(n.node_type in NODE_TYPES_KEPT_APART for n in found)
+        out.extend(Collision(row_scope, kind, folded, members, needs_review=review)
                    for kind, members in groups if len(members) > 1)
     return out
 
@@ -171,11 +176,15 @@ class Merge:
     self_loops_removed: int = 0
     nodes_deleted: int = 0
     aliases: "list[str]" = field(default_factory=list)
+    #: The group was reported and NOT merged (see ``merge_people_and_animals``), so every number
+    #: above is 0. Count them with ``sum(m.report_only for m in merges)``.
+    report_only: bool = False
 
 
 async def merge_fold_collisions(conn, *, dry_run: bool = True,
                                 scope: "str | None" = None,
-                                across_types: bool = False) -> "list[Merge]":
+                                across_types: bool = False,
+                                merge_people_and_animals: bool = False) -> "list[Merge]":
     """Funde cada colisão no seu sobrevivente. **`dry_run=True` por omissão, e é lei.**
 
     O default seguro aqui é o oposto do habitual: uma ferramenta que apaga nós de um grafo tem de
@@ -193,13 +202,22 @@ async def merge_fold_collisions(conn, *, dry_run: bool = True,
     ``across_types=True`` merges the groups ``fold_collisions(across_types=True)`` reports. The
     survivor takes the group's type, the losers' attributes fill its gaps (``identity_id`` is never
     replaced), and a label becomes an alias only when its spelling differs. Each group is applied
-    in one transaction. No label lock is taken, so run it while nothing else writes the graph."""
+    in one transaction. No label lock is taken, so run it while nothing else writes the graph.
+
+    A label that names a ``PERSON`` or an ``ANIMAL`` is NOT merged in that mode: its groups come
+    back with ``report_only=True``, in the dry run and in the real one, and their rows are not
+    touched. ``merge_people_and_animals=True`` merges them too. Without ``across_types`` it has no
+    effect: that mode merges one type at a time, people included, as it always did."""
     merges: "list[Merge]" = []
     collisions = await fold_collisions(conn, scope=scope, across_types=across_types)
     plan = await _load_edge_plan(conn, collisions) if dry_run and collisions else None
     for col in collisions:
         f = Merge(collision=col)
         survivor_id = col.survivor
+        if col.needs_review and not merge_people_and_animals:
+            f.report_only = True
+            merges.append(f)
+            continue
         async with (conn.transaction() if across_types and plan is None else nullcontext()):
             for loser in col.losers:
                 if not across_types or loser.label != survivor_id.label:

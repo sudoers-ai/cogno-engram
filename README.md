@@ -240,7 +240,7 @@ kg = PostgresKnowledgeGraph(dsn=dsn, one_node_per_label=True)   # InMemoryGraph 
 | a specific type | another specific type | the stored node, keeping its type |
 | `PERSON` or `ANIMAL` on either side | another specific type | two nodes |
 
-On a node of another type the incoming attributes only fill gaps; a stored `identity_id` is never replaced. Labels are stored with their whitespace collapsed (`"Casa  Azul"` becomes `"Casa Azul"`), so look them up that way; plurals are different labels. It needs no migration and leaves rows stored before it alone: `fold_migration.merge_fold_collisions(conn, across_types=True)` plans their merge by the same rule and applies it with `dry_run=False`. That merge also joins a `PERSON` with a `CONCEPT` of the same label, so read the plan before applying it.
+On a node of another type the incoming attributes only fill gaps; a stored `identity_id` is never replaced. Labels are stored with their whitespace collapsed (`"Casa  Azul"` becomes `"Casa Azul"`), so look them up that way; plurals are different labels. It needs no migration and leaves rows stored before it alone: `fold_migration.merge_fold_collisions(conn, across_types=True)` plans their merge by the same rule and applies it with `dry_run=False`. A label that names a `PERSON` or an `ANIMAL` is only reported (`Merge.report_only`), never merged, unless `merge_people_and_animals=True` is passed as well.
 
 `hypnos.periodic_consolidate(node_filter=...)` takes a `label -> bool` predicate for what should not become a node at all (a price, a date). A vetoed label takes its edges with it, and nodes no surviving edge links are not written.
 

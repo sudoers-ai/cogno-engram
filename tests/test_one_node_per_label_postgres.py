@@ -208,3 +208,29 @@ async def test_the_default_dry_run_no_longer_counts_a_dropped_edge_as_repointed(
     planned = _numbers(await merge_fold_collisions(conn))
     assert planned == [("lume", "CONCEPT", 0, 1, 0, 1, ["Lume"])]
     assert _numbers(await merge_fold_collisions(conn, dry_run=False)) == planned
+
+
+async def test_a_label_that_names_a_person_or_an_animal_is_only_reported(conn):
+    async def seed(label, *types):
+        for kind in types:
+            await conn.execute("INSERT INTO knowledge_nodes (scope, label, node_type) "
+                               "VALUES (%s, %s, %s)", (SCOPE, label, kind))
+    await seed("Ana", "PERSON", "CONCEPT")
+    await seed("Lume", "CONCEPT", "OBJECT")
+    await seed("Rex", "ORG", "ANIMAL", "CONCEPT")    # the concept lands on ORG, beside the animal
+
+    def summary(merges):
+        return [(m.collision.folded, m.report_only, m.nodes_deleted) for m in merges]
+
+    expected = [("ana", True, 0), ("lume", False, 1), ("rex", True, 0)]
+    assert summary(await merge_fold_collisions(conn, across_types=True)) == expected
+    assert summary(await merge_fold_collisions(conn, dry_run=False, across_types=True)) == expected
+    people = [("Ana", "PERSON"), ("Ana", "CONCEPT")]
+    animals = [("Rex", "ORG"), ("Rex", "ANIMAL"), ("Rex", "CONCEPT")]
+    assert await _rows(conn) == [*people, ("Lume", "OBJECT"), *animals]
+
+    merged = await merge_fold_collisions(conn, dry_run=False, across_types=True,
+                                         merge_people_and_animals=True)
+    assert summary(merged) == [("ana", False, 1), ("rex", False, 1)]
+    assert await _rows(conn) == [("Ana", "PERSON"), ("Lume", "OBJECT"), ("Rex", "ORG"),
+                                 ("Rex", "ANIMAL")]

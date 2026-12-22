@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — optional semantic `KnowledgeIndex` over a `MemoryStore`
+## 0.1.3 — 2026-12-15 — optional semantic `KnowledgeIndex` over a `MemoryStore`
 
 ### Fixed
 
@@ -39,11 +39,7 @@
   content prefix. Zero new runtime dependencies; a host wires it in only when it wants
   embedding-based topic resolution instead of a pure lexical index.
 
-## 0.1.2 — 2026-11-06 — release to PyPI of the changes below
-
-Publishes every «Unreleased» entry below, merged since 0.1.1. No change of its own.
-
-## Unreleased — `read_served`: the text of ONE served document, for a READER, by the reader filter (P9, 2026-09-29)
+## 0.1.2 — 2026-11-06 — `read_served`: the text of ONE served document, for a READER, by the reader filter (P9, 2026-09-29)
 
 ### Added
 
@@ -112,7 +108,7 @@ which must never be a contact's path.
   `test_twin_a_draft_beside_the_served_version_is_never_what_the_reader_gets[memory]`;
 - the overlap guessed as "the longest suffix at a word boundary" instead of `_tail` →
   `test_two_sections_with_the_same_heading_are_never_merged_into_one_overlap`.
-## Unreleased — fix(graph): a ordem do `walk` é a da CONSULTA, não a do plano; um candidato do grafo é numerado pelo id da ARESTA na base (P1, 2026-09-25)
+## 0.1.2 — 2026-11-06 — fix(graph): a ordem do `walk` é a da CONSULTA, não a do plano; um candidato do grafo é numerado pelo id da ARESTA na base (P1, 2026-09-25)
 
 ### O defeito, medido
 
@@ -150,7 +146,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
 - **Mutações:** sem o `ORDER BY`, o teste da ordem falha; com o `SELECT DISTINCT` antigo, falha
   com «99 positions differ»; com o id pela posição, falha o teste unit da permutação.
 
-## Unreleased — the nearest nodes of a scope are never an empty answer: pgvector's ITERATIVE scan under the scope filter (2026-09-25)
+## 0.1.2 — 2026-11-06 — the nearest nodes of a scope are never an empty answer: pgvector's ITERATIVE scan under the scope filter (2026-09-25)
 
 ### Fixed
 
@@ -199,7 +195,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
 - `relaxed_order` → killed by the setting test ONLY: in this world the relaxed scan happened to
   return the rows in order, so the order assertion does not tell the two apart.
 
-## Unreleased — VER o que está num documento: `version_text`, o texto de uma versão como o assistente o lê (P8, 2026-09-25)
+## 0.1.2 — 2026-11-06 — VER o que está num documento: `version_text`, o texto de uma versão como o assistente o lê (P8, 2026-09-25)
 
 ### Added
 
@@ -250,7 +246,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
   (`tests/test_documents_postgres.py::test_the_version_text_is_the_same_slices_in_both_adapters`):
   as mesmas janelas dão os mesmos resultados, campo a campo, em memória e em Postgres.
 
-## Unreleased — toda a remoção de um original deixa lápide: `superseded` para cada versão que o commit apaga, `failed` para a que acaba em erro (P8, 2026-09-25)
+## 0.1.2 — 2026-11-06 — toda a remoção de um original deixa lápide: `superseded` para cada versão que o commit apaga, `failed` para a que acaba em erro (P8, 2026-09-25)
 
 ### Fixed
 
@@ -299,7 +295,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
     duas trocas, uma falha, um commit tardio, um delete — dá a MESMA sequência de lápides (espécie,
     versões, actor, motivo) em memória e em Postgres.
 
-## Unreleased — `KbDocument.sections`: o ÍNDICE de um documento, para quem só tem o título (2026-09-25)
+## 0.1.2 — 2026-11-06 — `KbDocument.sections`: o ÍNDICE de um documento, para quem só tem o título (2026-09-25)
 
 ### Added
 
@@ -323,7 +319,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
   vê o índice do que pode ler; o índice é o da versão ACTIVA, não o de uma em construção;
   `list_documents` não o traz). Dados inventados.
 
-## Unreleased — `documents_tsv_config` é API PÚBLICA (2026-09-25)
+## 0.1.2 — 2026-11-06 — `documents_tsv_config` é API PÚBLICA (2026-09-25)
 
 ### Added
 
@@ -340,7 +336,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
   `None` sem coluna, `None` noutra forma); e o que `documents_ts_config` nomeia é o que o leitor
   devolve da coluna que esse nome gera. Os testes de Postgres passam a usar o nome público.
 
-## Unreleased — fixture renamed (2026-09-25)
+## 0.1.2 — 2026-11-06 — fixture renamed (2026-09-25)
 
 ### Changed
 
@@ -349,7 +345,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
   name that is a whole-word part of the label). Fixtures in this repository are invented; no
   behaviour changes.
 
-## Unreleased — ÂNCORAS: quem a pergunta NOMEIA, e a decisão `partial` (2026-09-24)
+## 0.1.2 — 2026-11-06 — ÂNCORAS: quem a pergunta NOMEIA, e a decisão `partial` (2026-09-24)
 
 ### Added
 
@@ -391,7 +387,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
   regra era inobservável) — morre agora num teste com uma memória e uma secção que TRAZEM a âncora
   nos extremos (1 vermelho com a mutação, verde sem ela).
 
-## Unreleased — o custo do ranking prova-se por RAZÃO intercalada e o tecto por MECANISMO; os «< 50 ms» passam a medição (2026-09-24)
+## 0.1.2 — 2026-11-06 — o custo do ranking prova-se por RAZÃO intercalada e o tecto por MECANISMO; os «< 50 ms» passam a medição (2026-09-24)
 
 ### Changed
 
@@ -416,7 +412,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
   `test_PAIR_the_same_3MB_uncapped_is_far_over_the_bound`; entram os dois acima. Só testes; nenhum
   código da lib muda.
 
-## Unreleased — a ingestão em DOIS passos: preparar (e mostrar o custo) antes de confirmar (F2.4, 2026-09-24)
+## 0.1.2 — 2026-11-06 — a ingestão em DOIS passos: preparar (e mostrar o custo) antes de confirmar (F2.4, 2026-09-24)
 
 ### Added
 
@@ -467,7 +463,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
   todas morrem pela asserção — incluindo a que deixa o original no descarte (`97 == 0`) e a que
   julga pelo `created_at` em vez do `claimed_at` (`1 == 0`).
 
-## Unreleased — documentos: um quarto port, versionado, pesquisado a pedido (F2.4, 2026-09-24)
+## 0.1.2 — 2026-11-06 — documentos: um quarto port, versionado, pesquisado a pedido (F2.4, 2026-09-24)
 
 ### Added
 
@@ -554,7 +550,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
   fracção de palavras); o contrato é o INTERVALO. O `vector_score` é o mesmo número nos dois
   (teste de paridade).
 
-## Unreleased — a DOBRA de texto e a RELEVÂNCIA léxica passam a viver aqui: uma dobra, um tokenizador, um score, um piso (2026-09-24)
+## 0.1.2 — 2026-11-06 — a DOBRA de texto e a RELEVÂNCIA léxica passam a viver aqui: uma dobra, um tokenizador, um score, um piso (2026-09-24)
 
 ### Added
 
@@ -662,7 +658,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
   o par é medido na mesma condição, para que o tecto não possa passar por o tracer estar ligado
   numa metade e desligado na outra.
 
-## Unreleased — o vocabulário de status deixa de ser escrito à mão dentro do SQL (2026-08-27)
+## 0.1.2 — 2026-11-06 — o vocabulário de status deixa de ser escrito à mão dentro do SQL (2026-08-27)
 
 ### Changed
 
@@ -703,7 +699,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
   escritas deste pacote nunca exercitam porque `upsert_edge` manda sempre um status, mas que
   decide o que um backfill do host ou um restauro produzem).
 
-## Unreleased — a retenção passa a ver os scopes que nenhum tenant possui (2026-08-27)
+## 0.1.2 — 2026-11-06 — a retenção passa a ver os scopes que nenhum tenant possui (2026-08-27)
 
 ### Added
 
@@ -732,7 +728,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
   Vive em `maintenance`, com nome próprio, e **não pede scope** — se algum dia passar a pedir,
   deixa de poder ver o órfão, que é a única razão de existir. Um teste prende também isso.
 
-## Unreleased — a poda pode CONTAR antes de apagar (2026-08-27)
+## 0.1.2 — 2026-11-06 — a poda pode CONTAR antes de apagar (2026-08-27)
 
 ### Added
 
@@ -764,7 +760,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
   o seu próprio controlo (`test_WITHOUT_the_ceiling_the_confirmed_fact_would_go`), que prova que
   mede o tecto e não a idade.
 
-## Unreleased — o tipo do nó é normalizado na FRONTEIRA (2026-08-27)
+## 0.1.2 — 2026-11-06 — o tipo do nó é normalizado na FRONTEIRA (2026-08-27)
 
 ### Fixed
 
@@ -795,7 +791,7 @@ CONTEÚDO diferente e outras 10 só com a ordem trocada.
   **Não resolve os 10 grupos** de `Anselmo/CONCEPT` vs `Anselmo/PERSON`: isso é desacordo semântico
   sobre o que a coisa É, outro eixo, e continua parqueado.
 
-## Unreleased
+## 0.1.2 — 2026-11-06
 
 ### Added
 

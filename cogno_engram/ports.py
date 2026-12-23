@@ -125,9 +125,14 @@ class MemoryStore(Protocol):
 
     # ── memories ─────────────────────────────────────────────────────────
     async def save_memory(self, memory: MemoryRecord) -> None: ...   # upsert
+    # ``min_score`` drops the memories whose fused score (``weights.vector * cosine +
+    # weights.lexical * lexical + weights.feedback * feedback``) is below it, an absent signal
+    # counting as 0. ``None`` returns the best ``limit`` whatever they score. It says nothing
+    # about a query with neither text nor vector: that list is chronological, not scored.
     async def load_memories(self, scope: str, *, query: Optional[RetrievalQuery] = None,
                             limit: int = 50,
-                            weights: Optional[HybridWeights] = None) -> list[MemoryRecord]: ...
+                            weights: Optional[HybridWeights] = None,
+                            min_score: Optional[float] = None) -> list[MemoryRecord]: ...
     async def adjust_feedback_score(self, scope: str, query_text: str, delta: float,
                                     *, limit: int = 10) -> int: ...
     # Bulk walk for maintenance (re-embedding), NOT retrieval: ``load_memories`` is a ranked

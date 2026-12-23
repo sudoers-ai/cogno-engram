@@ -50,6 +50,11 @@ window = await buffer.window(scope, session_id, size=10)        # short-term epi
 # → render `top` + `window` into the anima EGO/SUPEREGO prompts (host's job)
 ```
 
+`PostgresStore(memory_any_term=True)` lets a question match a memory on any of its words, in the
+configured language or in English, instead of on all of them; `load_memories(..., min_score=...)`
+drops weak matches. Both are off by default. Check `getattr(PostgresStore, "memory_any_term", None)
+is not None` before passing the option to an older version.
+
 ## Persist + Tier-1 (every turn)
 
 ```python

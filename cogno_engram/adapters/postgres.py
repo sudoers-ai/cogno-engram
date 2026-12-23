@@ -27,13 +27,13 @@ import re
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime
-from typing import Any, AsyncIterator, Optional
+from typing import Any, AsyncIterator, Optional, Sequence
 from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.rows import dict_row
 
-from cogno_engram import write_loss
+from cogno_engram import lexical, write_loss
 from cogno_engram.documents import (
     CLAIM_EXPIRED,
     CLAIM_MISSING,
@@ -1093,7 +1093,29 @@ HNSW_ITERATIVE_SCAN = (
 
 
 class PostgresStore(_PgBase):
-    """Reference ``MemoryStore`` + ``SupportsVectorSearch``."""
+    """Reference ``MemoryStore`` + ``SupportsVectorSearch``.
+
+    ``memory_any_term`` changes the WORD half of ``load_memories``. Off, the query's words must
+    ALL be in a memory, read through the one dictionary ``ts_config`` names: a question with a
+    word the memory lacks finds nothing, and so does an English question over English memories
+    when a stem differs. On, any word is enough, the lexical score is the share of the query's
+    words the memory carries, and a word matches through ``ts_config`` or any of
+    ``memory_extra_ts_configs``. A word one of those dictionaries calls a stopword counts for
+    nothing. No schema change: the extra vectors are computed as the query reads the scope, which
+    this search already scans whole."""
+
+    #: A class attribute so a caller can ask a store whether it knows the option.
+    memory_any_term = False
+
+    def __init__(self, *, dsn: Optional[str] = None, pool=None,
+                 ts_config: str = DEFAULT_TS_CONFIG, mask_pii: bool = False,
+                 trace_revision_window_s: float = TRACE_REVISION_WINDOW_S,
+                 memory_any_term: bool = False,
+                 memory_extra_ts_configs: Sequence[str] = ("english",)) -> None:
+        super().__init__(dsn=dsn, pool=pool, ts_config=ts_config, mask_pii=mask_pii,
+                         trace_revision_window_s=trace_revision_window_s)
+        self.memory_any_term = bool(memory_any_term)
+        self._extra_ts = tuple(_validate_ts_config(c) for c in memory_extra_ts_configs)
 
     def supports_vector(self) -> bool:
         return True
@@ -1600,11 +1622,13 @@ class PostgresStore(_PgBase):
 
     async def load_memories(self, scope: str, *, query: Optional[RetrievalQuery] = None,
                             limit: int = 50,
-                            weights: Optional[HybridWeights] = None) -> list[MemoryRecord]:
+                            weights: Optional[HybridWeights] = None,
+                            min_score: Optional[float] = None) -> list[MemoryRecord]:
         _require_scope(scope)
         w = weights or HybridWeights()
         where = "WHERE scope = %s"
         params: list = [scope]
+        full: Any
         if query and query.categories:
             where += " AND category = ANY(%s)"
             params.append(query.categories)
@@ -1613,7 +1637,11 @@ class PostgresStore(_PgBase):
         q_txt = query.text if (query and query.text and query.text.strip()) else None
         tsq = f"plainto_tsquery('{self._ts}', %s)"
 
-        if q_emb is not None and q_txt is not None:
+        if (q_emb is not None or q_txt is not None) and (
+                min_score is not None or (self.memory_any_term and q_txt is not None)):
+            sql, full = self._scored_memories_sql(
+                scope, query.categories if query else None, q_emb, q_txt, w, min_score, limit)
+        elif q_emb is not None and q_txt is not None:
             sql = (
                 f"SELECT id, scope, category, content, confidence, feedback_score, first_heard_by, created_at, "
                 f"  ({w.vector} * (1.0 - (embedding <=> %s::vector)) "
@@ -1644,6 +1672,69 @@ class PostgresStore(_PgBase):
                              confidence=r["confidence"], feedback_score=r["feedback_score"],
                              first_heard_by=r["first_heard_by"],
                              created_at=r["created_at"], id=str(r["id"])) for r in rows]
+
+    def _scored_memories_sql(self, scope: str, categories: "Optional[list[str]]",
+                             q_emb: "Optional[list[float]]", q_txt: Optional[str],
+                             w: HybridWeights, min_score: Optional[float],
+                             limit: int) -> "tuple[str, dict]":
+        """``load_memories`` when it needs each row's score: any-term search, or a ``min_score``.
+
+        Apart from the historical statements so that those stay as they were, byte for byte."""
+        any_term = self.memory_any_term and q_txt is not None
+        params: dict = {"scope": scope, "wv": float(w.vector), "wl": float(w.lexical),
+                        "wf": float(w.feedback), "limit": limit}
+        where, joins, terms_cte = "m.scope = %(scope)s", "", ""
+        vector = lexical_score = "0.0"
+        if categories:
+            where += " AND m.category = ANY(%(categories)s)"
+            params["categories"] = categories
+        if q_emb is not None:
+            params["embedding"] = _vec(q_emb)
+            vector = "(1.0 - (m.embedding <=> %(embedding)s::vector))"
+            where += " AND m.embedding IS NOT NULL"
+        if any_term:
+            # One array of lexemes per word and dictionary, matched against the same dictionary's
+            # vector of the memory. A word that some dictionary reduces to nothing is a stopword
+            # there, and is dropped for all: "the" would otherwise match every English memory.
+            params["terms"] = lexical.query_terms(q_txt or "")
+            configs = [self._ts, *(c for c in self._extra_ts if c != self._ts)]
+            lexemes = ", ".join(f"tsvector_to_array(to_tsvector('{c}', w)) AS q{i}"
+                                for i, c in enumerate(configs))
+            kept = " AND ".join(f"cardinality(q{i}) > 0" for i in range(len(configs)))
+            stored = ["m.tsv", *(f"to_tsvector('{c}', m.content)" for c in configs[1:])]
+            vectors = ", ".join(f"tsvector_to_array({v}) AS d{i}" for i, v in enumerate(stored))
+            hit = " OR ".join(f"t.q{i} <@ d.d{i}" for i in range(len(configs)))
+            terms_cte = (f"WITH terms AS MATERIALIZED (SELECT * FROM (SELECT {lexemes} "
+                         f"FROM unnest(%(terms)s::text[]) AS w) q WHERE {kept}) ")
+            # OFFSET 0 keeps the vectors computed once per memory, not once per term.
+            joins = (f" CROSS JOIN LATERAL (SELECT {vectors} OFFSET 0) d"
+                     f" CROSS JOIN LATERAL (SELECT COALESCE(count(*) FILTER (WHERE {hit})::float8"
+                     f" / NULLIF(count(*), 0), 0) AS coverage FROM terms t) c")
+            lexical_score = "c.coverage"
+            if q_emb is None:
+                where += " AND c.coverage > 0"
+        elif q_txt is not None:
+            params["text"] = q_txt
+            tsq = f"plainto_tsquery('{self._ts}', %(text)s)"
+            lexical_score = f"ts_rank_cd(m.tsv, {tsq})"
+            if q_emb is None:
+                where += f" AND m.tsv @@ {tsq}"
+        score = (f"(%(wv)s * {vector} + %(wl)s * {lexical_score} "
+                 f"+ %(wf)s * COALESCE(m.feedback_score, 0))")
+        # With one signal and no any-term, the order is the one the historical statement uses.
+        rank = score
+        if not any_term and q_emb is None:
+            rank = lexical_score
+        elif q_txt is None:
+            rank = f"({vector} + COALESCE(m.feedback_score, 0) * 0.1)"
+        floor = ""
+        if min_score is not None:
+            floor = " WHERE s.score >= %(min_score)s"
+            params["min_score"] = float(min_score)
+        return (f"{terms_cte}SELECT * FROM (SELECT m.id, m.scope, m.category, m.content, "
+                f"m.confidence, m.feedback_score, m.first_heard_by, m.created_at, "
+                f"{rank} AS rank, {score} AS score FROM memories m{joins} WHERE {where}) s{floor} "
+                f"ORDER BY s.rank DESC, s.created_at DESC, s.id LIMIT %(limit)s"), params
 
     async def scan_memories(self, scope: str, *, after_id: "Optional[str]" = None,
                             limit: int = 1000) -> list[MemoryRecord]:

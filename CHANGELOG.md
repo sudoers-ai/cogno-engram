@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased — one graph node per label (opt-in)
+
+### Added
+
+- **`one_node_per_label`** on `PostgresKnowledgeGraph` and `InMemoryGraph` (default `False`, which
+  keeps each adapter exactly as it was). The unique index includes the node type, so two extractions
+  that typed the same label differently left two rows. With the option on, `upsert_node` and the
+  endpoints `upsert_edge` creates follow one rule, `types.reuse_stored_node`: the same type is
+  updated; `CONCEPT` lands on the node already there; a specific type promotes a lone `CONCEPT`;
+  between two specific types the stored one wins, except that a `PERSON` or an `ANIMAL` stays
+  apart. On a node of another type the attributes only fill gaps, so a stored `identity_id` is
+  never replaced. Whitespace in labels is collapsed on write. Postgres serialises writers of the
+  same label with a transaction-level advisory lock. No schema change and no new index; rows
+  stored before are left as they are.
+- **`node_filter`** on `hypnos.periodic_consolidate`: a `label -> bool` predicate that vetoes labels
+  before any node is written, and the edges that name them. With it given, a node is written only
+  when a surviving edge links it. `None` (the default) changes nothing.
+- **`across_types=True`** on `fold_migration.fold_collisions` / `merge_fold_collisions`: reports and
+  merges the rows the same rule would have kept as one node. Default `False`: same label and same
+  type only, as before. A label that names a `PERSON` or an `ANIMAL` is reported with
+  `Merge.report_only` and left untouched, unless `merge_people_and_animals=True` is also passed.
+
+### Fixed
+
+- **The dry run of `merge_fold_collisions` counts each edge once.** An edge it would drop as a
+  duplicate or a self-loop was also counted in `edges_repointed`, so the plan did not match what
+  applying it did. Applying is unchanged.
+
 ## 0.1.3 — 2026-12-15 — optional semantic `KnowledgeIndex` over a `MemoryStore`
 
 ### Fixed

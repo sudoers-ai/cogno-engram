@@ -52,10 +52,12 @@ from cogno_engram.types import (
     SessionSummary,
     TurnRecord,
     TurnTrace,
+    NODE_TYPES_KEPT_APART,
     VALID_EDGE_STATUS,
     VALID_NODE_TYPES,
     VALID_PROXIMITY_RELATIONS,
     require_edge_status,
+    reuse_stored_node,
     audience_can_read,
     audience_for,
     sanitize_audience,
@@ -89,6 +91,8 @@ __all__ = [
     "Session", "TurnRecord", "TurnTrace", "MemoryRecord", "GraphNode", "GraphEdge", "NodeContext", "GraphStats",
     "RetrievalQuery", "HybridWeights", "SessionSummary",
     "DEFAULT_CONFIDENCE", "VALID_NODE_TYPES",
+    # one node per label (see types.reuse_stored_node)
+    "NODE_TYPES_KEPT_APART", "reuse_stored_node",
     # reference adapters
     "InMemoryStore", "InMemoryBuffer", "InMemoryGraph", "InMemoryDocumentStore",
     # consolidation + maintenance + reranking + graph helpers

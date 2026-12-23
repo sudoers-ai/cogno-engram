@@ -92,11 +92,12 @@ from cogno_engram.documents import (
 )
 from cogno_engram.chunking import chunk_text
 from cogno_engram.trace_policy import TRACE_REVISION_WINDOW_S
-from cogno_engram.folding import FOLD_FUNCTION_SQL, fold_label
+from cogno_engram.folding import FOLD_FUNCTION_SQL, fold_label, has_diacritics, squeeze_label
 from cogno_engram.types import (
     AUDIENCE_STAFF,
     AUDIENCE_TENANT,
     AUDIENCE_UNCLASSIFIED,
+    reuse_stored_node,
     sanitize_audience,
     EDGE_ACCEPTED,
     EDGE_PROPOSED,
@@ -1807,33 +1808,114 @@ class PostgresKnowledgeGraph(_PgBase):
     node ids the edge table joins on (creating bare nodes when needed).
     """
 
+    #: Off: a label may hold one node PER TYPE, as the unique index allows. On: it holds one node,
+    #: chosen by ``types.reuse_stored_node`` (only a PERSON or an ANIMAL stays apart from another
+    #: specific type), and labels are stored with their whitespace collapsed. A class attribute so
+    #: a caller can also ask an adapter whether it knows the option.
+    one_node_per_label = False
+
+    def __init__(self, *, dsn: Optional[str] = None, pool=None,
+                 ts_config: str = DEFAULT_TS_CONFIG, mask_pii: bool = False,
+                 trace_revision_window_s: float = TRACE_REVISION_WINDOW_S,
+                 one_node_per_label: bool = False) -> None:
+        super().__init__(dsn=dsn, pool=pool, ts_config=ts_config, mask_pii=mask_pii,
+                         trace_revision_window_s=trace_revision_window_s)
+        self.one_node_per_label = bool(one_node_per_label)
+
     async def upsert_node(self, node: GraphNode) -> int:
         _require_scope(node.scope)
-        async with self._conn() as conn:
-            cur = await conn.execute(
-                """INSERT INTO knowledge_nodes (scope, label, node_type, attributes, embedding)
-                   VALUES (%s, %s, %s, %s::jsonb, %s::vector)
-                   ON CONFLICT (scope, engram_fold(label), node_type) DO UPDATE SET
-                       -- A grafia com DIACRÍTICOS ganha, e só sobe, nunca desce. Sem isto o
-                       -- primeiro a chegar ficava para sempre — e como o contacto escreve o nome
-                       -- sem acento metade das vezes, "Jose" chegava primeiro e a linha nunca mais
-                       -- voltava a ser "José". Era o contrário exacto do que o `folding` promete:
-                       -- o rótulo original é o que se guarda e se mostra; perder o acento no nome
-                       -- de uma pessoa é o que esta funcionalidade existe para EVITAR.
-                       -- Determinístico e sem oscilar: uma vez acentuado, fica.
-                       label      = CASE
-                           WHEN engram_fold(EXCLUDED.label)
-                                  <> lower(EXCLUDED.label COLLATE "und-x-icu")
-                            AND engram_fold(knowledge_nodes.label)
-                                  =  lower(knowledge_nodes.label COLLATE "und-x-icu")
-                           THEN EXCLUDED.label ELSE knowledge_nodes.label END,
-                       attributes = knowledge_nodes.attributes || EXCLUDED.attributes,
-                       embedding  = COALESCE(EXCLUDED.embedding, knowledge_nodes.embedding),
-                       updated_at = now()
-                   RETURNING id""",
-                (node.scope, node.label, node.node_type, json.dumps(node.attributes),
-                 _vec(node.embedding)))
-            row = await cur.fetchone()
+        async with self._conn() as conn, self._labels_locked(conn, node.scope, node.label):
+            label = await self._write_label(conn, node.scope, node.label)
+            if self.one_node_per_label:
+                cur = await conn.execute(
+                    "SELECT id, label, node_type FROM knowledge_nodes "
+                    " WHERE scope = %s AND engram_fold(label) = engram_fold(%s) ORDER BY id",
+                    (node.scope, label))
+                rows = await cur.fetchall()
+                reuse = reuse_stored_node(node.node_type, [r["node_type"] for r in rows])
+                if reuse is not None and rows[reuse[0]]["node_type"] != node.node_type:
+                    return await self._reuse_node(conn, rows[reuse[0]], reuse[1], label, node)
+            return await self._upsert_typed(conn, label, node)
+
+    @asynccontextmanager
+    async def _labels_locked(self, conn, scope: str, *labels: str) -> AsyncIterator[None]:
+        """With ``one_node_per_label``, one transaction holding a lock per label; else nothing.
+
+        The unique index includes the type, so it cannot stop two writers that each found no node
+        and insert ``OBJECT`` and ``CONCEPT``: reading and writing have to be one step per label.
+        The locks are taken in sorted order, so two edges naming the same pair in opposite
+        directions cannot deadlock, and they end with the transaction."""
+        if not self.one_node_per_label:
+            yield
+            return
+        async with conn.transaction():
+            keys = set()
+            for label in labels:
+                cur = await conn.execute(
+                    "SELECT hashtextextended(%s || engram_fold(%s), 0) AS k",
+                    (f"{scope}\x1f", squeeze_label(label)))
+                keys.add((await cur.fetchone())["k"])
+            for key in sorted(keys):
+                await conn.execute("SELECT pg_advisory_xact_lock(%s)", (key,))
+            yield
+
+    async def _write_label(self, conn, scope: str, label: str) -> str:
+        """The spelling to look a label up and store it by: whitespace collapsed, when the option
+        is on. A row stored BEFORE with the uncollapsed spelling keeps answering to it, so
+        rewriting that row (a re-embedding pass) updates it instead of adding a second one."""
+        squeezed = squeeze_label(label) if self.one_node_per_label else label
+        if squeezed == label:
+            return label
+        cur = await conn.execute(
+            "SELECT 1 FROM knowledge_nodes "
+            " WHERE scope = %s AND engram_fold(label) = engram_fold(%s) LIMIT 1", (scope, label))
+        return label if await cur.fetchone() else squeezed
+
+    @staticmethod
+    async def _reuse_node(conn, stored: dict, node_type: str, label: str,
+                          node: GraphNode) -> int:
+        """Write ``node`` onto a stored node of ANOTHER type, which ends as ``node_type``.
+
+        The attributes only fill gaps (stored keys win, ``identity_id`` included): they were
+        recorded about a node of a different type, and this one must not take its place. The
+        accented spelling still wins, as on a same-type upsert."""
+        rename = has_diacritics(label) and not has_diacritics(stored["label"])
+        await conn.execute(
+            "UPDATE knowledge_nodes SET label = %s, node_type = %s, "
+            "       attributes = %s::jsonb || coalesce(attributes, '{}'::jsonb), "
+            "       embedding = COALESCE(%s::vector, embedding), updated_at = now() "
+            " WHERE id = %s",
+            (label if rename else stored["label"], node_type, json.dumps(node.attributes),
+             _vec(node.embedding), stored["id"]))
+        return stored["id"]
+
+    @staticmethod
+    async def _upsert_typed(conn, label: str, node: GraphNode) -> int:
+        """Insert, or update the node with this label AND this type."""
+        cur = await conn.execute(
+            """INSERT INTO knowledge_nodes (scope, label, node_type, attributes, embedding)
+               VALUES (%s, %s, %s, %s::jsonb, %s::vector)
+               ON CONFLICT (scope, engram_fold(label), node_type) DO UPDATE SET
+                   -- A grafia com DIACRÍTICOS ganha, e só sobe, nunca desce. Sem isto o
+                   -- primeiro a chegar ficava para sempre — e como o contacto escreve o nome
+                   -- sem acento metade das vezes, "Jose" chegava primeiro e a linha nunca mais
+                   -- voltava a ser "José". Era o contrário exacto do que o `folding` promete:
+                   -- o rótulo original é o que se guarda e se mostra; perder o acento no nome
+                   -- de uma pessoa é o que esta funcionalidade existe para EVITAR.
+                   -- Determinístico e sem oscilar: uma vez acentuado, fica.
+                   label      = CASE
+                       WHEN engram_fold(EXCLUDED.label)
+                              <> lower(EXCLUDED.label COLLATE "und-x-icu")
+                        AND engram_fold(knowledge_nodes.label)
+                              =  lower(knowledge_nodes.label COLLATE "und-x-icu")
+                       THEN EXCLUDED.label ELSE knowledge_nodes.label END,
+                   attributes = knowledge_nodes.attributes || EXCLUDED.attributes,
+                   embedding  = COALESCE(EXCLUDED.embedding, knowledge_nodes.embedding),
+                   updated_at = now()
+               RETURNING id""",
+            (node.scope, label, node.node_type, json.dumps(node.attributes),
+             _vec(node.embedding)))
+        row = await cur.fetchone()
         return row["id"]
 
     async def _resolve_node_id(self, conn, scope: str, label: str) -> int:
@@ -1872,9 +1954,12 @@ class PostgresKnowledgeGraph(_PgBase):
 
     async def upsert_edge(self, edge: GraphEdge) -> None:
         _require_scope(edge.scope)
-        async with self._conn() as conn:
-            src = await self._resolve_node_id(conn, edge.scope, edge.source)
-            tgt = await self._resolve_node_id(conn, edge.scope, edge.target)
+        async with self._conn() as conn, \
+                self._labels_locked(conn, edge.scope, edge.source, edge.target):
+            src = await self._resolve_node_id(
+                conn, edge.scope, await self._write_label(conn, edge.scope, edge.source))
+            tgt = await self._resolve_node_id(
+                conn, edge.scope, await self._write_label(conn, edge.scope, edge.target))
             await conn.execute(
                 f"""INSERT INTO knowledge_edges
                    (scope, source_id, target_id, relation, confidence, source_session,

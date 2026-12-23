@@ -20,7 +20,7 @@ from uuid import uuid4
 
 
 from cogno_engram import textfold
-from cogno_engram.folding import fold_label, has_diacritics
+from cogno_engram.folding import fold_label, has_diacritics, squeeze_label
 from cogno_engram.documents import (
     COMMIT_DELETED,
     COMMIT_READY,
@@ -85,6 +85,7 @@ from cogno_engram.trace_policy import TRACE_REVISION_WINDOW_S
 from cogno_engram.types import (
     AUDIENCE_STAFF,
     audience_can_read,
+    reuse_stored_node,
     sanitize_audience,
     EDGE_ACCEPTED,
     GraphStats,
@@ -556,10 +557,20 @@ class InMemoryBuffer:
 
 
 class InMemoryGraph:
-    """Reference ``KnowledgeGraph`` — typed nodes + directed edges + BFS walk."""
+    """Reference ``KnowledgeGraph`` — typed nodes + directed edges + BFS walk.
 
-    def __init__(self) -> None:
+    By default a label holds ONE node here whatever the types say (the first type stays), while the
+    Postgres adapter keeps one per type. With ``one_node_per_label=True`` both follow
+    ``types.reuse_stored_node`` and hold the same nodes.
+    """
+
+    def __init__(self, *, one_node_per_label: bool = False) -> None:
+        self.one_node_per_label = bool(one_node_per_label)
         self._nodes: dict[tuple[str, str], GraphNode] = {}   # (scope, fold_label(label)) -> node
+        # The later nodes of a label whose types stay apart; empty unless `one_node_per_label`.
+        # Edges here name LABELS and belong to the node in `_nodes`, the oldest one, which is
+        # the one the Postgres adapter links when no spelling matches exactly.
+        self._apart: dict[tuple[str, str], list[GraphNode]] = {}
         self._edges: list[GraphEdge] = []
         self._next_id = 1
 
@@ -584,11 +595,41 @@ class InMemoryGraph:
             out.add(fold_label(e.target))
         return out
 
+    def _listed(self, scope: str, audience: str) -> "list[GraphNode]":
+        """The nodes this reader may see. One kept apart has no edge of its own, so: staff only."""
+        visible = self._visible_labels(scope, audience)
+        nodes = [n for (s, lbl), n in self._nodes.items() if s == scope and lbl in visible]
+        if self._apart and audience == AUDIENCE_STAFF:
+            nodes += [n for (s, _), twins in self._apart.items() if s == scope for n in twins]
+            nodes.sort(key=lambda n: n.id or 0)
+        return nodes
+
+    def _is_apart(self, node: GraphNode) -> bool:
+        return any(n is node for twins in self._apart.values() for n in twins)
+
     async def upsert_node(self, node: GraphNode) -> int:
         _require_scope(node.scope)
+        if self.one_node_per_label:
+            node.label = squeeze_label(node.label)
         key = (node.scope, fold_label(node.label))
         existing = self._nodes.get(key)
         now = datetime.now(timezone.utc)
+        if self.one_node_per_label and existing is not None:
+            stored = [existing, *self._apart.get(key, [])]
+            reuse = reuse_stored_node(node.node_type, [n.node_type for n in stored])
+            if reuse is None:
+                node.id = self._next_id
+                self._next_id += 1
+                node.created_at = node.created_at or now
+                node.updated_at = node.updated_at or now
+                self._apart.setdefault(key, []).append(node)
+                return node.id
+            existing = stored[reuse[0]]
+            if existing.node_type != node.node_type:
+                existing.node_type = reuse[1]
+                # Another type's node: the attributes only fill gaps (see the Postgres twin).
+                # The merge below then finds every key already holding the stored value.
+                node = replace(node, attributes={**node.attributes, **existing.attributes})
         if existing is not None:
             # A grafia com DIACRÍTICOS sobe, nunca desce — paridade com o `ON CONFLICT` do
             # Postgres. Sem isto o primeiro a chegar ficava para sempre, e como o contacto
@@ -614,6 +655,9 @@ class InMemoryGraph:
         # Parity with the Postgres adapter: an edge's endpoints are auto-created when missing
         # (Pg's _resolve_node_id INSERTs with the column default node_type='CONCEPT'), so an
         # LLM extraction that lists an edge without declaring both nodes never dangles.
+        if self.one_node_per_label:
+            edge = replace(edge, source=squeeze_label(edge.source),
+                           target=squeeze_label(edge.target))
         for label in (edge.source, edge.target):
             if (edge.scope, fold_label(label)) not in self._nodes:
                 await self.upsert_node(GraphNode(edge.scope, label, "CONCEPT"))
@@ -675,7 +719,6 @@ class InMemoryGraph:
                                       *, audience: str, limit: int = 5,
                                       related_only: bool = False) -> list[GraphNode]:
         _require_scope(scope)
-        visible = self._visible_labels(scope, audience)
         related: set = set()
         if related_only:
             # ACCEPTED only — `walk` skips every other status, so an unreviewed edge does not
@@ -686,9 +729,10 @@ class InMemoryGraph:
                        if e.scope == scope and e.status == EDGE_ACCEPTED
                        for lbl in (e.source, e.target)}
         scored = [(_cosine(embedding, n.embedding), n)
-                  for n in self._nodes.values()
-                  if n.scope == scope and n.embedding and fold_label(n.label) in visible
-                  and (not related_only or fold_label(n.label) in related)]
+                  for n in self._listed(scope, audience)
+                  if n.embedding
+                  and (not related_only
+                       or (fold_label(n.label) in related and not self._is_apart(n)))]
         scored.sort(key=lambda pair: pair[0], reverse=True)
         return [n for _, n in scored[:limit]]
 
@@ -793,10 +837,8 @@ class InMemoryGraph:
                          node_type: Optional[str] = None,
                          limit: int = 100) -> list[GraphNode]:
         _require_scope(scope)
-        visible = self._visible_labels(scope, audience)
-        nodes = [n for (s, lbl), n in self._nodes.items()
-                 if s == scope and lbl in visible
-                 and (node_type is None or n.node_type == node_type)]
+        nodes = [n for n in self._listed(scope, audience)
+                 if node_type is None or n.node_type == node_type]
         return nodes[:limit]
 
     async def count_nodes(self, scope: str, *, audience: str,
@@ -813,10 +855,8 @@ class InMemoryGraph:
         """
         _require_scope(scope)
         want = fold_label(label.strip()) if label is not None else None
-        visible = self._visible_labels(scope, audience)
-        return sum(1 for (s, lbl), n in self._nodes.items()
-                   if s == scope and lbl in visible
-                   and (want is None
+        return sum(1 for n in self._listed(scope, audience)
+                   if (want is None
                         or fold_label((n.label or "").strip()) == want)
                    # EXACT, like the Postgres twin and like `list_nodes`: node types are a
                    # closed vocabulary the writer already normalised, and folding here would
@@ -841,8 +881,7 @@ class InMemoryGraph:
         dressed as a reason — and that is the exact shape `José`/`Jose` had before it was a defect.
         """
         _require_scope(scope)
-        visible = self._visible_labels(scope, audience)
-        nodes = [n for (sc, lbl), n in self._nodes.items() if sc == scope and lbl in visible]
+        nodes = self._listed(scope, audience)
         by_type: dict = {}
         for n in nodes:
             by_type[n.node_type] = by_type.get(n.node_type, 0) + 1
@@ -860,19 +899,19 @@ class InMemoryGraph:
         # Ties keep the store's own order (`id`), which is what the caller's previous version
         # inherited from `list_nodes` (`ORDER BY id`). Sorting ties by LABEL is equally
         # deterministic and quietly different — see the Postgres twin.
-        ranked = sorted(nodes, key=lambda n: (-degree.get(fold_label(n.label), 0), n.id or 0))
+        def degree_of(n: GraphNode) -> int:
+            return 0 if self._is_apart(n) else degree.get(fold_label(n.label), 0)
+
+        ranked = sorted(nodes, key=lambda n: (-degree_of(n), n.id or 0))
         return GraphStats(
             total_nodes=len(nodes), total_edges=len(seen), by_type=by_type,
-            top_connected=[(n, degree.get(fold_label(n.label), 0)) for n in ranked[:max(0, top)]])
+            top_connected=[(n, degree_of(n)) for n in ranked[:max(0, top)]])
 
     async def scan_nodes(self, scope: str, *, audience: str,
                          after_id: Optional[int] = None,
                          limit: int = 1000) -> list[GraphNode]:
         _require_scope(scope)
-        visible = self._visible_labels(scope, audience)
-        nodes = sorted((n for (s, lbl), n in self._nodes.items()
-                        if s == scope and lbl in visible),
-                       key=lambda n: n.id or 0)
+        nodes = sorted(self._listed(scope, audience), key=lambda n: n.id or 0)
         if after_id is not None:
             nodes = [n for n in nodes if (n.id or 0) > after_id]
         return nodes[:limit]
@@ -889,7 +928,19 @@ class InMemoryGraph:
         key = (scope, fold_label(label))
         if key not in self._nodes:
             return False
-        del self._nodes[key]
+        twins = self._apart.get(key, [])
+        if twins:
+            # Several nodes answer to this label: only an exact, unique spelling names one of
+            # them, and an ambiguous delete is refused (parity with Pg's `_one_node_id`).
+            exact = [n for n in (self._nodes[key], *twins) if n.label == label]
+            if len(exact) != 1:
+                return False
+            if exact[0] is not self._nodes[key]:
+                twins.remove(exact[0])
+                return True
+            self._nodes[key] = twins.pop(0)
+        else:
+            del self._nodes[key]
         # cascade: drop edges touching the node
         self._edges = [e for e in self._edges
                        if not (e.scope == scope and fold_label(label) in (fold_label(e.source), fold_label(e.target)))]
@@ -909,7 +960,9 @@ class InMemoryGraph:
         self._edges = [e for e in self._edges if e.scope != scope]
         before_nodes = len(self._nodes)
         self._nodes = {k: n for k, n in self._nodes.items() if k[0] != scope}
-        return (before_edges - len(self._edges)) + (before_nodes - len(self._nodes))
+        apart = sum(len(twins) for k, twins in self._apart.items() if k[0] == scope)
+        self._apart = {k: twins for k, twins in self._apart.items() if k[0] != scope}
+        return ((before_edges - len(self._edges)) + (before_nodes - len(self._nodes)) + apart)
 
 
 # ── documents ────────────────────────────────────────────────────────────────────────

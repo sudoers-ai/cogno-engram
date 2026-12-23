@@ -29,10 +29,11 @@ from __future__ import annotations
 import inspect
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 
+from cogno_engram.folding import fold_label, squeeze_label
 from cogno_engram.ports import KnowledgeGraph, MemoryStore
 from cogno_engram.types import (
     AUDIENCE_UNCLASSIFIED,
@@ -303,12 +304,16 @@ async def _extract_relations(kg: KnowledgeGraph, backend: Any, *, scope: str, se
                              edge_filter: Optional[Callable[[str, str, str], bool]] = None,
                              status: "Union[str, Callable[[str, str, str], str]]" =
                              EDGE_ACCEPTED,
-                             audience: str = AUDIENCE_UNCLASSIFIED) -> int:
+                             audience: str = AUDIENCE_UNCLASSIFIED,
+                             node_filter: Optional[Callable[[str], bool]] = None) -> int:
     """LLM relation extraction → upsert nodes + edges (source_session tagged).
 
     ``edge_filter(source, target, relation) -> bool`` (optional) vetoes edges before upsert
     — the caller decides which relations are worth persisting (e.g. a host dropping volatile
-    domain state that belongs to a live read, not the durable graph). Default keeps all."""
+    domain state that belongs to a live read, not the durable graph). Default keeps all.
+
+    ``node_filter(label) -> bool`` (optional) vetoes labels, before any node is written. See
+    ``periodic_consolidate``."""
     text = await _generate(backend, system, prompt.format(transcript=_transcript(turns)))
     try:
         data = json.loads(_strip_fence(text))
@@ -319,9 +324,31 @@ async def _extract_relations(kg: KnowledgeGraph, backend: Any, *, scope: str, se
         logger.warning("stage=hypnos event=parse_failed kind=relations reason=not_object scope=%s", scope)
         return 0
 
+    def _wanted_edges() -> "Iterator[tuple[dict, str, str, str]]":
+        for edge in data.get("edges", []) or []:
+            if not isinstance(edge, dict) or not (edge.get("source") and edge.get("target")
+                                                  and edge.get("relation")):
+                continue
+            src, tgt, rel = str(edge["source"]), str(edge["target"]), str(edge["relation"])
+            if node_filter is not None and not (node_filter(src) and node_filter(tgt)):
+                continue                      # `upsert_edge` would create the vetoed endpoint
+            if edge_filter is not None and not edge_filter(src, tgt, rel):
+                continue                      # caller vetoed (e.g. volatile domain state)
+            yield edge, src, tgt, rel
+
+    # With a node filter the edges are decided FIRST, because a node is only written when one of
+    # them survives to link it. Without one the order is the historical one: nodes, then edges.
+    wanted: "Iterable[tuple[dict, str, str, str]]" = _wanted_edges()
+    linked: Optional[set[str]] = None
+    if node_filter is not None:
+        wanted = list(wanted)
+        linked = {fold_label(squeeze_label(end)) for _, s, t, _ in wanted for end in (s, t)}
+
     for node in data.get("nodes", []) or []:
         if not isinstance(node, dict) or not node.get("label"):
             continue
+        if linked is not None and fold_label(squeeze_label(str(node["label"]))) not in linked:
+            continue                          # vetoed, or no surviving edge touches it
         ntype = str(node.get("type", "CONCEPT")).upper()
         ntype = ntype if ntype in VALID_NODE_TYPES else "CONCEPT"
         gn = GraphNode(scope, str(node["label"]), ntype)
@@ -330,12 +357,7 @@ async def _extract_relations(kg: KnowledgeGraph, backend: Any, *, scope: str, se
         await kg.upsert_node(gn)
 
     edges = 0
-    for edge in data.get("edges", []) or []:
-        if not isinstance(edge, dict) or not (edge.get("source") and edge.get("target") and edge.get("relation")):
-            continue
-        src, tgt, rel = str(edge["source"]), str(edge["target"]), str(edge["relation"])
-        if edge_filter is not None and not edge_filter(src, tgt, rel):
-            continue                          # caller vetoed (e.g. volatile domain state)
+    for edge, src, tgt, rel in wanted:
         try:
             conf = float(edge.get("confidence", 1.0))
         except (TypeError, ValueError):
@@ -437,6 +459,7 @@ async def periodic_consolidate(
     edge_filter: Optional[Callable[[str, str, str], bool]] = None,
     propose_relations: "Union[bool, Callable[[str, str, str], bool]]" = False,
     audience: str = AUDIENCE_UNCLASSIFIED,
+    node_filter: Optional[Callable[[str], bool]] = None,
 ) -> list[MemoryRecord]:
     """Tier 2 — periodic LLM extraction over the last ``batch_n`` (non-disliked) turns.
 
@@ -449,6 +472,12 @@ async def periodic_consolidate(
     ``edge_filter(source, target, relation) -> bool`` (optional) vetoes relations before they
     are persisted — the caller owns the domain judgement of what belongs in the durable graph
     (e.g. dropping volatile state like an appointment/status that a live tool read should own).
+
+    ``node_filter(label) -> bool`` (optional) vetoes LABELS: a price, a date or a generic noun the
+    model listed as an entity. A vetoed label is not written as a node, and neither is an edge that
+    names it, because writing the edge would create the node. With a filter given, a node is also
+    written only when a surviving edge touches it, so no unlinked node is left behind. ``None``
+    (the default) writes every node the model listed, linked or not.
 
     ``propose_relations`` writes the extracted edges as ``proposed`` instead of ``accepted``, so
     they wait for a human before a walk can speak them (``KnowledgeGraph.pending_edges`` /
@@ -500,7 +529,7 @@ async def periodic_consolidate(
                                  system=relation_system, prompt=relation_prompt,
                                  edge_filter=edge_filter,
                                  status=_status_rule(propose_relations),
-                                 audience=audience)
+                                 audience=audience, node_filter=node_filter)
     logger.info("stage=hypnos tier=2 event=periodic_done turns=%d extracted=%d",
                 len(turns), len(mems))
     return mems

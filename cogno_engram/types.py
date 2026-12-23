@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional, TYPE_CHECKING
+from typing import Optional, Sequence, TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from cogno_anima.types import IntentResult, IdResult, StageMetrics
@@ -194,6 +194,43 @@ class GraphNode:
             self.node_type = str(self.node_type or "CONCEPT").strip().upper() or "CONCEPT"
         except Exception:                                   # noqa: BLE001 — see above
             self.node_type = "CONCEPT"
+
+
+# ── One node per label (opt-in) ────────────────────────────────────────────
+
+#: Types that never share a node with a DIFFERENT specific type. A person and a company can carry
+#: the same name and be two things; an object and an event that do are, in practice, one thing
+#: that two extractions typed differently.
+NODE_TYPES_KEPT_APART: frozenset[str] = frozenset({"PERSON", "ANIMAL"})
+
+
+def reuse_stored_node(incoming: str, stored: Sequence[str]) -> Optional[tuple[int, str]]:
+    """Which stored node an incoming one lands on, when a label may hold only one node.
+
+    ``stored`` is the types of the nodes that already carry the label, OLDEST FIRST. Returns
+    ``(index into stored, the type that node has afterwards)``, or ``None`` when the incoming node
+    must be a row of its own. In order:
+
+    1. a node of the same type exists: that one, unchanged;
+    2. ``CONCEPT`` arrives (the "type unknown" default): the oldest node of any other type;
+    3. a specific type arrives and there is only ``CONCEPT``: that node, PROMOTED;
+    4. two different specific types: the stored one wins, unless either is in
+       :data:`NODE_TYPES_KEPT_APART`, in which case they stay apart.
+
+    Pure, and the only place the rule is written: both graph adapters (behind
+    ``one_node_per_label``) and ``fold_migration`` (behind ``across_types``) call it.
+    """
+    for i, kind in enumerate(stored):
+        if kind == incoming:
+            return i, kind
+    specific = [(i, kind) for i, kind in enumerate(stored) if kind != "CONCEPT"]
+    if incoming == "CONCEPT":
+        return specific[0] if specific else None
+    if not specific:
+        return (0, incoming) if stored else None
+    if incoming in NODE_TYPES_KEPT_APART:
+        return None
+    return next(((i, kind) for i, kind in specific if kind not in NODE_TYPES_KEPT_APART), None)
 
 
 # ── Edge curation ──────────────────────────────────────────────────────────

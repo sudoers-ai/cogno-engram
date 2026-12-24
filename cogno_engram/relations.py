@@ -56,6 +56,8 @@ class EdgeCandidate:
     confidence: float = 1.0
     #: The turns the model read (not disliked, the last ``batch_n``).
     turns: "Sequence[TurnRecord]" = ()
+    #: Every node the model declared in the same answer, as ``(label, node type)``.
+    declared: "Sequence[tuple[str, str]]" = ()
 
 
 @dataclass(frozen=True)

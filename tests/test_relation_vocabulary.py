@@ -120,13 +120,13 @@ async def test_a_rule_decides_status_confidence_and_attributes_and_reads_the_tur
 
     def rule(edge):
         heard.append((edge.source_type, edge.target_type, edge.confidence,
-                      [t.voiced_by for t in edge.turns]))
+                      [t.voiced_by for t in edge.turns], edge.declared))
         return EdgeDecision(edge.source, edge.target, edge.relation, status=EDGE_ACCEPTED,
                             confidence=0.3, attributes={"_turn": 1})
 
     _, _, seen = await _run([("Ana", "PERSON"), ("Acme", "ORG")], [("Ana", "WORKS_AT", "Acme")],
                             edge_rule=rule, propose_relations=True)
-    assert heard == [("PERSON", "ORG", 0.7, ["TUTOR"])]
+    assert heard == [("PERSON", "ORG", 0.7, ["TUTOR"], (("Ana", "PERSON"), ("Acme", "ORG")))]
     (edge,) = seen
     assert (edge.confidence, edge.status, edge.attributes) == (0.3, EDGE_ACCEPTED, {"_turn": 1})
 

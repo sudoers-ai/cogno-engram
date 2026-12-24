@@ -334,10 +334,12 @@ async def _extract_relations(kg: KnowledgeGraph, backend: Any, *, scope: str, se
         logger.warning("stage=hypnos event=parse_failed kind=relations reason=not_object scope=%s", scope)
         return 0
 
-    declared: "dict[str, str]" = {}           # what `edge_rule` is told about each end
-    for node in data.get("nodes", []) or []:
-        if isinstance(node, dict) and node.get("label"):
-            declared.setdefault(fold_label(squeeze_label(str(node["label"]))), _node_type(node))
+    # What `edge_rule` is told: each node of the answer, and the type of each end.
+    nodes = tuple((str(n["label"]), _node_type(n)) for n in data.get("nodes", []) or []
+                  if isinstance(n, dict) and n.get("label"))
+    declared: "dict[str, str]" = {}
+    for label, kind in nodes:
+        declared.setdefault(fold_label(squeeze_label(label)), kind)
 
     def _decided(src: str, tgt: str, rel: str, conf: float) -> Optional[EdgeDecision]:
         if edge_rule is None:
@@ -345,7 +347,7 @@ async def _extract_relations(kg: KnowledgeGraph, backend: Any, *, scope: str, se
         try:
             decision = edge_rule(EdgeCandidate(
                 src, tgt, rel, declared.get(fold_label(squeeze_label(src)), ""),
-                declared.get(fold_label(squeeze_label(tgt)), ""), conf, tuple(turns)))
+                declared.get(fold_label(squeeze_label(tgt)), ""), conf, tuple(turns), nodes))
         except Exception as exc:  # noqa: BLE001 — an edge nobody could judge is not written
             logger.warning("stage=hypnos event=edge_rule_failed scope=%s error=%s", scope,
                            type(exc).__name__)

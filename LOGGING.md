@@ -24,6 +24,8 @@ veja `cogno/core/logging.py` no host como referência.
 
 - **WARNING** em JSON inválido da LLM de consolidação (`_parse_memories`) e da
   extração de relações do Knowledge Graph (degradação tratada, não fatal).
+- **WARNING** quando a `edge_rule` do host falha numa relação (`event=edge_rule_failed`): só o
+  tipo do erro, nunca os rótulos. A relação não é gravada.
 - **INFO** nos marcos caros e raros: consolidação Tier-2/Tier-3 concluída,
   pruning/re-embedding/poda de órfãos (contagens).
 - **DEBUG** em ingestão de entidades NER no grafo e nos scores do reranker

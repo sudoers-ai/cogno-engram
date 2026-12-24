@@ -95,6 +95,30 @@ await hypnos.consolidate_session(
 undateable turn is always kept. `prior_summary` and `known` add the only new bytes a model reads;
 with both empty the prompt is byte-for-byte the historical one.
 
+## A closed vocabulary of relations
+
+A model names relations freely. The list a graph accepts is the host's; the mechanism is here:
+
+```python
+from cogno_engram import RelationType, RelationVocabulary
+
+vocabulary = RelationVocabulary(
+    [RelationType("WORKS_AT", {"PERSON"}, {"ORG", "PLACE"}),
+     RelationType("TEACHES", {"PERSON"}, {"PERSON", "CONCEPT"})],
+    aliases={"WORKS_FOR": "WORKS_AT"},            # same direction
+    inverted={"EMPLOYS": "WORKS_AT"})             # the ends trade places
+
+await hypnos.periodic_consolidate(store, backend, scope=scope, session_id=sid, kg=kg,
+                                  edge_rule=vocabulary,
+                                  relation_goal="Learn who teaches what.")
+```
+
+A rule of the host's own takes an `EdgeCandidate` and returns an `EdgeDecision` or `None`; it can
+call `vocabulary.resolve(...)` and count the reasons. Count the reason, never the free name: a model
+may have written somebody's name in it. The order is `node_filter`, `edge_filter`, `edge_rule`,
+`propose_relations`: the last one is asked about the decided relation. A rule sees the node type the
+model DECLARED in the same answer, which may differ from the one already stored.
+
 ## Edge curation — the host owns the verdict
 
 A graph edge becomes a sentence the agent states about a person **as if it knew**. So the host

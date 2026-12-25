@@ -219,7 +219,7 @@ async def test_a_redaction_that_fails_writes_nothing():
 
 
 @pytest.mark.parametrize("dsn", [f"postgresql//app:{SECRET}@db.example.com/engram",     # the colon is missing
-                                 f"postgresql://app:{SECRET} x@db.example.com/engram"])
+                                 f"postgresql://app:{SECRET} !@db.example.com/engram"])
 async def test_the_real_driver_quoting_a_connection_string_it_cannot_parse_is_not_repeated(dsn, caplog):
     """The driver's own message carries the password, in a shape no redaction expects. No network:
     it refuses the string before it opens anything."""
@@ -336,6 +336,14 @@ async def test_callers_that_arrive_together_share_one_probe_and_an_unchanged_ans
         await asyncio.gather(*(refresh_graph_schema(state, now=due) for _ in range(3)))
     assert state.asked == 1 and state.graph_schema_probed_at == due
     assert "schema_unverified" not in caplog.text
+
+
+async def test_a_caller_that_waited_for_a_slow_probe_takes_its_answer_and_does_not_ask_again():
+    state = _state(ProbeVerdict("stale", public="walk: unmigrated"))
+    due = REPROBE_INTERVAL_S + 1
+    first, second = await asyncio.gather(refresh_graph_schema(state, now=due),
+                                         refresh_graph_schema(state, now=2 * due))
+    assert first is second and first.status == "ok" and state.asked == 1
 
 
 async def test_a_server_that_stays_silent_is_asked_less_and_less_and_recovery_starts_over():

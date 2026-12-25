@@ -515,6 +515,25 @@ A name is not an identity. `names` is one rule for turning what somebody typed i
 candidates you hand it, and it reads no store:
 
 ```python
+from cogno_engram.names import Policy, search_name
+
+people = [("p1", "Serena Dorvelo"), ("p2", "Dalmo Fidral")]
+search_name("dorvelo, serena", people).chosen.id       # "p1": the same words
+search_name("Serina", people).outcome                  # "none": by default nothing is offered
+found = search_name("Serina", people, policy=Policy(one_letter=True, cut=0.85))
+found.outcome, found.options[0].label                  # ("ask", "Serena Dorvelo")
+```
+
+**`search_name`** is the one entry point, for people, groups, documents, products or anything else
+that has a name: `"sure"` with the entry, `"ask"` with what it may be, or `"none"`. The caller's
+`Policy` says how much a door accepts, and its default is the strictest. A look-alike (one wrong
+letter, the same sound, close letters) can only be asked about: no policy chooses one. A number or a
+lone letter that differs is another thing: «Class 2» is never offered for «Class 3». The rungs, the policy, the score, the record for a trace and the corpus every door runs
+(`cogno_engram.testing.name_cases`) are in [docs/NAMES.md](docs/NAMES.md).
+
+The parts it is built from can be used alone:
+
+```python
 from cogno_engram import names
 
 rooms = [names.Candidate("r1", "North Sales"), names.Candidate("r2", "South Sales")]
@@ -530,6 +549,8 @@ names.resolve_close("group", "nort sales", rooms)      # Close(…): propose the
 * **`names_written_in` / `written_span` / `single_written`**: which of these names a text wrote, as
   whole words, the longest winning.
 * **`said_spelling`**: the accents and the case a translation dropped, from what the person wrote.
+* **`one_letter_apart` / `same_sound`**: the two rules about ONE folded word. Both are reasons to ask:
+  «Rafael» and «Rafaela» are one letter apart, «Hana» and «Anna» sound the same.
 
 ## Reading a graph
 

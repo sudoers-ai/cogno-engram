@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased — one answer to «what was named», and a look-alike is only a question
+
+Additions to `names`; every function that was there answers what it did. No prompt, schema or log line
+changes. The rule is in `docs/NAMES.md`.
+
+### Added
+
+- **`names.search_name(query, entries, said="", policy=Policy())`**: one entry point for every lookup by
+  name, of a person, a group, a document, a product or anything else that has one. It answers `"sure"`
+  with the entry (`chosen`), `"ask"` with what it may be (`options`), or `"none"`. `entries` are
+  `(id, name)` pairs, `Candidate`s or `Entry` (several names, and qualifiers that tell two apart). Two
+  entries on one rung are always a question.
+- **`names.Policy`**: what a caller's lookup may do with a part of a name, a longer name, the name the
+  asker's own message wrote, and the names that only look alike. The default is the strictest: the id or
+  the whole name, and nothing offered. A value outside the table is a `ValueError`.
+- **Two rules for a name typed as one word**, `one_letter_apart` and `same_sound` (with `sound_key`):
+  «Serina» for «Serena», «Raphael» for «Rafael». With `cut` they are look-alikes, and a look-alike is only
+  ever offered: `Chosen`, the type of what a caller may act on, does not build from one. They need four
+  letters, because one letter of three is another name, and they read Latin letters only. `same_sound` and
+  the titles dropped from the front of a name are about people: they need `Policy(people=True)`.
+- **Two labels a mark apart are two things**: a number or a word of one or two letters that differs («Class 2»
+  and «Class 3», «Team A» and «Team B», «300 ml» and «500 ml») is never offered as a look-alike. An emoji
+  and a separator are no letters of the score, and a label made only of them matches itself alone.
+- **A record of each lookup** (`NameSearch.record`), for the caller's trace: the outcome, the rung, counts
+  and scores, with no query, name, message or id. `Policy(record_ids=True)` adds a short digest of the id.
+- **`cogno_engram.testing.name_cases`**: a corpus of typed names and labels with their answers, written by
+  hand, and `failures(door, policy)`, which says where a door answers something else than its policy allows.
+
 ## Unreleased — a search returns its scores, and a like reaches what was shown
 
 No existing function changes what it returns or in which order, but for `rerank` given a base score that

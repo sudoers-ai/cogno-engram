@@ -1,0 +1,433 @@
+"""cogno_engram.testing.name_cases — one corpus of typed names that EVERY lookup by name passes.
+
+An application finds a person in one place, a group, a document or a product in another. The corpus
+says what the answer to a typing is, once, for all of them: :data:`NAME_CASES` is about people and
+rooms, :data:`LABEL_CASES` about everything else that has a name. A door runs
+it with its own policy, and may differ from another door only where the policy says so::
+
+    from functools import partial
+    from cogno_engram.names import Policy, search_name
+    from cogno_engram.testing.name_cases import CASE_TITLES, failures
+
+    policy = Policy(part="ask", cut=0.85, one_letter=True, people=True, titles=CASE_TITLES)
+    assert failures(partial(search_name, policy=policy), policy) == []
+
+A door that wraps the search in something of its own passes that callable instead: it is called as
+``door(typed, entries, said=...)`` and read by attribute (``outcome``, ``chosen``, ``options``).
+
+**The answers are written by hand**, rung by rung, and :meth:`NameCase.expected` only picks the first
+rung the policy has on. They are not taken from the function under test. Every name is invented."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Callable, Iterable, Optional
+
+from cogno_engram.names import CLOSE_NAME_MIN, Entry, Policy
+
+__all__ = ["CASE_TITLES", "CASE_POLICY", "LABEL_POLICY", "Near", "NameCase", "NAME_CASES",
+           "LABEL_CASES", "ALL_CASES", "failures"]
+
+#: The titles the corpus types, folded. A door whose policy leaves one of them out is not asked the
+#: cases that need it (:attr:`NameCase.titled`).
+CASE_TITLES = frozenset({"dr", "dra", "prof", "professora"})
+
+#: A policy with every rung on: whole words act, a longer name asks, a look-alike asks.
+CASE_POLICY = Policy(part="sure", contained="ask", written="sure", cut=CLOSE_NAME_MIN,
+                     one_letter=True, people=True, same_sound=True, titles=CASE_TITLES)
+
+#: A policy for things that are not people, which most often share words: a part of a label asks.
+LABEL_POLICY = Policy(part="ask", contained="ask", written="sure", cut=CLOSE_NAME_MIN, one_letter=True)
+
+
+@dataclass(frozen=True)
+class Near:
+    """An entry that looks like the name typed: the ratio of its letters, to three places, and the
+    rules about one word it also answers to (``one_letter``, ``same_sound``). ONE word typed that
+    is a word of the name answers to both (:func:`_word`)."""
+
+    id: str
+    score: float
+    rules: str = ""
+
+
+@dataclass(frozen=True)
+class NameCase:
+    """One typing and who it is. Each rung holds the ids it finds, and is read only when the ones
+    before it are empty or off. ``near`` lists every entry whose letters score 0.70 or more, except
+    the ones in ``apart``: alike as they are, a number or a short word makes them ANOTHER thing, and no
+    policy offers them as a look-alike. ``doubt``: the whole name was typed AND a number or a lone letter
+    more, which is enough to ask and never to act."""
+
+    name: str
+    family: str
+    typed: str
+    entries: "tuple[Entry, ...]"
+    said: str = ""
+    titled: bool = False
+    doubt: bool = False
+    exact: "tuple[str, ...]" = ()
+    part: "tuple[str, ...]" = ()
+    contained: "tuple[str, ...]" = ()
+    written: "tuple[str, ...]" = ()
+    near: "tuple[Near, ...]" = ()
+    apart: "tuple[str, ...]" = ()
+
+    def expected(self, policy: Policy) -> "Optional[tuple[str, frozenset[str]]]":
+        """``(outcome, ids)`` under ``policy``, or ``None`` when it does not have the titles this
+        case types."""
+        if self.titled and not CASE_TITLES <= policy.titles:
+            return None
+        near = {n.id for n in self.near
+                if (policy.cut is not None and n.score >= policy.cut)
+                or (policy.one_letter and "one_letter" in n.rules)
+                or (policy.same_sound and "same_sound" in n.rules)}
+        for ids, take in ((self.exact, "sure"), (self.part, policy.part),
+                          (self.contained, policy.contained), (self.written, policy.written)):
+            if not ids or take == "no":
+                continue
+            found = set(ids) | (near if ids is self.written else set())
+            sure = take == "sure" and len(found) == 1 and "" not in found and not self.doubt
+            return "sure" if sure else "ask", frozenset(found)
+        return ("ask", frozenset(near)) if near else ("none", frozenset())
+
+
+def _word(id_: str) -> Near:
+    """The entry that HAS the one word typed: whatever offers a slip of a word offers the word."""
+    return Near(id_, 1.0, "one_letter same_sound")
+
+
+def _people(*names: str) -> "tuple[Entry, ...]":
+    return tuple(Entry(f"p{at}", (name,)) for at, name in enumerate(names, 1))
+
+
+_STAFF = _people("Serena Dorvelo", "Dalmo Fidral", "Otília Bravudim", "Jonas Zolvuk")
+_ANE = _people("Ane Talverne", "André Talverne")
+_ANDRE = _ANE[1:]
+_ROOMS = _people("Compras", "Logística", "Obras Norte", "Obras Sul")
+_ARTS = _people("Pintura", "Escultura", "Pintura em Tela")
+_TWINS = (Entry("t1", ("Rosa Zolvuk",), frozenset({"morning"})),
+          Entry("t2", ("Rosa Zolvuk",), frozenset({"evening"})))
+
+NAME_CASES: "tuple[NameCase, ...]" = (
+    # ── the same words ──
+    NameCase("the name as registered", "same words", "Serena Dorvelo", _STAFF, exact=("p1",)),
+    NameCase("no accent", "same words", "Otilia Bravudim", _STAFF, exact=("p3",)),
+    NameCase("an accent nobody registered", "same words", "Sérena Dorvelo", _STAFF, exact=("p1",)),
+    NameCase("another case", "same words", "DALMO fidral", _STAFF, exact=("p2",)),
+    NameCase("another order", "same words", "Fidral Dalmo", _STAFF, exact=("p2",)),
+    NameCase("a hyphen for the space", "same words", "Dalmo-Fidral", _STAFF, exact=("p2",)),
+    NameCase("underscores", "same words", "jonas_zolvuk", _STAFF, exact=("p4",)),
+    NameCase("framed as in a message", "same words", " *Serena  Dorvelo*? ", _STAFF, exact=("p1",)),
+    NameCase("the apostrophe of a phone", "same words", "Lia D’Orvane", _people("Lia D'Orvane"),
+             exact=("p1",)),
+    NameCase("another name of the same entry", "aliases", "Tila",
+             (Entry("a1", ("Otília Bravudim", "Tila")), Entry("a2", ("Jonas Zolvuk",))), exact=("a1",)),
+    NameCase("one entry listed twice", "same words", "Jonas Zolvuk",
+             (Entry("p1", ("Jonas Zolvuk",)), Entry("p1", ("Zolvuk Jonas",))), exact=("p1",)),
+    NameCase("two people of one name", "same words", "jonas zolvuk",
+             _people("Jonas Zolvuk", "Jonas Zolvuk"), exact=("p1", "p2")),
+    NameCase("two people an accent apart", "same words", "Tais Zolvuk",
+             _people("Taís Zolvuk", "Tais Zolvuk"), exact=("p1", "p2")),
+    NameCase("an entry with no id", "no id", "Jonas Zolvuk", (Entry("", ("Jonas Zolvuk",)),),
+             exact=("",)),
+    # ── what is written and not seen, and other forms of a letter ──
+    NameCase("a zero-width space inside", "unicode", "Ser\u200bena\u2060 Dorvelo", _STAFF, exact=("p1",)),
+    NameCase("a soft hyphen registered", "unicode", "Dalmo Fidral", _people("Dal\u00admo Fidral"),
+             exact=("p1",)),
+    NameCase("combining marks", "unicode", "Oti\u0301lia Bravudim", _STAFF, exact=("p3",)),
+    NameCase("full-width letters", "unicode", "Ｄａｌｍｏ Fidral", _STAFF, exact=("p2",)),
+    NameCase("a flower in the name", "unicode", "Serena Dorvelo 🌸", _STAFF, exact=("p1",)),
+    # ── titles ──
+    NameCase("a title with a dot", "titles", "Dra. Serena Dorvelo", _STAFF, titled=True, exact=("p1",)),
+    NameCase("two titles", "titles", "Prof. Dr. Dalmo Fidral", _STAFF, titled=True, exact=("p2",)),
+    NameCase("the title is registered", "titles", "Dalmo Fidral", _people("Dr. Dalmo Fidral"),
+             titled=True, exact=("p1",)),
+    NameCase("a title in front of a first name", "titles", "Professora Serena", _STAFF, titled=True,
+             part=("p1",), near=(_word("p1"),)),
+    NameCase("a title in front of a slip", "titles", "Dr Dalno", _STAFF, titled=True,
+             near=(Near("p2", 0.8, "one_letter"),)),
+    NameCase("a code made of a title and a name", "titles", "dr_dalmo_fidral", _STAFF, titled=True,
+             exact=("p2",)),
+    NameCase("a title alone", "titles", "Dra.", _people("Dra. Serena Dorvelo"), titled=True),
+    NameCase("a title that is the whole name", "titles", "professora",
+             _people("Professora", "Professora Serena"), titled=True, exact=("p1",)),
+    NameCase("Ane is not André", "short names", "Ane Talverne", _ANE, exact=("p1",)),
+    NameCase("the other person is not registered", "short names", "Ane Talverne", _ANDRE,
+             near=(Near("p2", 0.875),)),
+    NameCase("nor is one short word", "short names", "Ane", _ANDRE, near=(Near("p2", 0.75),)),
+    NameCase("San is not Sandra", "short names", "San Talverne", _people("Sandra Talverne"),
+             near=(Near("p1", 0.833),)),
+    NameCase("Aiana is not Adriana", "short names", "Aiana", _people("Adriana Zolvuk"),
+             near=(Near("p1", 0.833),)),
+    # ── ids ──
+    NameCase("an id", "ids", "p3", _STAFF, exact=("p3",)),
+    NameCase("an id over somebody of that name", "ids", "ana",
+             (Entry("ana", ("Jonas Zolvuk",)), Entry("x9", ("Ana",))), exact=("ana",)),
+    NameCase("a piece of an id", "ids", "acct", (Entry("acct-4471", ("Jonas Zolvuk",)),)),
+    NameCase("an id one letter off", "ids", "acct-4472", (Entry("acct-4471", ("Jonas Zolvuk",)),)),
+    # ── a part of the name ──
+    NameCase("a first name only one has", "part", "Serena", _STAFF, part=("p1",),
+             near=(_word("p1"),)),
+    NameCase("a surname only one has", "part", "fidral", _STAFF, part=("p2",), near=(_word("p2"),)),
+    NameCase("a surname two have", "part", "Talverne", _ANE, part=("p1", "p2"),
+             near=(_word("p1"), _word("p2"))),
+    NameCase("a short name beside its neighbour", "part", "Ane", _ANE, part=("p1",),
+             near=(_word("p1"), Near("p2", 0.75))),
+    NameCase("a word two rooms share", "part", "obras", _ROOMS, part=("p3", "p4"),
+             near=(_word("p3"), _word("p4"))),
+    NameCase("the word that joins a name", "part", "da", _people("Jonas da Dorvelo")),
+    # ── more than the name ──
+    NameCase("a surname more than registered", "contained", "Dalmo Quilante Fidral", _STAFF,
+             contained=("p2",), near=(Near("p2", 0.762),)),
+    NameCase("two names inside a longer one", "contained", "Lia Noronte Corbane Vuel",
+             _people("Lia Corbane", "Lia Noronte Corbane"), contained=("p1", "p2"),
+             near=(Near("p1", 0.714), Near("p2", 0.821))),
+    NameCase("one registered word inside", "contained", "Pintura Moderna", _people("Pintura")),
+    # ── registered qualifiers ──
+    NameCase("two people of one name, told apart", "qualifiers", "Rosa Zolvuk (Morning)", _TWINS,
+             exact=("t1",)),
+    NameCase("two people of one name, not told apart", "qualifiers", "Rosa Zolvuk", _TWINS,
+             exact=("t1", "t2")),
+    NameCase("a first name and a qualifier", "qualifiers", "Rosa, Evening", _TWINS, part=("t2",)),
+    # ── one wrong letter in one word ──
+    NameCase("a letter changed", "one letter", "Serina", _STAFF,
+             near=(Near("p1", 0.833, "one_letter"),)),
+    NameCase("a letter missing", "one letter", "Dalm", _STAFF, near=(Near("p2", 0.889, "one_letter"),)),
+    NameCase("a letter more", "one letter", "Jonnas", _STAFF,
+             near=(Near("p4", 0.909, "one_letter same_sound"),)),
+    NameCase("two neighbours swapped", "one letter", "Dlamo", _STAFF,
+             near=(Near("p2", 0.8, "one_letter"),)),
+    NameCase("a slip in the surname", "one letter", "Zolvuc", _STAFF,
+             near=(Near("p4", 0.833, "one_letter same_sound"),)),
+    NameCase("a slip in a room", "one letter", "Conpras", _ROOMS,
+             near=(Near("p1", 0.857, "one_letter"),)),
+    NameCase("the singular of a room", "one letter", "Compra", _ROOMS,
+             near=(Near("p1", 0.923, "one_letter"),)),
+    NameCase("a slip in another name of the entry", "aliases", "Tilla",
+             (Entry("a1", ("Otília Bravudim", "Tila")), Entry("a2", ("Jonas Zolvuk",))),
+             near=(Near("a1", 0.889, "one_letter same_sound"),)),
+    NameCase("two people one letter away", "one letter", "Marina",
+             _people("Marino Zolvuk", "Marine Vuel", "Jonas Fidral"),
+             near=(Near("p1", 0.833, "one_letter"), Near("p2", 0.833, "one_letter"))),
+    NameCase("four people one letter away", "one letter", "Lucia",
+             _people("Lucio Zolvuk", "Lucia-Ane Vuel", "Lusia Dorvelo", "Lucca Fidral", "Lucix Orvane",
+                     "Lucea Bravudim", "Luzia Talverne"),
+             part=("p2",),
+             near=(Near("p1", 0.8, "one_letter"), _word("p2"), Near("p3", 0.8, "one_letter same_sound"),
+                   Near("p4", 0.8, "one_letter"), Near("p5", 0.8, "one_letter"),
+                   Near("p6", 0.8, "one_letter"), Near("p7", 0.8, "one_letter same_sound"))),
+    NameCase("seven people one letter away", "one letter", "Lucia",
+             _people("Lucio Zolvuk", "Lusia Dorvelo", "Lucca Fidral", "Lucix Orvane", "Lucea Bravudim",
+                     "Luzia Talverne", "Ducia Vuel"),
+             near=(Near("p1", 0.8, "one_letter"), Near("p2", 0.8, "one_letter same_sound"),
+                   Near("p3", 0.8, "one_letter"), Near("p4", 0.8, "one_letter"),
+                   Near("p5", 0.8, "one_letter"), Near("p6", 0.8, "one_letter same_sound"),
+                   Near("p7", 0.8, "one_letter"))),
+    NameCase("two letters wrong", "two letters", "Sirina", _STAFF),
+    NameCase("two letters wrong in a room", "two letters", "Cunpras", _ROOMS, near=(Near("p1", 0.714),)),
+    NameCase("a slip in a full name", "two words", "Serina Dorvelo", _STAFF, near=(Near("p1", 0.917),)),
+    NameCase("a slip in each word", "two words", "Jonaz Zolvuc", _STAFF, near=(Near("p4", 0.817),)),
+    # ── two people whose names are neighbours ──
+    NameCase("Rafael is not Rafaela", "neighbours", "Rafael", _people("Rafaela Zolvuk"),
+             near=(Near("p1", 0.923, "one_letter"),)),
+    NameCase("Luis is not Luisa", "neighbours", "Luis Zolvuk", _people("Luisa Zolvuk"),
+             near=(Near("p1", 0.944),)),
+    NameCase("each neighbour is themselves", "neighbours", "Luisa", _people("Luis Vuel", "Luisa Zolvuk"),
+             part=("p2",), near=(Near("p1", 0.889, "one_letter"), _word("p2"))),
+    NameCase("Marcos is not the plural of Marco", "neighbours", "Marcos Zolvuk", _people("Marco Zolvuk"),
+             near=(Near("p1", 0.955),)),
+    NameCase("Marcos is not Marcus", "neighbours", "Marcos", _people("Marcus Vuel"),
+             near=(Near("p1", 0.833, "one_letter"),)),
+    NameCase("Paulo is not Paula", "neighbours", "Paulo", _people("Paula Vuel"),
+             near=(Near("p1", 0.8, "one_letter"),)),
+    # ── names too short to be near ──
+    NameCase("three letters, one of them another", "short names", "Ana", _people("Ane Zolvuk")),
+    NameCase("three letters inside a name", "short names", "Ana", _people("Mariana Zolvuk")),
+    NameCase("three letters and their sound", "short names", "Ely", _people("Eli Zolvuk")),
+    # ── the same sound ──
+    NameCase("ph and f", "same sound", "Raphael", _people("Rafael Zolvuk"),
+             near=(Near("p1", 0.769, "same_sound"),)),
+    NameCase("k and qu", "same sound", "Keila", _people("Queila Vuel"),
+             near=(Near("p1", 0.727, "same_sound"),)),
+    NameCase("th and t", "same sound", "Thais", _people("Taís Vuel"),
+             near=(Near("p1", 0.889, "one_letter same_sound"),)),
+    NameCase("c and s, twice", "same sound", "Sesilia", _people("Cecília Vuel"),
+             near=(Near("p1", 0.714, "same_sound"),)),
+    NameCase("g and j", "same sound", "lojistica", _ROOMS,
+             near=(Near("p2", 0.889, "one_letter same_sound"),)),
+    NameCase("one sound, two people", "same sound", "Hana", _people("Anna Zolvuk", "Jonas Vuel"),
+             near=(Near("p1", 0.75, "same_sound"),)),
+    # ── the name the asker wrote ──
+    NameCase("the query was translated", "written", "painting", _ARTS, said="quanto custa a pintura?",
+             written=("p1",)),
+    NameCase("the asker wrote two", "written", "arts", _ARTS, said="pintura ou escultura?",
+             written=("p1", "p2")),
+    NameCase("the longer name written wins", "written", "canvas in paint", _ARTS,
+             said="a de pintura em tela", written=("p3",)),
+    NameCase("a name only cited", "written", "Zenilda Karpone", _STAFF,
+             said="avise a Zenilda Karpone que a Serena Dorvelo faltou"),
+    NameCase("a name of another length", "written", "cleaning", _STAFF,
+             said="chame a limpeza, a Serena Dorvelo pediu"),
+    NameCase("the query is a slip for somebody else", "written", "Serina Dorvelo", _STAFF,
+             said="avise que o Dalmo Fidral chegou", written=("p2",), near=(Near("p1", 0.917),)),
+    # ── other scripts: the whole word, or nothing ──
+    NameCase("an Arabic name with its vowels", "scripts", "كَرِيم دورفيلو", _people("كريم دورفيلو"),
+             exact=("p1",)),
+    NameCase("an Arabic name one letter away", "scripts", "كريم", _people("كريمة دورفيلو")),
+    NameCase("a Chinese name", "scripts", "多维洛", _people("多维罗", "多维洛"), exact=("p2",)),
+    NameCase("a Chinese name one character away", "scripts", "多维洛", _people("多维罗")),
+    NameCase("a voiced kana is another letter", "scripts", "かくた", _people("がくた")),
+    NameCase("a Cyrillic name one letter away", "scripts", "Марина", _people("Марино")),
+    NameCase("a Latin letter beside its Cyrillic twin", "scripts", "S\u0435rena", _STAFF),
+    # ── nobody ──
+    NameCase("nothing typed", "nobody", "", _STAFF),
+    NameCase("only spaces", "nobody", "   ", _STAFF, said="fale com a Serena Dorvelo"),
+    NameCase("only punctuation", "nobody", "?? ...", _STAFF),
+    NameCase("only marks", "nobody", "\u0301\u200b", _STAFF),
+    NameCase("somebody unknown", "nobody", "Zenilda Karpone", _STAFF),
+    NameCase("nobody registered", "nobody", "Serena", ()),
+)
+
+
+_GROUPS = _people("Sales 2026 🚀", "Sales 2025", "Class 3 - SQL", "Class 2 - SQL", "Finance | Team A",
+                  "Finance | Team B", "Night Course of Web Design - Team A", "🎉 Friends of the Yard 🎉")
+_DOCUMENTS = _people("Student Handbook v2", "Student Handbook v3", "Minutes 2026-03-04",
+                     "Minutes 2026-04-03", "Price List (March/2026).pdf")
+_PRODUCTS = _people("Shampoo 300 ml", "Shampoo 500 ml", "Shampoo 300 g", "Mango Juice 1.5 L",
+                    "Hair Mask + Comb")
+_SHORT = _people("CRM", "HR", "Ops", "API REST", "C++", "C#")
+_TRACKS = _people("Data Track II", "Data Track III", "Web Track", "Level 1A", "#promo")
+_SIGNS = _people("🚀", "🎉", "!!!", "Launch 🚀")
+_SCRIPTS = _people("Équipe Örvane 1", "Команда 7", "東京 Team 1", "فريق الشمال 2")
+
+LABEL_CASES: "tuple[NameCase, ...]" = (
+    # ── groups: years, numbers, emoji, separators ──
+    NameCase("a group as registered", "groups", "Sales 2026 🚀", _GROUPS, exact=("p1",)),
+    NameCase("a group without its emoji", "groups", "sales 2026", _GROUPS, exact=("p1",)),
+    NameCase("an emoji glued to the word", "groups", "SALES🚀2026", _GROUPS, exact=("p1",)),
+    NameCase("another separator", "groups", "finance – team a", _GROUPS, exact=("p5",)),
+    NameCase("the words of a group in another order", "groups", "Team B Finance", _GROUPS,
+             exact=("p6",)),
+    NameCase("a group framed by emoji", "groups", "friends of the yard", _GROUPS, exact=("p8",)),
+    NameCase("a word two groups share", "groups", "Sales", _GROUPS, part=("p1", "p2"),
+             near=(_word("p1"), _word("p2"))),
+    NameCase("the start of two groups", "groups", "finance team", _GROUPS, part=("p5", "p6"),
+             near=(Near("p5", 1.0), Near("p6", 1.0))),
+    NameCase("a number only one group has", "groups", "class 3", _GROUPS, part=("p3",),
+             near=(Near("p3", 1.0),)),
+    NameCase("a slip beside the right year", "groups", "Salez 2026", _GROUPS, near=(Near("p1", 0.9),),
+             apart=("p2",)),
+    NameCase("a slip beside the right number", "groups", "Clas 3 SQL", _GROUPS,
+             near=(Near("p3", 0.963),)),
+    NameCase("a slip alone, two years", "groups", "Salez", _GROUPS,
+             near=(Near("p1", 0.8, "one_letter same_sound"), Near("p2", 0.8, "one_letter same_sound"))),
+    NameCase("a group and more", "groups", "Finance Team A Reports", _GROUPS, contained=("p5",),
+             near=(Near("p5", 0.795),)),
+    NameCase("a group and another number", "groups", "Finance Team A 2026", _GROUPS, contained=("p5",),
+             doubt=True, apart=("p5",)),
+    # ── a number or a lone letter is another thing ──
+    NameCase("another year", "another thing", "Sales 2027", _GROUPS, apart=("p1", "p2")),
+    NameCase("another class", "another thing", "Class 4 - SQL", _GROUPS),
+    NameCase("another team", "another thing", "Finance Team C", _GROUPS, apart=("p5", "p6")),
+    NameCase("another team of a long name", "another thing", "Night Course of Web Design - Team B",
+             _GROUPS, apart=("p7",)),
+    NameCase("class two for class three", "another thing", "Class 2", _people("Class 3")),
+    NameCase("team A for team B", "another thing", "Team A", _people("Team B"), apart=("p1",)),
+    NameCase("the number twice", "another thing", "Room 1 1", _people("Room 1"), apart=("p1",)),
+    NameCase("the letter before the number", "another thing", "Level A1", _people("Level 1A"),
+             near=(Near("p1", 1.0),)),
+    NameCase("letter and number as registered", "another thing", "level 1 a", _TRACKS, exact=("p4",)),
+    # ── documents: versions and dates ──
+    NameCase("a document and its version", "documents", "student handbook v3", _DOCUMENTS, exact=("p2",)),
+    NameCase("a document without its version", "documents", "Student Handbook", _DOCUMENTS,
+             part=("p1", "p2"), near=(Near("p1", 1.0), Near("p2", 1.0))),
+    NameCase("a version nobody has", "documents", "Student Handbook v4", _DOCUMENTS, apart=("p1", "p2")),
+    NameCase("a slip beside the right version", "documents", "Student Handbok V2", _DOCUMENTS,
+             near=(Near("p1", 0.983),), apart=("p2",)),
+    NameCase("a date", "documents", "minutes 2026/03/04", _DOCUMENTS, exact=("p3",)),
+    NameCase("a date written the other way round", "documents", "Minutes 04/03/2026", _DOCUMENTS,
+             near=(Near("p3", 1.0), Near("p4", 1.0))),
+    NameCase("a date nobody has", "documents", "Minutes 2026-03-05", _DOCUMENTS, apart=("p3", "p4")),
+    NameCase("a title and its file extension", "documents", "price list march 2026 pdf", _DOCUMENTS,
+             exact=("p5",)),
+    # ── products: units ──
+    NameCase("the unit glued to the number", "products", "shampoo 300ml", _PRODUCTS, exact=("p1",)),
+    NameCase("another size", "products", "Shampoo 400 ml", _PRODUCTS, apart=("p1", "p2")),
+    NameCase("another unit", "products", "Shampoo 500 g", _PRODUCTS, apart=("p3",)),
+    NameCase("a product without its size", "products", "shampoo", _PRODUCTS, part=("p1", "p2", "p3"),
+             near=(_word("p1"), _word("p2"), _word("p3"))),
+    NameCase("a slip and no size", "products", "Shanpoo", _PRODUCTS,
+             near=(Near("p1", 0.857, "one_letter"), Near("p2", 0.857, "one_letter"),
+                   Near("p3", 0.857, "one_letter"))),
+    NameCase("a comma for the decimal point", "products", "mango juice 1,5L", _PRODUCTS, exact=("p4",)),
+    NameCase("a sign between two words", "products", "hair mask comb", _PRODUCTS, exact=("p5",)),
+    # ── acronyms and labels of one short word ──
+    NameCase("an acronym in small letters", "acronyms", "crm", _SHORT, exact=("p1",)),
+    NameCase("another acronym", "acronyms", "CRN", _SHORT),
+    NameCase("two letters", "acronyms", "HQ", _SHORT),
+    NameCase("one short word", "acronyms", "ops", _SHORT, exact=("p3",)),
+    NameCase("one letter of a short word", "acronyms", "Opt", _SHORT),
+    NameCase("an acronym in capitals and a hyphen", "acronyms", "API-REST", _SHORT, exact=("p4",)),
+    NameCase("a sign that is part of the name", "acronyms", "c++", _SHORT, exact=("p5",)),
+    NameCase("the letter without its sign", "acronyms", "C", _SHORT, apart=("p5", "p6")),
+    # ── courses, tracks, tags ──
+    NameCase("a roman numeral", "tracks and tags", "data track iii", _TRACKS, exact=("p2",)),
+    NameCase("another roman numeral", "tracks and tags", "Data Track IV", _TRACKS, apart=("p1", "p2")),
+    NameCase("a tag without its sign", "tracks and tags", "Promo", _TRACKS, exact=("p5",)),
+    NameCase("a slip in a tag", "tracks and tags", "#pronto", _TRACKS, near=(Near("p5", 0.727),)),
+    NameCase("a slip in a track", "tracks and tags", "Web Trak", _TRACKS, near=(Near("p3", 0.944),)),
+    # ── a label the asker wrote and a translation changed ──
+    NameCase("a translated group", "written labels", "Sales Team", _people("Equipe de Vendas", "Suporte"),
+             said="avise a equipe de vendas", written=("p1",)),
+    NameCase("a translated product", "written labels", "Cut and Sewing Kit",
+             _people("Kit Corte e Costura", "Kit Pintura"), said="quanto é o kit corte e costura?",
+             written=("p1",)),
+    NameCase("a translated number is another number", "written labels", "Class 4",
+             _people("Turma 3", "Turma 5"), said="a turma 3 abriu?"),
+    NameCase("a label of another length", "written labels", "painting", _people("Team A", "Suporte"),
+             said="o Team A pediu a pintura"),
+    # ── labels that are only signs ──
+    NameCase("only an emoji", "only signs", "🚀", _SIGNS, exact=("p1",)),
+    NameCase("an emoji nobody registered", "only signs", "🎈", _SIGNS),
+    NameCase("an emoji twice", "only signs", "🚀🚀", _SIGNS),
+    NameCase("only punctuation, registered", "only signs", "!!!", _SIGNS, exact=("p3",)),
+    NameCase("other punctuation", "only signs", "??", _SIGNS),
+    NameCase("a word beside an emoji", "only signs", "launch", _SIGNS, exact=("p4",)),
+    # ── labels in other scripts ──
+    NameCase("a label without its accents", "label scripts", "Equipe Orvane 1", _SCRIPTS, exact=("p1",)),
+    NameCase("an accented label, another number", "label scripts", "Équipe Örvane 2", _SCRIPTS),
+    NameCase("a Cyrillic label", "label scripts", "команда 7", _SCRIPTS, exact=("p2",)),
+    NameCase("a Cyrillic label, another number", "label scripts", "Команда 8", _SCRIPTS),
+    NameCase("a label in two scripts", "label scripts", "東京 team 1", _SCRIPTS, exact=("p3",)),
+    NameCase("a label in two scripts, another number", "label scripts", "東京 Team 2", _SCRIPTS),
+    NameCase("an Arabic label", "label scripts", "فريق الشمال 2", _SCRIPTS, exact=("p4",)),
+)
+
+ALL_CASES = NAME_CASES + LABEL_CASES
+
+
+def failures(door: "Callable[..., Any]", policy: Policy = CASE_POLICY,
+             cases: "Iterable[NameCase]" = ALL_CASES) -> "list[str]":
+    """What ``door`` answers against the corpus under ``policy``: one line per case that differs, and
+    ``[]`` when none does. A door that cannot hold what a family needs (``aliases``, ``qualifiers``,
+    ``ids``, ``no id``, ``written``) passes the cases without it, and says why there."""
+    wrong: "list[str]" = []
+    for case in cases:
+        expected = case.expected(policy)
+        if expected is None:
+            continue
+        outcome, ids = expected
+        found = door(case.typed, case.entries, said=case.said)
+        chosen = getattr(found.chosen, "id", None)
+        options = [o.id for o in found.options]
+        if found.outcome != outcome:
+            wrong.append(f"{case.name}: answered {found.outcome}, expected {outcome}")
+        elif chosen != (next(iter(ids)) if outcome == "sure" else None):
+            wrong.append(f"{case.name}: chose the wrong entry")
+        elif outcome == "ask" and not (set(options) <= ids
+                                       and len(options) == min(len(ids), policy.max_options)):
+            wrong.append(f"{case.name}: offered {len(options)} of {len(ids)}, or the wrong ones")
+        elif outcome != "ask" and options:
+            wrong.append(f"{case.name}: offered somebody with nothing to ask")
+    return wrong

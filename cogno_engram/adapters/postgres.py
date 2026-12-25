@@ -275,18 +275,22 @@ async def _partition_existing_table(conn, tbl: str, partitions: int) -> None:
 
 # ── indexes this schema no longer has ─────────────────────────────────────────────────
 #
-# Every write of the table pays for each of its indexes. These served no read of this library, so
-# a database that has them loses them at its next `ensure_schema`:
+# Every write of a table pays for each of its indexes. No read of this library needs these, so a
+# database that has them loses them at its next `ensure_schema`:
 #
 # * `idx_memories_embedding`, an HNSW index. A vector index serves one shape, `ORDER BY embedding
 #   <=> $1 LIMIT n`, and `load_memories` never sends it: it orders by the distance MIXED with the
 #   feedback score. Measured on a partitioned database in use: no scan on any partition, and the
 #   largest index of the schema.
+# * `idx_edges_source`, on `knowledge_edges (source_id)`. The UNIQUE (source_id, target_id,
+#   relation) begins with the same column, so it finds the edges that leave a node, one node or a
+#   list of them, and the ones a deleted node takes with it (the foreign key's cascade).
 #
 #: ``(index, table)`` of each. A name in this list cannot be created again: the next start would
 #: drop it. An index that comes back needs another name.
 _RETIRED_INDEXES: "tuple[tuple[str, str], ...]" = (
     ("idx_memories_embedding", "memories"),
+    ("idx_edges_source", "knowledge_edges"),
 )
 
 #: How long the drop of a retired index waits for EACH lock before it gives up until the next
@@ -654,7 +658,8 @@ async def ensure_schema(conn, *, embedding_dim: int = DEFAULT_EMBEDDING_DIM,
         # memory there is no DDL to order. The integration test for an existing database can,
         # and did.
         "CREATE INDEX IF NOT EXISTS idx_edges_audience ON knowledge_edges (scope, audience)",
-        "CREATE INDEX IF NOT EXISTS idx_edges_source ON knowledge_edges (source_id)",
+        # No index on `source_id` alone: the UNIQUE (source_id, target_id, relation) of the table
+        # begins with it and answers the same lookups. `target_id` leads no other index.
         "CREATE INDEX IF NOT EXISTS idx_edges_target ON knowledge_edges (target_id)",
     ]
     for stmt in stmts:

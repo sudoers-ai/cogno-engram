@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — the indexes no query reads are gone
+## Unreleased — two indexes no query needs are gone
 
 ### Removed
 
@@ -9,16 +9,20 @@
   distance mixed with the feedback score. On a partitioned database in use it had no scan on any
   partition, was the largest index of the schema, and every stored memory paid for it. The searches
   return the same rows. `knowledge_nodes` keeps its vector index, which its search does read.
+- **`idx_edges_source`**, on `knowledge_edges (source_id)`. The unique index on
+  `(source_id, target_id, relation)` begins with the same column and serves the same lookups: the
+  walk, the neighbours, the audience of a node, and the edges a deleted node takes with it.
+  `idx_edges_target` stays, because no other index begins with `target_id`.
 
-  `ensure_schema` no longer creates it and drops it where it exists, as its last step. A plain index
-  goes with `DROP INDEX CONCURRENTLY` outside a transaction. A partitioned one, or a call inside a
-  transaction, takes `ACCESS EXCLUSIVE` for the time of a catalogue change. Each wait for a lock
-  ends after `RETIRED_INDEX_LOCK_TIMEOUT` (3 s), which never fails the start: the index stays, the
-  log says `event=retired_index_kept`, and the next start tries again.
+`ensure_schema` no longer creates them and drops them where they exist, as its last step. A plain
+index goes with `DROP INDEX CONCURRENTLY` outside a transaction. A partitioned one, or a call inside
+a transaction, takes `ACCESS EXCLUSIVE` for the time of a catalogue change. Each wait for a lock ends
+after `RETIRED_INDEX_LOCK_TIMEOUT` (3 s), which never fails the start: the index stays, the log says
+`event=retired_index_kept`, and the next start tries again.
 
-  Before upgrading: SQL of your own that orders `memories` by the bare distance needs an index under
-  another name, because this one is dropped at every start. A process still on an older version
-  creates it again at its own start.
+Before upgrading: SQL of your own that orders `memories` by the bare distance needs an index under
+another name, because these names are dropped at every start. A process still on an older version
+creates both again at its own start.
 
 ## Unreleased — a closed vocabulary of relations for the extraction (opt-in)
 

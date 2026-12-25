@@ -5,9 +5,10 @@ DDL is copied below as it was), once with plain tables and once with ``memories`
 
 * ``ensure_schema`` drops exactly those, children of a partitioned one included, and a second run
   finds nothing to do;
-* the same searches return the same rows, in the same order, before and after;
+* the same searches and the same edge lookups return the same rows before and after;
 * the premise: with every other plan made expensive, the planner answers a bare-distance query
-  from the vector index and still cannot use it for what ``load_memories`` sends;
+  from the vector index and still cannot use it for what ``load_memories`` sends; and the unique
+  index of the edges answers a lookup by ``source_id``, which is what the plain one was for;
 * a reader that holds the table does not fail the start or hold it up: the index stays, the
   log says so, and the next start drops it;
 * the caller's ``lock_timeout`` is what it was.
@@ -31,7 +32,14 @@ from psycopg.rows import dict_row  # noqa: E402
 from conftest import resolve_test_dsn  # noqa: E402 — the sibling conftest, on pytest's path
 
 from cogno_engram.adapters import postgres as pg  # noqa: E402
-from cogno_engram.types import MemoryRecord, RetrievalQuery  # noqa: E402
+from cogno_engram.types import (  # noqa: E402
+    AUDIENCE_STAFF,
+    AUDIENCE_TENANT,
+    GraphEdge,
+    GraphNode,
+    MemoryRecord,
+    RetrievalQuery,
+)
 
 DSN = resolve_test_dsn()
 EMB_DIM, PARTITIONS = 8, 4
@@ -43,7 +51,17 @@ OLD_DDL = {
     "idx_memories_embedding":
         "CREATE INDEX IF NOT EXISTS idx_memories_embedding ON memories "
         "USING hnsw (embedding vector_cosine_ops)",
+    "idx_edges_source":
+        "CREATE INDEX IF NOT EXISTS idx_edges_source ON knowledge_edges (source_id)",
 }
+#: The index of the UNIQUE (source_id, target_id, relation), under the name Postgres gives it.
+UNIQUE_EDGES = "knowledge_edges_source_id_target_id_relation_key"
+
+
+#: ``Boat`` has edges that leave it, one that arrives, and a cycle through ``Harbour``.
+EDGES = (("Boat", "MOORED_AT", "Harbour"), ("Boat", "HAS", "Sail"), ("Boat", "HAS", "Anchor"),
+         ("Skipper", "STEERS", "Boat"), ("Harbour", "SHELTERS", "Boat"),
+         ("Harbour", "HAS", "Crane"), ("Skipper", "LIVES_IN", "Village"))
 
 
 def _at(step: int) -> "list[float]":
@@ -82,7 +100,8 @@ async def _age(conn) -> None:
 
 @pytest.fixture(params=[False, True], ids=["flat", "partitioned"])
 async def old(request):
-    """``(connection, partitioned)`` on a database an older version left, with memories in it."""
+    """``(connection, partitioned)`` on a database an older version left, with memories and a
+    graph in it."""
     if not DSN:
         pytest.skip("set ENGRAM_TEST_DSN to a reachable Postgres+pgvector to run")
     try:
@@ -102,7 +121,15 @@ async def old(request):
             await conn.execute("UPDATE memories SET feedback_score = %s "
                                "WHERE scope = %s AND content = %s",
                                (i % 3, scope, f"note {i} about the boat"))
+    graph = pg.PostgresKnowledgeGraph(dsn=DSN)
+    for scope in (SCOPE, OTHER):
+        for i, (source, relation, target) in enumerate(EDGES):
+            await graph.upsert_edge(GraphEdge(scope, source, target, relation,
+                                              audience=AUDIENCE_TENANT if i % 2 else ""))
+        for i, label in enumerate(sorted({end for s, _, t in EDGES for end in (s, t)})):
+            await graph.upsert_node(GraphNode(scope, label, "CONCEPT", embedding=_at(i)))
     await conn.execute("ANALYZE memories")
+    await conn.execute("ANALYZE knowledge_edges")
     yield conn, request.param
     await conn.close()
 
@@ -147,6 +174,52 @@ async def test_the_memory_search_returns_the_SAME_rows(old):
     assert await _searches() == before
 
 
+async def _lookups() -> dict:
+    """What every read that reaches an edge from the node it leaves answers."""
+    graph = pg.PostgresKnowledgeGraph(dsn=DSN)
+    found: dict = {}
+    for audience in (AUDIENCE_STAFF, AUDIENCE_TENANT):
+        for label in ("Boat", "Harbour", "Skipper", "Crane"):
+            walked = await graph.walk(SCOPE, label, audience=audience, max_depth=2)
+            near = await graph.neighbors(SCOPE, label, audience=audience)
+            found[audience, label] = ([e.id for e in walked], sorted(n.id for n in near),
+                                      await graph.has_edges(SCOPE, label))
+        nodes = await graph.find_nodes_by_embedding(SCOPE, QUERY, audience=audience, limit=10,
+                                                    related_only=True)
+        found[audience, "related"] = sorted(n.id for n in nodes)
+        found[audience, "stats"] = await graph.graph_stats(SCOPE, audience=audience)
+    return found
+
+
+async def test_the_edge_lookups_return_the_SAME_rows(old):
+    conn, partitioned = old
+    before = await _lookups()
+    walked, near, has = before[AUDIENCE_STAFF, "Boat"]
+    assert len(walked) == 7 and len(near) == 4 and has, "fixture: the graph is there"
+    await _start(conn, partitioned)
+    assert "idx_edges_source" not in await _indexes(conn)
+    assert await _lookups() == before
+
+
+async def test_the_UNIQUE_index_answers_a_lookup_by_source(old):
+    conn, partitioned = old
+    await _start(conn, partitioned)
+    for lookup, value in (("source_id = %s", 1), ("source_id = ANY(%s)", [1, 2])):
+        plan = await _plan(conn, f"SELECT id FROM knowledge_edges WHERE {lookup}", (value,))
+        assert UNIQUE_EDGES in plan, plan
+
+
+async def test_a_deleted_node_still_takes_its_edges_with_it(old):
+    """The foreign key's cascade looks the edges up by ``source_id``, and by ``target_id``."""
+    conn, partitioned = old
+    await _start(conn, partitioned)
+    graph = pg.PostgresKnowledgeGraph(dsn=DSN)
+    assert await graph.delete_node(SCOPE, "Boat")
+    cur = await conn.execute("SELECT scope, count(*) AS c FROM knowledge_edges GROUP BY scope")
+    left = {r["scope"]: r["c"] for r in await cur.fetchall()}
+    assert left == {SCOPE: 2, OTHER: len(EDGES)}
+
+
 async def _plan(conn, sql: str, params) -> str:
     """The plan, with the ones that do not come sorted from an index made expensive."""
     async with conn.transaction():
@@ -187,7 +260,8 @@ async def test_PREMISE_the_planner_cannot_use_the_vector_index_for_what_the_stor
         assert not [name for name in vector_indexes if name in plan], plan
 
 
-@pytest.mark.parametrize("index,table", [("idx_memories_embedding", "memories")])
+@pytest.mark.parametrize("index,table", [("idx_memories_embedding", "memories"),
+                                         ("idx_edges_source", "knowledge_edges")])
 async def test_a_reader_that_holds_the_table_does_not_fail_the_start(old, index, table, caplog,
                                                                      monkeypatch):
     conn, partitioned = old

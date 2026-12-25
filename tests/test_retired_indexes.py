@@ -19,10 +19,10 @@ import pytest
 psycopg = pytest.importorskip("psycopg")
 
 from cogno_engram.adapters import postgres as pg  # noqa: E402
-from cogno_engram.types import RetrievalQuery  # noqa: E402
+from cogno_engram.types import AUDIENCE_STAFF, RetrievalQuery  # noqa: E402
 
 IDLE, INTRANS = psycopg.pq.TransactionStatus.IDLE, psycopg.pq.TransactionStatus.INTRANS
-RETIRED = {"idx_memories_embedding": "memories"}
+RETIRED = {"idx_memories_embedding": "memories", "idx_edges_source": "knowledge_edges"}
 
 
 class _Cursor:
@@ -116,6 +116,25 @@ async def test_CONTROL_the_NODES_keep_theirs_because_their_search_orders_by_the_
     created = _created(await _schema())
     assert created["idx_nodes_embedding"] == \
         "knowledge_nodes USING hnsw (embedding vector_cosine_ops)"
+
+
+async def test_the_EDGES_have_no_index_on_the_source_alone_and_keep_the_others():
+    created = _created(await _schema())
+    on_edges = {name: on for name, on in created.items() if on.startswith("knowledge_edges ")}
+    assert on_edges == {
+        "idx_edges_scope_status": "knowledge_edges (scope, status)",
+        "idx_edges_session": "knowledge_edges (scope, source_session)",
+        "idx_edges_audience": "knowledge_edges (scope, audience)",
+        "idx_edges_target": "knowledge_edges (target_id)",
+    }
+
+
+async def test_CONTROL_the_UNIQUE_that_serves_a_lookup_by_source_still_BEGINS_with_it():
+    """What the plain index was a copy of. Reorder these columns and the edges that leave a node
+    are found by reading the whole table."""
+    (table,) = [sql for sql in (await _schema()).sql
+                if sql.startswith("CREATE TABLE IF NOT EXISTS knowledge_edges ")]
+    assert "UNIQUE (source_id, target_id, relation)" in table
 
 
 async def test_no_retired_name_is_created():
@@ -242,6 +261,6 @@ async def test_CONTROL_the_node_search_DOES_order_by_the_bare_distance():
         yield conn
 
     graph._conn = lend
-    await graph.find_nodes_by_embedding("t/one", _VECTOR, audience="staff")
+    await graph.find_nodes_by_embedding("t/one", _VECTOR, audience=AUDIENCE_STAFF)
     assert [sql for sql in conn.sql
             if sql.endswith("ORDER BY n.embedding <=> %s::vector LIMIT %s")]

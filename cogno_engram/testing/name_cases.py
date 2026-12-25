@@ -335,6 +335,8 @@ _DOCUMENTS = _people("Student Handbook v2", "Student Handbook v3", "Minutes 2026
 _PRODUCTS = _people("Shampoo 300 ml", "Shampoo 500 ml", "Shampoo 300 g", "Mango Juice 1.5 L",
                     "Hair Mask + Comb")
 _SHORT = _people("CRM", "HR", "Ops", "API REST", "C++", "C#")
+_PLANS = _people("Premium+", "Premium", "C++ Course", "C Course", "Discount 100", "Discount 100%")
+_YEARLY = _people("Premium 2026", "Premium+ 2026")
 _TRACKS = _people("Data Track II", "Data Track III", "Web Track", "Level 1A", "#promo")
 _SIGNS = _people("🚀", "🎉", "!!!", "Launch 🚀")
 _SCRIPTS = _people("Équipe Örvane 1", "Команда 7", "東京 Team 1", "فريق الشمال 2")
@@ -426,6 +428,29 @@ LABEL_CASES: "tuple[NameCase, ...]" = (
     NameCase("an acronym in capitals and a hyphen", "acronyms", "API-REST", _SHORT, exact=("p4",)),
     NameCase("a sign that is part of the name", "acronyms", "c++", _SHORT, exact=("p5",)),
     NameCase("the letter without its sign", "acronyms", "C", _SHORT, apart=("p5", "p6")),
+    # ── a sign belongs to the word before it, with a space between them or not ──
+    NameCase("a plus after a space", "signs of a name", "premium +", _PLANS, exact=("p1",)),
+    NameCase("a plus and what frames it", "signs of a name", "«Premium +»?", _PLANS, exact=("p1",)),
+    NameCase("a plus from the emoji", "signs of a name", "premium ➕", _PLANS, exact=("p1",)),
+    NameCase("the name without its plus", "signs of a name", "premium", _PLANS, exact=("p2",)),
+    NameCase("a plus nobody typed", "signs of a name", "premium", _PLANS[:1], near=(_word("p1"),)),
+    NameCase("a plus nobody registered", "signs of a name", "premium +", _PLANS[1:2], near=(_word("p2"),)),
+    NameCase("a hash after a space", "signs of a name", "c #", _SHORT, exact=("p6",)),
+    NameCase("two signs in the middle", "signs of a name", "c ++ course", _PLANS, exact=("p3",)),
+    NameCase("a percent after a space", "signs of a name", "discount 100 %", _PLANS, exact=("p6",)),
+    NameCase("a plus in front", "signs of a name", "+ yard", _people("Yard", "+Yard"), exact=("p2",)),
+    NameCase("a plus that may join two words", "signs of a name", "premium + 2026", _YEARLY,
+             exact=("p1", "p2")),
+    NameCase("a plus between two words, and none registered", "signs of a name", "premium + 2026",
+             _YEARLY[:1], exact=("p1",), doubt=True),
+    NameCase("a plus between two words, registered with the first", "signs of a name", "premium + 2026",
+             _YEARLY[1:], exact=("p2",), doubt=True),
+    NameCase("a hash that may be of either word", "signs of a name", "track c #2",
+             _people("Track C# 2", "Track C 2"), exact=("p1", "p2")),
+    NameCase("a plus that joins two words, as registered", "signs of a name", "mask + comb",
+             _people("Mask + Comb"), exact=("p1",)),
+    NameCase("a hash for the word number", "signs of a name", "room # 3", _people("Room 3"), exact=("p1",)),
+    NameCase("a tag and a space", "signs of a name", "# promo", _TRACKS, exact=("p5",)),
     # ── courses, tracks, tags ──
     NameCase("a roman numeral", "tracks and tags", "data track iii", _TRACKS, exact=("p2",)),
     NameCase("another roman numeral", "tracks and tags", "Data Track IV", _TRACKS, apart=("p1", "p2"),

@@ -471,6 +471,24 @@ def test_one_word_or_a_number_alone_is_never_enough_to_act(typed, label, outcome
     assert search_name(f"{typed} morning", beside, policy=LOOSEST).outcome == outcome
 
 
+@pytest.mark.parametrize("typed, one, other", [
+    ("Night Premium + 2026", "Night Premium", "Night Premium+"),
+    ("Night Premium + 2026", "Night Premium 2026 A", "Night Premium+ 2026 A")])
+def test_a_sign_read_in_two_ways_is_a_question_on_every_rung(typed, one, other):
+    """A part of a name, and a name inside a longer one, are read both ways too."""
+    both = [("a", one), ("b", other)]
+    assert sorted(ids(search_name(typed, both, policy=LOOSEST))) == ["a", "b"]
+    for entry in both:
+        assert ids(search_name(typed, [entry], policy=LOOSEST)) == [entry[0]]
+
+
+def test_a_sign_the_message_wrote_apart_is_read_both_ways():
+    labels = [("a", "Plano Premium"), ("b", "Plano Premium+")]
+    found = search_name("Golden Offer", labels, "quero o plano premium + agora", LOOSEST_LABELS)
+    assert found.outcome == "ask" and sorted(ids(found)) == ["a", "b"]
+    assert search_name("Golden Offer", labels, "quero o plano premium agora", LOOSEST_LABELS).chosen.id == "a"
+
+
 def test_a_text_too_long_to_be_a_name_contains_none():
     typed = ["Serena", "Dorvelo", *["bla"] * (MAX_NAME_WORDS - 2)]
     entries = [("p", "Serena Dorvelo"), ("q", "Joana Talverne")]

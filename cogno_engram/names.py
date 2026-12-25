@@ -684,6 +684,9 @@ class NameSearch:
 _INVISIBLE = re.compile(
     "[\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u20dd-\u20e4"
     "\ufe00-\ufe0f\ufeff\U000e0000-\U000e0fff]")
+#: The marks that make an ordinal of the number before them, «1ª», «1.º», and the degree sign people type
+#: for one. Read as the letters they look like, «1ª» would be «1A», which is another thing.
+_ORDINAL = re.compile("(?<=\\d)[\\s.]*[ªº°ᵃᵒ]")
 # What frames a name in a message, beside the punctuation `name_tokens` cuts at.
 _FRAME = re.compile("[?!:;\"«»“”‘…*~`<>|{}¡¿\\[\\]]")
 _LATIN = "a-z\u00df-\u00f6\u00f8-\u024f\u0259\u02b0-\u02ff\u1e00-\u1eff"
@@ -709,10 +712,12 @@ _NUMBER = re.compile(r".*\d.*|(?=[ivx])x{0,3}(?:ix|iv|v?i{0,3})|x{1,4}[sl]", re.
 
 
 def _visible(text: Any) -> str:
-    """Text as :func:`search_name` reads it: compatibility letters, no accent, nothing invisible."""
+    """Text as :func:`search_name` reads it: compatibility letters, no accent, nothing invisible, and an
+    ordinal as its number."""
     plain = text if isinstance(text, str) else ""
     if plain.isascii():
         return plain
+    plain = _ORDINAL.sub("", _INVISIBLE.sub("", plain))
     plain = unicodedata.normalize("NFKD", plain.replace("™", " ").replace("℠", " "))
     return _INVISIBLE.sub("", "".join(ch for ch in plain if not _is_accent(ch)))
 
@@ -721,7 +726,7 @@ def _name_words(text: Any) -> "list[str]":
     """The words of a label for :func:`search_name`: :func:`name_tokens` for text a person TYPED. On
     ordinary names the two are the same words. Here what is invisible is dropped first, ``’`` is
     ``'``, an emoji and what frames a name in a message («*Serena*?») separate, a number and the
-    letters glued to it are two words, «01» is «1», a word with no letter and no digit is no word, and
+    letters glued to it are two words, «01» is «1», «1ª» is «1», a word with no letter and no digit is no word, and
     a mark that spells a letter stays (:func:`_is_accent`). A sign that belongs to a word stays too:
     «C++» is not «C»."""
     plain = _visible(text)
@@ -1169,15 +1174,18 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
             "siblings": len(others), "capped": capped or near.capped},
             tuple(Sibling(e.id, e.label) for e in others[:policy.max_options]))
 
-    def same(tier: SureTier, fits: "Callable[[_Name, _Listed], bool]", enough: bool = True) -> "list[_Hit]":
+    def same(tier: SureTier, fits: "Callable[[_Name, _Listed], bool]",
+             enough: "Callable[[_Name, _Listed], bool]" = lambda _n, _e: True) -> "list[_Hit]":
         """The entries of a rung of WHOLE words, every word typed being a word of the name. One is not
-        firm when the emoji typed is another than the label's: «Launch 🎉» for «Launch 🚀»."""
+        firm when what was typed is not ``enough`` for any of its names, or when the emoji typed is
+        another than the label's: «Launch 🎉» for «Launch 🚀»."""
         hits: "list[_Hit]" = []
         for entry in pool:
             fit = [n for n in entry.names if fits(n, entry)]
             if fit:
-                firm = any(not asked.emoji or not n.emoji or asked.emoji == n.emoji for n in fit)
-                hits.append(_Hit(1.0, tier, entry, firm and enough))
+                hits.append(_Hit(1.0, tier, entry, any(
+                    enough(n, entry) and (not asked.emoji or not n.emoji or asked.emoji == n.emoji)
+                    for n in fit)))
         return hits
 
     def without_quals(name: _Name, entry: _Listed) -> "frozenset[str]":
@@ -1195,6 +1203,12 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
         rest = without_quals(name, entry)                   # all of them for «Report 10» and «Report 10/10»
         return (rest <= name.core and bool(rest - _PARTICLES)
                 and _in_order(tuple(m for m in asked.order if m in rest), name.order))
+
+    def has_no_more_marks(name: _Name, entry: _Listed) -> bool:
+        """Whether a part of ``name`` leaves out words only. With a number or a lone letter more it may
+        be another thing, «Class 1A» for «Class 1», and that is asked."""
+        rest = without_quals(name, entry)
+        return len(name.order) == sum(mark in rest for mark in asked.order)
 
     if typed:
         by_id = [_Hit(1.0, "id", e) for e in pool if e.id == typed]
@@ -1226,7 +1240,7 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
     if any(core <= idle for idle in (policy.titles, policy.kind_words, _PARTICLES)):
         return answer()                                     # «Dr.», «group» and «de» name nobody alone
     if policy.part != "no":
-        hits = same("part", is_part, enough)
+        hits = same("part", is_part, lambda n, e: enough and has_no_more_marks(n, e))
         if hits:
             return answer(hits, policy.part)
     if policy.contained != "no" and len(asked.bare) <= MAX_NAME_WORDS:

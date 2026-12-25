@@ -61,7 +61,7 @@ class NameCase:
     before it are empty or off. ``near`` lists every entry whose letters score 0.70 or more, except
     the ones in ``apart``: alike as they are, a number, a short word or a word like none of theirs makes
     them ANOTHER thing, and no policy offers them as a look-alike. ``doubt``: what was typed differs by a
-    number, a lone letter or an emoji, which is enough to ask and never to act. ``siblings``: the entries
+    number, a lone letter or an emoji, or leaves one out: enough to ask and never to act. ``siblings``: the entries
     with the same words and other numbers, for when nothing is found."""
 
     name: str
@@ -314,6 +314,7 @@ _PAGES = _people("Price Table March 2026", "Field Guide for Indoor Use")
 _TWIN_LABELS = _people("Sales - North", "Sales/North", "Launch 🚀", "Launch 🎉")
 _LESSONS = _people("Lesson 1", "Lesson 02", "Lesson 10", "Report 03/04")
 _TEAMS = _people("Sales", "Night Shift", "Study Group", "Study", "Group B")
+_YEARS = _people("Turma 1", "Turma 1A", "2.º Andar", "Turma B - Manhã")
 
 LABEL_CASES: "tuple[NameCase, ...]" = (
     # ── groups: years, numbers, emoji, separators ──
@@ -437,8 +438,19 @@ LABEL_CASES: "tuple[NameCase, ...]" = (
     NameCase("a zero that is part of the number", "zeros", "Lesson 100", _LESSONS, apart=("p1", "p3"),
              siblings=("p1", "p2", "p3")),
     NameCase("a number the label has twice", "zeros", "Lesson 8", _people("Lesson 8/8"), part=("p1",),
-             near=(Near("p1", 1.0),), siblings=("p1",)),
+             doubt=True, near=(Near("p1", 1.0),), siblings=("p1",)),
     NameCase("a date with no zeros", "zeros", "Report 3/4", _LESSONS, exact=("p4",)),
+    # ── an ordinal is its number, and never the letter its mark looks like ──
+    NameCase("a feminine ordinal", "ordinals", "1ª turma", _YEARS, exact=("p1",)),
+    NameCase("an ordinal with its dot", "ordinals", "1.ª Turma", _YEARS, exact=("p1",)),
+    NameCase("a degree sign for the ordinal", "ordinals", "1° turma", _YEARS, exact=("p1",)),
+    NameCase("an ordinal and a letter", "ordinals", "turma 1º A", _YEARS, exact=("p2",)),
+    NameCase("the ordinal is registered", "ordinals", "andar 2", _YEARS, exact=("p3",)),
+    NameCase("an ordinal nobody has", "ordinals", "3ª turma", _YEARS, siblings=("p1", "p2")),
+    NameCase("an ordinal and a class of that number", "ordinals", "1ª turma", _YEARS[1:], part=("p2",),
+             doubt=True, near=(Near("p2", 1.0),), siblings=("p2",)),
+    NameCase("a number and a class of that number", "ordinals", "Turma 1", _YEARS[1:], part=("p2",),
+             doubt=True, near=(Near("p2", 1.0),), siblings=("p2",)),
     # ── the word that says what is named ──
     NameCase("the kind in front", "kind words", "group Sales", _TEAMS, kinded=True, exact=("p1",)),
     NameCase("the kind behind", "kind words", "Night Shift group", _TEAMS, kinded=True, exact=("p2",)),

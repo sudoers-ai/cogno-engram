@@ -23,7 +23,7 @@ changes. The rule is in `docs/NAMES.md`.
 - **Two labels a mark apart are two things**: a number or a word of one or two letters that differs («Class 2»
   and «Class 3», «Team A» and «Team B», «300 ml» and «500 ml») is never offered as a look-alike. An emoji
   and a separator are no letters of the score, and a label made only of them matches itself alone. «01» is
-  «1». `Policy(siblings=True)` brings the neighbours of a number that does not exist in `siblings`, apart
+  «1», and so is «1ª». `Policy(siblings=True)` brings the neighbours of a number that does not exist in `siblings`, apart
   from the options.
 - **A look-alike is like the name word by word** (`MIN_NEAR_WORD`), and not only on average: «Rice Cake without
   Nuts» is not offered for «Rice Cake with Nuts».

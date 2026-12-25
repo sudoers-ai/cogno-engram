@@ -70,6 +70,7 @@ Two steps are about people's names: `titles` and `same_sound`. They build only i
 ## Two things are never made one
 
 - **A number that differs is another thing.** «Class 2» is not a slip for «Class 3», nor «v2» for «v3», nor «300 ml» for «500 ml», nor «II» for «III», nor «XL» for «XXL». What was typed with a number the label has not is never offered as a look-alike of it. «01» is «1». The order of the numbers is part of the name: a date typed the other way round is asked about, never taken.
+- **An ordinal is its number**: «1ª turma», «1.º» and «1°» are «1». The mark is not the letter it looks like, and a letter after a number is another thing: «Turma 1A» is not «Turma 1». When only «Turma 1A» exists, «Turma 1» can only be asked about.
 - **So is a lone letter, or a word of two.** «Team A» and «Team B», «300 ml» and «300 mg», «HR» and «HQ». A label typed whole with one more number or letter («Class 3 B» for «Class 3») can only be asked about.
 - **So is a word that is like none of the label's**, however many of the others are equal: «Rice Cake without Nuts» for «Rice Cake with Nuts», «May 2026» for «March 2026», «Outdoor Use» for «Indoor Use». The average of the letters hides the word that changed, so each word typed is also compared by itself. Two words that ARE alike still make a question: «Bakery Vuqo» for «Bakery Vuqa».
 - **Two labels of the same words can both be named.** «Sales - North» typed as it is registered is that one, and not «Sales/North». Typed any other way («north sales»), both are listed.

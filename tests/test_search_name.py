@@ -277,6 +277,26 @@ def test_a_zero_in_front_of_a_number_is_not_another_number():
     assert ids(search_name("lesson 001", [("p", "Lesson 01"), ("q", "Lesson 1")])) == ["p", "q"]
 
 
+@pytest.mark.parametrize("typed", [
+    "1ª turma", "1º turma", "1° turma", "1.ª turma", "1 ª turma", "1. º TURMA", "turma 1ª", "Turma 01ª",
+    "1\ufe0f\u20e3ª turma", "1\u200bª turma", "１ª turma", "1ᵃ turma", "1ᵒ turma"])
+def test_an_ordinal_is_its_number_and_never_the_letter_its_mark_looks_like(typed):
+    both = [("a", "Turma 1"), ("b", "Turma 1A"), ("c", "Turma 1O"), ("d", "1º A"), ("e", "Turma 1 🚀")]
+    for policy in (Policy(), LOOSEST):
+        assert search_name(typed, both[:4], policy=policy).chosen.id == "a"
+        assert search_name("turma 1", [("p", typed)], policy=policy).chosen.id == "p"
+        assert search_name(typed, both[4:], policy=policy).chosen.id == "e"         # the mark is no emoji
+        assert search_name(typed, both[1:3], policy=policy).chosen is None
+        assert search_name(typed.replace("1", "2").replace("１", "2"), both, policy=policy).outcome == "none"
+
+
+def test_an_ordinal_mark_is_one_only_after_a_number():
+    for one, other in [("20 °C", "20C"), ("1º A", "1a"), ("Nº 7", "no 7"), ("Sala ª", "sala a"),
+                       ("2ª e 3ª", "2 e 3")]:
+        assert search_name(one, [("p", other)]).chosen.id == "p", one
+    assert search_name("1ª", [("p", "1A")]).outcome == "none"
+
+
 KINDS = dataclasses.replace(LABEL_POLICY, kind_words={"group", "team", "class"}, siblings=False)
 
 
@@ -375,7 +395,7 @@ def test_the_order_of_the_numbers_is_part_of_the_name():
     entries = [("p", "Minutes 03/04"), ("q", "Minutes 04/03/2026")]
     assert search_name("minutes 3/4", entries, policy=LOOSEST).chosen.id == "p"
     assert search_name("minutes 4/3", entries[:1]).outcome == "none"
-    assert search_name("04-03 minutes", [entries[1]], policy=LOOSEST).chosen.id == "q"
+    assert ids(search_name("04-03 minutes", [entries[1]], policy=LOOSEST)) == ["q"]     # of which year?
     assert search_name("03-04 minutes", [entries[1]], policy=Policy(part="sure")).outcome == "none"
     assert search_name("04/03 minutes", [entries[0]]).outcome == "none"
     assert search_name("Minutes 03/04", entries).chosen.id == "p"

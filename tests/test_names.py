@@ -5,6 +5,7 @@ Every name here is invented.
 
 from __future__ import annotations
 
+import difflib
 import itertools
 import random
 
@@ -12,10 +13,10 @@ import pytest
 
 from cogno_engram import names
 from cogno_engram.names import (
-    CLOSE_NAME_MIN, NOT_FOUND, PREFILTER_BIGRAM_MIN, PUNCTUATION_SPLIT_KINDS, Ambiguous, Candidate,
-    Close, Kind, Resolved, bigram_jaccard, close_matches, fold_name, maybe_close, name_token_set,
-    name_tokens, names_written_in, resolve, resolve_close, said_spelling, single_written,
-    token_ratio, word_diff, written_span)
+    CLOSE_NAME_MIN, MAX_NAME_WORDS, MAX_WORD_CHARS, NOT_FOUND, PREFILTER_BIGRAM_MIN,
+    PUNCTUATION_SPLIT_KINDS, Ambiguous, Candidate, Close, Kind, Resolved, bigram_jaccard,
+    close_matches, fold_name, maybe_close, name_token_set, name_tokens, names_written_in, resolve,
+    resolve_close, said_spelling, single_written, token_ratio, word_diff, written_span)
 
 PEOPLE = [Candidate("p1", "Belmira Quintal"), Candidate("p2", "Ana Beatriz Prado"),
           Candidate("p3", "Lívia Gonçalves")]
@@ -242,6 +243,58 @@ def test_the_prefilter_never_drops_a_search_the_decision_accepts():
 def test_the_prefilter_answers_no_for_nothing_and_compares_single_letters():
     assert not maybe_close([], ["ana"]) and not maybe_close(["ana"], [])
     assert bigram_jaccard("", "ana") == 0.0 and bigram_jaccard("a", "a") == 1.0
+
+
+# ── how much of a search proximity reads ─────────────────────────────────────────────────
+
+class _Counting(difflib.SequenceMatcher):
+    pairs: "list[tuple[int, int]]" = []
+
+    def __init__(self, isjunk=None, a="", b="", autojunk=True):
+        self.pairs.append((len(a), len(b)))
+        super().__init__(isjunk, a, b, autojunk)
+
+
+@pytest.fixture
+def pairs(monkeypatch):
+    monkeypatch.setattr(_Counting, "pairs", [])
+    monkeypatch.setattr(difflib, "SequenceMatcher", _Counting)
+    return _Counting.pairs
+
+
+def test_a_message_typed_as_a_name_costs_what_a_long_name_does(pairs):
+    words = 1_200
+    assert resolve_close("person", " ".join(["belmirax"] * words), PEOPLE[:1]) == Close((PEOPLE[0],))
+    assert len(pairs) == MAX_NAME_WORDS * 2                  # each word against the two of the label
+    pairs.clear()
+    assert resolve_close("group", "-".join(["northx"] * words), ROOMS[:1]) == Close((ROOMS[0],))
+    assert len(pairs) == MAX_NAME_WORDS * 2
+    pairs.clear()
+    assert resolve_close("person", "belmira" * words, PEOPLE[:1]) is NOT_FOUND
+    assert pairs and max(a for a, _ in pairs) == MAX_WORD_CHARS
+
+
+def test_a_name_put_back_from_a_message_is_compared_only_when_it_is_the_size_of_a_name(pairs):
+    long = " ".join(["Belmirax"] * (MAX_NAME_WORDS + 1))
+    assert said_spelling("Belmiray " * 40, long) == long and not pairs
+    assert said_spelling("belmira" * 40, "belmirax" * 40) == "belmirax" * 40 and not pairs
+    assert said_spelling("Eu sou a Vitória", "Victoria") == "Vitória" and pairs
+
+
+def test_a_name_within_the_limits_is_read_whole():
+    """The last word and the last letter count, at the limits, and past them only proximity stops."""
+    words = [a + b for a in "bdfg" for b in ("ela", "ora", "ima", "une")]
+    assert len(words) == MAX_NAME_WORDS
+    full = " ".join(words)
+    label = [Candidate("p", full)]
+    assert resolve_close("person", full[:-1] + "x", label) == Close(tuple(label))
+    score = close_matches([*words[:-1], "zzzz"], [full], lambda t: (t,))[0][0]
+    assert score == (MAX_NAME_WORDS - 1) / MAX_NAME_WORDS
+    word = "ab" * (MAX_WORD_CHARS // 2)
+    assert close_matches([word[:-1] + "z"], [word], lambda t: (t,))[0][0] < 1.0
+    longer = f"{full} {full.upper()}x"                       # past the limit the exact name still wins
+    assert resolve("person", longer, [Candidate("q", longer)]) == Resolved("q", longer)
+    assert resolve_close("person", longer + "y", [Candidate("q", longer)]) == Close((Candidate("q", longer),))
 
 
 def test_the_public_names_are_the_ones_the_module_declares():

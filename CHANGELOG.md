@@ -15,7 +15,8 @@ path (`from cogno_engram import names`).
   set of words, never a subset, so a first name does not reach a longer name), when it is only close
   (`resolve_close`, `close_matches`: proposed, never `Resolved`), and which names a text wrote
   (`names_written_in`, `written_span`, `single_written`, `said_spelling`). `name_tokens` is the one
-  split of a name into words.
+  split of a name into words. Proximity reads the first `MAX_NAME_WORDS` (16) words of a search and
+  the first `MAX_WORD_CHARS` (64) characters of each; the exact match reads everything.
 - **`textfold.nfkc`** and **`textfold.ascii_keep_case`**: the two normalisations that keep the case,
   for a display name whose form is checked and for a wire format that carries ASCII only. `fold` is
   unchanged.

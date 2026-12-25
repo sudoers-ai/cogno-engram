@@ -50,7 +50,7 @@ __all__ = [
     "fold_name", "name_tokens", "name_token_set",
     "names_written_in", "written_span", "single_written", "said_spelling",
     "CLOSE_NAME_MIN", "PREFILTER_BIGRAM_MIN", "bigram_jaccard", "token_ratio", "maybe_close",
-    "close_matches", "word_diff",
+    "close_matches", "word_diff", "MAX_NAME_WORDS", "MAX_WORD_CHARS",
 ]
 
 _T = TypeVar("_T")
@@ -302,6 +302,14 @@ CLOSE_NAME_MIN = 0.85
 PREFILTER_BIGRAM_MIN = 0.20
 
 
+#: The most words of a SEARCH, and the most characters of each, that proximity reads. Comparing by
+#: proximity costs words times words times characters, for every entry of a directory, and what is
+#: typed as a name may be a whole message. No name comes near either number, and one within both is
+#: compared whole. The exact match reads everything: it is one pass over the text.
+MAX_NAME_WORDS = 16
+MAX_WORD_CHARS = 64
+
+
 def _bigrams(token: str) -> "frozenset[str]":
     """Character bigrams of ONE token. A token of one character stands for itself."""
     if not token:
@@ -372,7 +380,8 @@ def close_matches(wanted_tokens: "list[str]", entries: "Iterable[_T]",
     ``wanted_tokens`` is the search, folded and split (:func:`fold_name`). ``texts(entry)`` gives
     the FOLDED strings an entry may be named by: for a person, the label and the id. An entry is
     close when the pre-filter lets one of its texts through and its best :func:`token_ratio` reaches
-    :data:`CLOSE_NAME_MIN`.
+    :data:`CLOSE_NAME_MIN`. A search longer than :data:`MAX_NAME_WORDS` words is compared by its first
+    ones, and a word by its first :data:`MAX_WORD_CHARS` characters.
 
     Each text is cut at WHITESPACE only, deliberately: a text may be an id. A caller whose texts are
     NAMES and who wants punctuation to separate words passes the search as :func:`name_tokens` and
@@ -380,12 +389,13 @@ def close_matches(wanted_tokens: "list[str]", entries: "Iterable[_T]",
 
     It SUGGESTS. Nothing a caller builds on it may treat a close entry as the entity that was named:
     show the real label and ask."""
+    wanted = [w[:MAX_WORD_CHARS] for w in wanted_tokens[:MAX_NAME_WORDS]]
     scored: "list[tuple[float, _T]]" = []
     for entry in entries:
         tokens = [str(t or "").split() for t in texts(entry)]
-        if not any(maybe_close(wanted_tokens, t) for t in tokens):
+        if not any(maybe_close(wanted, t) for t in tokens):
             continue
-        score = max(token_ratio(wanted_tokens, t) for t in tokens)
+        score = max(token_ratio(wanted, t) for t in tokens)
         if score >= CLOSE_NAME_MIN:
             scored.append((score, entry))
     scored.sort(key=lambda pair: -pair[0])
@@ -437,12 +447,14 @@ def said_spelling(said: Any, name: Any) -> str:
     another language's form («Vitória» → «Victoria»). A contiguous run of words of ``said`` whose
     fold equals the fold of ``name`` restores the accents and the case; failing that, the ONE run of
     the same number of words CLOSE to it restores the near spelling. None of these, two close runs,
-    or an empty ``said`` give ``name`` back. It changes how a name is stored, never which name."""
+    an empty ``said``, or a ``name`` past :data:`MAX_NAME_WORDS` words give ``name`` back, and one with
+    a word past :data:`MAX_WORD_CHARS` characters is matched by its fold only. It changes how a name
+    is stored, never which name."""
     original = str(name or "")
     want = fold_name(original)
     words = [w for w in (raw.strip(_SAID_EDGE) for raw in str(said or "").split()) if w]
     n = len(want.split())
-    if not want or n == 0 or n > len(words):
+    if not want or n == 0 or n > min(len(words), MAX_NAME_WORDS):
         return original
     want_toks = want.split()
     # 1) a contiguous run whose fold equals the argument's: the accents and case restored.
@@ -450,6 +462,8 @@ def said_spelling(said: Any, name: Any) -> str:
         span = words[i:i + n]
         if fold_name(" ".join(span)) == want:
             return " ".join(span)
+    if any(len(w) > MAX_WORD_CHARS for w in want_toks):
+        return original
     # 2) the UNIQUE run of the same word count that is CLOSE: a near spelling restored.
     close: "list[str]" = []
     for i in range(len(words) - n + 1):

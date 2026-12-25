@@ -453,7 +453,8 @@ names.resolve_close("group", "nort sales", rooms)      # Close(…): propose the
 * **`resolve`**: a stable id wins; then a name by the EQUALITY of its set of words, never a subset,
   so «Ana» does not reach «Ana Beatriz Prado». Several matches are `Ambiguous`: ask which.
 * **`resolve_close` / `close_matches`**: when nothing is equal, what is close, best first. It never
-  answers `Resolved`: «Luis» and «Luisa» are close, and two people.
+  answers `Resolved`: «Luis» and «Luisa» are close, and two people. The first 16 words of a search
+  are compared, by their first 64 characters: a pasted message costs what a name does.
 * **`names_written_in` / `written_span` / `single_written`**: which of these names a text wrote, as
   whole words, the longest winning.
 * **`said_spelling`**: the accents and the case a translation dropped, from what the person wrote.

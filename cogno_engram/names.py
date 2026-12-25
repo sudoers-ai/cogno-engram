@@ -528,8 +528,9 @@ _KINDS_OF_PEOPLE = frozenset({Kind.PERSON, Kind.PROFESSIONAL, Kind.CLIENT})
 
 @dataclass(frozen=True)
 class Entry:
-    """One thing a name may be, as the caller lists it. ``id`` is compared by EQUALITY only, never
-    in part and never by proximity. ``names`` is every name it is registered under, the one to show
+    """One thing a name may be, as the caller lists it, which is also the one that comes back: list what the
+    asker may see (:func:`search_name`). ``id`` is compared by EQUALITY only, never in part and never by
+    proximity. ``names`` is every name it is registered under, the one to show
     first. ``quals`` are registered facts people type beside a name to tell two apart (a class, a
     channel): a word typed that is one of them is set aside for THIS entry."""
 
@@ -1209,8 +1210,12 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
     A number or a lone letter that differs is another thing on every rung: «Class 2» is never taken
     for «Class 3», nor offered in its place.
 
-    It compares what it is GIVEN and nothing else. It knows no company, no scope and no permission:
-    the caller lists only what the asker may be told about, because an option is shown.
+    It compares what it is GIVEN and nothing else. It knows no company, no scope and no permission, so the
+    caller MUST list only the entries the asker may see, and MUST cut the list BEFORE the call. Cutting
+    the answer is too late: an option or a sibling is shown, and a choice that became a question already
+    says that somebody else is there. What comes back is always an entry of the list, by the ``id`` and
+    the registered label it was given with, never by its position and never by a name the caller did not
+    pass. An ``id`` that a person sees MUST be an opaque code, which says nothing about whom it is.
 
     ``record`` is the lookup in numbers and closed labels, for a trace: no query, name, message or
     id, whatever they were. With ``policy.record_ids`` each entry also carries twelve characters of

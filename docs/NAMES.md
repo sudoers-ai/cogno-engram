@@ -95,9 +95,14 @@ People type «the group Sales», or «Sales group», for a group called «Sales�
 
 «There is no Class 4; there are Class 2 and Class 3» is a better answer than «not found», and «did you mean Class 3?» is a wrong one. With `Policy(siblings=True)`, a `"none"` brings the entries that have the same words and other numbers in `found.siblings`, apart from `options`. A `Sibling` is no `Option`: it was not named, and there is nothing to confirm. The record counts them.
 
-## It knows only what it is given
+## Who may see a name
 
-`search_name` compares the entries of one call. It reads no store and knows no company, scope or permission, so a near name cannot come from somewhere the caller did not list. The other side of that: an option, or a sibling, is shown to whoever asked. List only what that person may be told exists.
+`search_name` compares the entries of one call. It reads no store, keeps nothing from one call to the next, and knows no company, scope or permission. Who may see what is the caller's to say, and this is the contract:
+
+- **The caller MUST list only the entries the asker may see.** An option and a sibling are shown to whoever asked.
+- **The caller MUST cut the list BEFORE the call, not the answer after it.** With the whole list, a hidden entry is offered by name; and even with its name removed, a choice that became a question says that somebody else is there. With the list cut before, the answer is the same as if the hidden entries did not exist.
+- **What comes back is an entry of the list**: its `id` and its registered `label`, as they were given. Never a position in the list, and never a name that the caller did not pass.
+- **An `id` that a person sees MUST be an opaque code.** A telephone number, an e-mail address or a name used as an `id` tells what the label was not supposed to. The caller resolves the code again in the list of whoever answers, and not in the whole directory.
 
 ## The score is not a probability
 

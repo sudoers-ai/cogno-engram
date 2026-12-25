@@ -34,6 +34,8 @@ changes. The rule is in `docs/NAMES.md`.
   second name is one too, when the words typed are in the name of another.
 - **`Policy(kind_words={"group"})`** drops the word that says what is named from both ends of what was typed
   («the group Sales»), unless it is part of a label («Study Group»).
+- **Who may see a name is a contract** (`docs/NAMES.md`): the caller must cut the list by what the asker may
+  see BEFORE the call, and what comes back is always an entry of that list, by its id and registered label.
 - **A record of each lookup** (`NameSearch.record`), for the caller's trace: the outcome, the rung, counts
   and scores, with no query, name, message or id. `Policy(record_ids=True)` adds a short digest of the id.
 - **`cogno_engram.testing.name_cases`**: a corpus of typed names and labels with their answers, written by

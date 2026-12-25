@@ -19,6 +19,7 @@ import pickle
 import random
 import unicodedata
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 from typing import get_args
 
@@ -915,6 +916,60 @@ def test_an_entry_answers_with_the_most_alike_of_its_names_and_the_words_in_any_
     numbered = [Entry("p1", ("Class 2", "Yard"))]
     policy = dataclasses.replace(LOOSEST, siblings=True)
     assert [s.id for s in search_name("Class 4", numbered, policy=policy).siblings] == ["p1"]
+
+
+# ── who may see a name ────────────────────────────────────────────────────────────────────
+
+def _shown(found):
+    return [(o.id, o.label) for o in [*found.options, *found.siblings, *([found.chosen] if found.chosen else [])]]
+
+
+def _asked_of_everybody(count, seed=21):
+    """Typings of names that are neighbours, with a number now and then, under a policy that varies."""
+    rng, every = random.Random(seed), [*policies(), LOOSEST, LOOSEST_LABELS,
+                                       dataclasses.replace(LOOSEST_LABELS, siblings=True)]
+    for typed, entries in _directories(count, seed):
+        if rng.random() < 0.3:
+            entries = [(i, f"{name} {rng.randint(1, 3)}") for i, name in entries]
+            typed = f"{typed} {rng.randint(1, 4)}"
+        typed = entries[0][0] if rng.random() < 0.05 else typed
+        yield typed, entries, f"avise {rng.choice(entries)[1]}", rng.choice(every)
+
+
+def test_what_comes_back_is_an_entry_of_the_list_as_it_was_given():
+    outcomes, neighbours = {"sure": 0, "ask": 0, "none": 0}, 0
+    for typed, entries, said, policy in _asked_of_everybody(3_000):
+        given = [(f"k{at * 7919 % 997:03}x", name) for at, (_, name) in enumerate(entries)]
+        found = search_name(typed, given, said, policy)
+        outcomes[found.outcome] += 1
+        neighbours += len(found.siblings)
+        assert set(_shown(found)) <= set(given), typed
+        # not a position, and not what was typed
+        assert not [i for i, _ in _shown(found) if i.isdigit() or i == typed]
+    assert min(outcomes.values()) > 150 and neighbours > 20, outcomes
+
+
+def test_a_list_cut_before_the_call_says_nothing_of_who_is_not_in_it():
+    """The same question with the whole list and then with the asker's own: the second answer is the
+    one it would be if the others did not exist, and nothing of the first call is left in it."""
+    rng, would_have_shown = random.Random(8), 0
+    for typed, entries, said, policy in _asked_of_everybody(1_500, seed=22):
+        visible = [e for e in entries if rng.random() < 0.5]
+        alone = search_name(typed, list(visible), said, policy)
+        whole = search_name(typed, entries, said, policy)
+        again = search_name(typed, visible, said, policy)
+        assert again == alone and again.record == alone.record
+        hidden = {i for i, _ in entries} - {i for i, _ in visible}
+        assert not hidden & {i for i, _ in _shown(again)}
+        would_have_shown += bool(hidden & {i for i, _ in _shown(whole)})
+    assert would_have_shown > 300                           # which is why the caller must cut it
+
+
+def test_the_contract_is_written_where_a_caller_reads_it():
+    page = (Path(__file__).parents[1] / "docs" / "NAMES.md").read_text(encoding="utf-8")
+    for text in (" ".join((search_name.__doc__ or "").split()), " ".join(page.split())):
+        assert "MUST list only the entries the asker may see" in text
+        assert "BEFORE the call" in text and "opaque code" in text
 
 
 # ── the name the asker wrote ─────────────────────────────────────────────────────────────

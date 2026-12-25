@@ -33,6 +33,11 @@ veja `cogno/core/logging.py` no host como referência.
   exception quotes the text it was raised on. No label, relation, message or document text, at any
   level. `tests/test_no_log_line_carries_third_party_text.py` reads every logging call and holds
   the short list of exceptions, each with its reason.
+- **Write losses** (`write_loss`): `turn_discarded_conflict`, `turn_allocation_exhausted` and
+  `trace_overwrite_refused` are an **ERROR**, an exception to rule 3: the turn goes on, and a row of
+  it was not written. The fields are `scope_sha`, `session_sha` (the same digest, taken of the
+  session id, which the host composes and which can hold a phone number), `turn=` and `reason=`. An
+  observer registered with `subscribe` receives those same fields.
 - **WARNING** when `ensure_schema` could not drop an index the schema no longer has
   (`event=retired_index_kept`, with the class of the error): the lock did not come in time, or the
   database refused the drop for another reason. The start went on, and the next one tries again.

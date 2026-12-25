@@ -53,6 +53,14 @@ changes, and of what existed one method gains an option: `delete_memories(limit=
   before. A `MemoryStore` of your own needs it only when `retention` meets a scope larger than its
   cap.
 
+### Security
+
+- **A write loss names its session by a digest.** The `write_loss` lines, and the fields an observer
+  registered with `subscribe` receives, carry `session_sha`, the twelve characters
+  `scope_digest(session_id)` gives, in the place of `session`. A session id is the host's to compose
+  and can hold a contact's phone number. A reader that searches the log by session searches by its
+  digest now.
+
 ## Unreleased — two indexes no query needs are gone
 
 ### Removed

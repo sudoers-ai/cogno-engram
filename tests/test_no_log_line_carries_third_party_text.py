@@ -1,9 +1,10 @@
 """No log line of this package carries text that somebody else wrote.
 
 A log has no retention deadline and is read by people who were never part of the conversation. A
-scope names a contact, a node's ``label`` and an edge's ``relation`` were written by a person or
+scope names a contact, and so can a session id, which the host composes; a node's ``label`` and an edge's ``relation`` were written by a person or
 by a model, and an exception raised while handling them quotes them. So a line carries counts,
-ids, kinds, a DIGEST of the scope (``write_loss.scope_digest``) and the CLASS of an error.
+ids, kinds, a DIGEST of the scope or the session (``write_loss.scope_digest``) and the CLASS of an
+error.
 
 This reads every logging call of the package by AST, including the fields handed to
 ``write_loss.record``, which logs them. A finding is one of:
@@ -35,11 +36,13 @@ from cogno_engram import hypnos, write_loss
 
 _PACKAGE = Path(cogno_engram.__file__).resolve().parent
 _LEVELS = frozenset({"debug", "info", "warning", "warn", "error", "critical", "exception", "log"})
-#: The words, in an identifier, that say its value is a scope or something a person or model wrote.
+#: The words, in an identifier, that say its value is a scope, who a conversation is with, or
+#: something a person or model wrote.
 _TEXT = frozenset({
     "scope", "scopes", "label", "labels", "relation", "relations", "rel", "source", "target",
     "src", "tgt", "text", "texts", "content", "contents", "summary", "narrative", "transcript",
     "goal", "query", "question", "title", "input", "response", "prompt", "attributes",
+    "session", "sessions", "contact", "contacts", "identity", "phone",
 })
 #: What turns any value into one that holds no text.
 _REDUCES = frozenset({"scope_digest", "len", "type", "bool"})
@@ -122,7 +125,7 @@ def findings(source: str) -> "tuple[int, list[tuple[int, str, str]]]":
             if kw.arg == "exc_info":
                 if not (isinstance(kw.value, ast.Constant) and not kw.value.value):
                     found.append("exc_info")
-            elif not (loss and kw.arg == "scope"):       # `record` logs the digest of its scope
+            elif not (loss and kw.arg in ("scope", "session")):    # `record` logs their digests
                 found += _in_value(kw.value, caught)
                 found += [f"key {kw.arg}"] if loss and _is_text(kw.arg or "") else []
         if method == "exception":
@@ -171,6 +174,10 @@ def test_every_exception_to_the_rule_is_still_needed():
     ('logger.warning("event=x", exc_info=exc)', "exc_info"),
     ('logger.exception("event=x")', "exc_info"),
     ('logger.info("event=x scope=%s", handle)', "key scope"),
+    ('logger.info("event=x a=%s", turn.session_id)', "value session_id"),
+    ('logger.info("event=x session=%s", handle)', "key session"),
+    ('logger.info("event=x a=%s", contact)', "value contact"),
+    ('write_loss.record("x", scope=s, session_id=n)', "key session_id"),
     ('write_loss.record("x", scope=s, label=n)', "key label"),
     ('write_loss.record("x", scope=s, reason=e.relation)', "value relation"),
     ('say = logger.warning', "alias of warning"),
@@ -185,6 +192,7 @@ def test_the_scan_finds_each_shape(line, what):
     'logger.warning("event=x error=%s", type(exc).__name__)',
     'logger.info("event=x id=%s", node.id, exc_info=False)',
     'write_loss.record("x", scope=turn.scope, turn=3, reason="coordinate_taken")',
+    'write_loss.record("x", scope=turn.scope, session=turn.session_id, turn=3)',
 ])
 def test_the_scan_passes_a_line_with_only_digests_counts_ids_and_classes(line):
     source = f"try:\n    pass\nexcept ValueError as exc:\n    {line}\n"

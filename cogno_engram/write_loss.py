@@ -27,12 +27,13 @@ Two channels, because they answer different questions:
 A host that wants the number in its own metrics pipeline registers an observer
 with :func:`subscribe`; engram itself depends on no metrics library.
 
-Nothing here records a scope, a session id or any turn content: the fields are a
-tenant-free coordinate (``session``/``turn``) plus a digest of the scope, because
-a scope's second segment is a contact's phone number and logs have no retention
-deadline. The digest is de-identification of the flow, not encryption — it is
-enough to correlate two losses as "the same conversation" and not enough to name
-the conversation.
+Nothing here records a scope, a session id or any turn content: the fields are the
+turn's number and the digests of the scope and of the session
+(``scope_sha``/``session_sha``), because either can hold a contact's phone number —
+a scope in its second segment, a session id wherever the host put it — and logs
+have no retention deadline. A digest is de-identification of the flow, not
+encryption — it is enough to correlate two losses as "the same conversation" and
+not enough to name the conversation.
 """
 
 from __future__ import annotations
@@ -75,7 +76,7 @@ _observers: list[Observer] = []
 
 
 def scope_digest(scope: str) -> str:
-    """A short, stable, non-reversing handle for a scope.
+    """A short, stable, non-reversing handle for a scope, or for a session id.
 
     Twelve hex characters of SHA-256. Enough to say "these two losses are the same
     conversation"; not enough to say which conversation. An unsalted digest over a
@@ -98,7 +99,7 @@ def record(event: str, *, scope: str = "", session: str = "", turn: Optional[int
         if scope:
             fields["scope_sha"] = scope_digest(scope)
         if session:
-            fields["session"] = str(session)
+            fields["session_sha"] = scope_digest(str(session))
         if turn is not None:
             fields["turn"] = turn
         fields.update(extra)

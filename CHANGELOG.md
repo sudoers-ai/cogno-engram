@@ -62,8 +62,10 @@ changes, and of what existed one method gains an option: `delete_memories(limit=
   digest now.
 - **The suites that drop tables run only in `engram_test` or `engram_ctest`, on this machine.** The
   guard takes the name whole and reads `ENGRAM_TEST_DSN` with the driver's own parser and the libpq
-  environment. What does not certainly end there is refused at collection, and no message shows the
-  connection string's password, wherever in the string it travels. Nothing in the package changes.
+  environment. What does not certainly end there is refused at collection: every host of a list has
+  to be this machine, and the database `COGNO_PG_DSN` opens is in use, whatever its name. A message
+  shows the host, the port and the database, and no other part of the connection string. Nothing in
+  the package changes.
 
 ### Fixed
 

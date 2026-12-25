@@ -35,6 +35,10 @@ _DSN_ENV = "ENGRAM_TEST_DSN"
 # ours to drop, whoever typed the address.
 _LOCAL_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1", "0.0.0.0"})
 
+# The variable that names the database in use. The name of a disposable database is not proof that
+# nobody lives in it: when this variable opens that very database, somebody does.
+_LIVE_DSN_ENVS = ("COGNO_PG_DSN",)
+
 # What libpq takes from the environment when the string leaves it out, among the keywords that
 # decide WHERE a connection goes.
 _FROM_THE_ENVIRONMENT = {"service": "PGSERVICE", "dbname": "PGDATABASE", "host": "PGHOST",
@@ -65,13 +69,49 @@ def _as_the_driver_reads(dsn: str, env: Mapping[str, str] | None = None) -> dict
     return read
 
 
+def _is_local(host: str) -> bool:
+    """Whether ONE host is this machine: the loopback, no host at all, or a socket."""
+    return host.lower() in _LOCAL_HOSTS or host.startswith(("/", "@"))
+
+
+def _servers(read: Mapping[str, str]) -> list[tuple[str, str]]:
+    """Every ``(host, port)`` the driver may open: both are lists, and it tries them in turn."""
+    hosts = (read.get("hostaddr") or read.get("host") or "").split(",")
+    ports = (read.get("port") or "").split(",")
+    if len(ports) == 1:                                     # one port serves every host
+        ports = ports * len(hosts)
+    return [(host or "localhost", port or "5432") for host, port in zip(hosts, ports)]
+
+
+def _in_use(read: Mapping[str, str], env: Mapping[str, str]) -> str:
+    """The variable of ``_LIVE_DSN_ENVS`` that opens the database ``read`` opens; ``""`` when none.
+
+    The same database is the same name behind the same port. The host is not compared: one machine
+    answers to many names, and which of them are this one is not something a string says. A variable
+    whose destination cannot be read may open it, so it counts.
+    """
+    ports = {port for _, port in _servers(read)}
+    for variable in _LIVE_DSN_ENVS:
+        dsn = (env.get(variable) or "").strip()
+        if not dsn:
+            continue
+        live = _as_the_driver_reads(dsn, env)
+        if live is None or "service" in live or "servicefile" in live:
+            return variable
+        name = live.get("dbname") or live.get("user") or env.get("PGUSER")     # libpq's own default
+        if name == read.get("dbname") and ports & {port for _, port in _servers(live)}:
+            return variable
+    return ""
+
+
 def why_refused(dsn: str, env: Mapping[str, str] | None = None) -> str:
     """Why these suites may not ``DROP TABLE`` through ``dsn``; ``""`` when they may.
 
-    They may when the connection certainly ends in one of ``_ALLOWED_DATABASES`` on this machine.
-    Everything else is refused, a string whose destination is not certain included. The answer
-    never carries the string.
+    They may when the connection certainly ends in one of ``_ALLOWED_DATABASES`` on this machine,
+    whichever of its servers answers, and that database is not the one in use. Everything else is
+    refused, a string whose destination is not certain included. The answer never carries the string.
     """
+    env = os.environ if env is None else env
     read = _as_the_driver_reads(dsn, env)
     if read is None:
         return "its connection string cannot be read the way the driver reads it"
@@ -84,10 +124,11 @@ def why_refused(dsn: str, env: Mapping[str, str] | None = None) -> str:
         shown = repr(database) if re.fullmatch(r"[\w.-]{1,63}", database) else "another database"
         return (f"it opens {shown}, and these suites run only in "
                 f"{' or '.join(map(repr, sorted(_ALLOWED_DATABASES)))}")
-    for key in ("host", "hostaddr"):
-        host = read.get(key, "")
-        if host.lower() not in _LOCAL_HOSTS and not host.startswith(("/", "@")):   # a socket is local
-            return "its server is not on this machine"
+    if not all(_is_local(host) for key in ("host", "hostaddr") for host in read.get(key, "").split(",")):
+        return "its server is not on this machine"
+    variable = _in_use(read, env)
+    if variable:
+        return f"it cannot be told apart from the database {variable} opens"
     return ""
 
 
@@ -115,7 +156,7 @@ _PROBE_TIMEOUT_S = 0.5
 
 
 class UnreachableTestDatabase(UserWarning):
-    """The DSN is set but nothing answers there — named once, with the password masked."""
+    """The DSN is set but nothing answers there — named once, by its address and nothing else."""
 
 
 def _for_test_database(dsn: str) -> str:
@@ -149,35 +190,33 @@ def _server_is_listening(dsn: str) -> bool:
     Keeps the old ergonomics: with no server around, the modules skip exactly as they did
     when the variable was simply unset. A box with no Postgres must not go red.
     """
-    read = _as_the_driver_reads(dsn) or {}
-    host = read.get("hostaddr") or read.get("host") or "localhost"
-    if host.startswith("/"):
-        return os.path.exists(host)
-    try:
-        with socket.create_connection((host, int(read.get("port") or 5432)), _PROBE_TIMEOUT_S):
-            return True
-    except (OSError, ValueError):
-        return False
+    for host, port in _servers(_as_the_driver_reads(dsn) or {}):
+        if host.startswith("/"):
+            if os.path.exists(host):
+                return True
+            continue
+        try:
+            with socket.create_connection((host, int(port)), _PROBE_TIMEOUT_S):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
 
 
-def _without_password(dsn: str) -> str:
-    """``dsn`` with its password replaced by ``***``, so a skip message can name it.
+def _shown(dsn: str) -> str:
+    """Where ``dsn`` goes, as ``host:port/database``, and nothing else of it: what a message may print.
 
-    Splits the netloc on the LAST ``@`` exactly as ``urlsplit`` itself does, so a password
-    that contains one is removed whole rather than half-printed. A DSN carrying no password
-    comes back untouched. A password can also travel as a URL parameter or in a keyword/value
-    string, where there is no netloc to split: the parameters are dropped, and such a string is
-    not shown at all.
+    Built from what the driver reads, never by cutting the string: a password may hold ``#``, ``?``,
+    ``/`` or ``@``, and travel in the netloc, in a parameter or in a keyword. Every part shown comes
+    from a closed set: a string the guard does not accept is not shown at all, a socket is not named
+    (the driver reads what follows a stray ``@`` as one), and a port is digits.
     """
-    parts = urlsplit(dsn)
-    if not parts.scheme:
-        return "the server its keywords name"
-    shown = dsn.partition("?")[0]
-    userinfo, at, hostport = parts.netloc.rpartition("@")
-    if not at or ":" not in userinfo:
-        return shown
-    parts = parts._replace(query="", fragment="")
-    return urlunsplit(parts._replace(netloc=f"{userinfo.split(':', 1)[0]}:***@{hostport}"))
+    if why_refused(dsn):
+        return "the server it names"
+    read = _as_the_driver_reads(dsn) or {}
+    at = [f"{host if host.lower() in _LOCAL_HOSTS else '(socket)'}:{port if port.isdigit() else '?'}"
+          for host, port in _servers(read)]
+    return f"{','.join(at)}/{read.get('dbname', '')}"
 
 
 def resolve_test_dsn(env: Mapping[str, str] | None = None) -> str:
@@ -237,7 +276,7 @@ def _blank_the_dsn_when_nothing_is_listening(dsn: str, targets: list) -> None:
     for module in {i.module for i in targets if getattr(i, "module", None) is not None}:
         module.DSN = ""
     warnings.warn(
-        f"nothing is listening at {_without_password(dsn)} (from {_DSN_ENV}), so the tests "
+        f"nothing is listening at {_shown(dsn)} (from {_DSN_ENV}), so the tests "
         f"that need a database are skipping. This is the ENVIRONMENT, not a defect in the "
         f"code under test: start that server, or unset {_DSN_ENV} and the suite aims at "
         f"{_TEST_DATABASE!r} on whatever local server the shell already points at.",

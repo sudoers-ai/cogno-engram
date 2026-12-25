@@ -101,6 +101,29 @@ REFUSED = {
     "PGHOSTADDR": (_SAFE, {"PGHOSTADDR": "192.0.2.7"}, "not on this machine"),
     "PGHOST": (f"postgresql:///{_OURS}", {"PGHOST": "db.example.com"}, "not on this machine"),
     "one of two hosts": (f"postgresql://localhost,db.example.com/{_OURS}", {}, "not on this machine"),
+    # a list of hosts is tried in turn, so every one of them has to be here
+    "a socket and a remote": (f"host=/x,db.example.com dbname={_OURS}", {}, "not on this machine"),
+    "a remote and a socket": (f"host=db.example.com,/x dbname={_OURS}", {}, "not on this machine"),
+    "two remotes": (f"host=a,b dbname={_OURS}", {}, "not on this machine"),
+    "an abstract socket and a remote": (f"host=@x,db.example.com dbname={_OURS}", {},
+                                        "not on this machine"),
+    "a list of addresses": (f"{_SAFE}?hostaddr=127.0.0.1,192.0.2.7", {}, "not on this machine"),
+    "a list in PGHOST": (f"postgresql:///{_OURS}", {"PGHOST": "/x,db.example.com"},
+                         "not on this machine"),
+    # the name is ours and somebody uses it: the database in use, however each string spells it
+    "in use": (_SAFE, {"COGNO_PG_DSN": _SAFE}, "the database COGNO_PG_DSN opens"),
+    "in use, another host name": (_SAFE, {"COGNO_PG_DSN": f"postgresql://x@127.0.0.1/{_OURS}"},
+                                  "the database COGNO_PG_DSN opens"),
+    "in use, as keywords": (_SAFE, {"COGNO_PG_DSN": f"host=/tmp dbname={_OURS}"},
+                            "the database COGNO_PG_DSN opens"),
+    "in use, one of two ports": (_SAFE, {"COGNO_PG_DSN": f"host=/a,/b port=1,5432 dbname={_OURS}"},
+                                 "the database COGNO_PG_DSN opens"),
+    "in use, named by the user": (_SAFE, {"COGNO_PG_DSN": f"postgresql://{_OURS}@localhost"},
+                                  "the database COGNO_PG_DSN opens"),
+    "in use, through a service": (_SAFE, {"COGNO_PG_DSN": "service=main"},
+                                  "the database COGNO_PG_DSN opens"),
+    "in use, unreadable": (_SAFE, {"COGNO_PG_DSN": "mysql://x:pw@localhost/y"},
+                           "the database COGNO_PG_DSN opens"),
     # what the driver cannot read, nobody can vouch for
     "blank": ("", {}, "names no database"),
     "a bare name": (_OURS, {}, "cannot be read"),
@@ -118,6 +141,10 @@ ACCEPTED = {
     "keywords": (f"host=localhost port=5432 user=u password=pw dbname={_OURS}", {}),
     "PGDATABASE": ("postgresql://u:pw@localhost", {"PGDATABASE": _OURS}),
     "the string wins": (_SAFE, {"PGDATABASE": "cogno", "PGHOST": "db.example.com"}),
+    "two hosts, both here": (f"host=/tmp/pg,localhost,127.0.0.1 dbname={_OURS}", {}),
+    "another database in use": (_SAFE, {"COGNO_PG_DSN": "postgresql://u:pw@localhost:5432/cogno"}),
+    "the same name on another port": (_SAFE, {"COGNO_PG_DSN": f"postgresql://localhost:6000/{_OURS}"}),
+    "a blank variable": (_SAFE, {"COGNO_PG_DSN": "  "}),
 }
 
 
@@ -141,8 +168,6 @@ def test_the_real_environment_is_the_one_read_by_default(monkeypatch):
 def test_without_the_driver_nothing_can_be_read_and_nothing_is_accepted(monkeypatch):
     monkeypatch.setitem(sys.modules, "psycopg.pq", None)
     assert "cannot be read" in why_refused(_SAFE, {})
-
-
 
 
 # ── blast radius: it aborts the dangerous run, not every run ─────────────────────────────
@@ -314,6 +339,11 @@ def test_the_default_is_on_the_list_and_the_list_is_the_two_databases_ci_creates
     assert _TEST_DATABASE in _ALLOWED_DATABASES == {"engram_test", "engram_ctest"}
     workflow = (_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert set(re.findall(r"localhost:5432/(\w+)", workflow)) == _ALLOWED_DATABASES
+
+
+def test_the_default_is_a_skip_when_somebody_uses_the_disposable_database(monkeypatch):
+    monkeypatch.setattr(conftest, "_server_is_listening", lambda dsn: pytest.fail("it was probed"))
+    assert resolve_test_dsn({"COGNO_PG_DSN": _SAFE}) == ""
 
 
 def test_an_explicit_dsn_still_wins_including_a_dangerous_one():

@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased — two indexes no query needs are gone
+
+### Removed
+
+- **`idx_memories_embedding`**, the HNSW index on `memories.embedding`. No search of this library
+  can use it: a vector index serves `ORDER BY embedding <=> $1`, and `load_memories` orders by the
+  distance mixed with the feedback score. On a partitioned database in use it had no scan on any
+  partition, was the largest index of the schema, and every stored memory paid for it. The searches
+  return the same rows. `knowledge_nodes` keeps its vector index, which its search does read.
+- **`idx_edges_source`**, on `knowledge_edges (source_id)`. The unique index on
+  `(source_id, target_id, relation)` begins with the same column and serves the same lookups: the
+  walk, the neighbours, the audience of a node, and the edges a deleted node takes with it.
+  `idx_edges_target` stays, because no other index begins with `target_id`.
+
+`ensure_schema` no longer creates them and drops them where they exist, as its last step. A plain
+index goes with `DROP INDEX CONCURRENTLY` outside a transaction. A partitioned one, or a call inside
+a transaction, takes `ACCESS EXCLUSIVE`. Inside a transaction of yours the lock is held until you
+commit. On a partitioned table the parent stays locked while each partition is waited for. Each wait
+ends after `RETIRED_INDEX_LOCK_TIMEOUT` (3 s), so the worst case is that time multiplied by the
+number of partitions plus one (27 s with the default 8), during which memories are neither read nor
+written. A drop the database refuses, for want of a lock or for any other reason, never fails the
+start: the index stays, the log says `event=retired_index_kept`, and the next start tries again.
+
+Before upgrading:
+
+- SQL of your own that orders `memories` by the bare distance needs an index under another name,
+  because these names are dropped at every start.
+- Upgrade every process together. One still on an older version that starts later creates both
+  indexes again, and building the vector index blocks every write to `memories` until it is done.
+- Call `ensure_schema` over a direct connection, not through a pooler in transaction mode.
+
 ## Unreleased — a closed vocabulary of relations for the extraction (opt-in)
 
 ### Added

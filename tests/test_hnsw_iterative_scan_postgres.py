@@ -193,8 +193,9 @@ async def test_the_MEMORY_search_returns_its_rows_in_the_SAME_crowded_shape(worl
     measurement, not by omission: its ORDER BY is an EXPRESSION (the hybrid score; the distance
     minus a feedback term), which an HNSW index cannot serve, so it scans the scope exactly. This
     pins the BEHAVIOUR that makes that safe, in the defect's own shape (600 of the asked scope, far;
-    5 000 of another, near): the search returns its LIMIT, vector-only and hybrid alike. If a
-    rewrite ever lets the index answer it, this goes red and says what to add."""
+    5 000 of another, near): the search returns its LIMIT, vector-only and hybrid alike.
+    ``memories`` has no vector index for the same reason. If a rewrite ever lets one answer this
+    search, and it comes back, this goes red and says what to add."""
     from uuid import uuid4
 
     from cogno_engram.adapters.postgres import PostgresStore

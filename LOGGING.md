@@ -33,8 +33,12 @@ veja `cogno/core/logging.py` no host como referência.
   exception quotes the text it was raised on. No label, relation, message or document text, at any
   level. `tests/test_no_log_line_carries_third_party_text.py` reads every logging call and holds
   the short list of exceptions, each with its reason.
+- **WARNING** when `ensure_schema` could not drop an index the schema no longer has
+  (`event=retired_index_kept`, with the class of the error): the lock did not come in time, or the
+  database refused the drop for another reason. The start went on, and the next one tries again.
 - **INFO** nos marcos caros e raros: consolidação Tier-2/Tier-3 concluída,
-  pruning/re-embedding/poda de órfãos (contagens).
+  pruning/re-embedding/poda de órfãos (contagens), and `event=retired_index_dropped`, once per
+  index and database.
 - **DEBUG** em ingestão de entidades NER no grafo e nos scores do reranker
   (Pass-1 sim/recency/category + cross-encoder Pass-2). A transcrição enviada ao
   modelo é conteúdo de usuário → nunca entra no log, em nível nenhum.

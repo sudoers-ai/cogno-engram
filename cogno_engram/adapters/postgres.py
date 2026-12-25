@@ -273,6 +273,89 @@ async def _partition_existing_table(conn, tbl: str, partitions: int) -> None:
             return
 
 
+# ── indexes this schema no longer has ─────────────────────────────────────────────────
+#
+# Every write of a table pays for each of its indexes. No read of this library needs these, so a
+# database that has them loses them at its next `ensure_schema`:
+#
+# * `idx_memories_embedding`, an HNSW index. A vector index serves one shape, `ORDER BY embedding
+#   <=> $1 LIMIT n`, and `load_memories` never sends it: it orders by the distance MIXED with the
+#   feedback score. Measured on a partitioned database in use: no scan on any partition, and the
+#   largest index of the schema.
+# * `idx_edges_source`, on `knowledge_edges (source_id)`. The UNIQUE (source_id, target_id,
+#   relation) begins with the same column, so it finds the edges that leave a node, one node or a
+#   list of them, and the ones a deleted node takes with it (the foreign key's cascade).
+#
+#: ``(index, table)`` of each. A name in this list cannot be created again: the next start would
+#: drop it. An index that comes back needs another name.
+_RETIRED_INDEXES: "tuple[tuple[str, str], ...]" = (
+    ("idx_memories_embedding", "memories"),
+    ("idx_edges_source", "knowledge_edges"),
+)
+
+#: How long the drop of a retired index waits for EACH lock before it gives up until the next
+#: start. Short, because whoever arrives after a waiting ``ACCESS EXCLUSIVE`` queues behind it.
+#: Above the server's default ``deadlock_timeout`` (1 s), because that is when a waiting statement
+#: gets an autovacuum out of its way.
+RETIRED_INDEX_LOCK_TIMEOUT = "3s"
+
+
+async def _drop_retired_index(conn, index: str, table: str) -> None:
+    """Drop ``index`` where it exists, and NEVER hold up or fail a start because of it.
+
+    A database without it is asked one catalogue question and takes no lock. The question names
+    the table too: an index of the same name on another table is not ours to drop.
+
+    ``CONCURRENTLY`` where Postgres allows it, which is a plain index outside a transaction: it
+    blocks neither readers nor writers. A partitioned index (declared on the parent, one child per
+    partition, all dropped with it) refuses it, and so does a caller that opened a transaction.
+    Those take ``ACCESS EXCLUSIVE`` on the table and then on each partition, and hold what they
+    have while they wait for the next; inside a caller's transaction, until the caller commits.
+
+    Either way each wait for a lock ends at :data:`RETIRED_INDEX_LOCK_TIMEOUT`. An index still
+    there costs writes and nothing else, so a drop the database refuses, for want of a lock or for
+    any other reason, is logged and tried again at the next start. A ``CONCURRENTLY`` that stops
+    half way leaves the index marked invalid, which no query reads and the next attempt drops.
+
+    The timeout is a setting of the session, so the connection must be a direct one: a pooler in
+    transaction mode may send the statement that puts it back to another session."""
+    row = await (await conn.execute(
+        "SELECT c.relkind = 'I' AS partitioned, current_setting('lock_timeout') AS lock_timeout "
+        "FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+        "WHERE i.indexrelid = to_regclass(%s) AND i.indrelid = to_regclass(%s)",
+        (index, table))).fetchone()
+    if row is None:
+        return
+    partitioned, callers_timeout = row.values() if isinstance(row, dict) else row
+    outside_a_transaction = (
+        conn.autocommit
+        and conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE)
+    set_timeout = "SELECT set_config('lock_timeout', %s, %s)"
+    try:
+        if outside_a_transaction and not partitioned:
+            await conn.execute(set_timeout, (RETIRED_INDEX_LOCK_TIMEOUT, False))
+            try:
+                await conn.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {index}")
+            finally:
+                await conn.execute(set_timeout, (callers_timeout, False))
+        else:
+            # BEGIN, or a SAVEPOINT inside the caller's transaction: a refused DROP must not
+            # poison it. The timeout is put back by hand because a SET LOCAL made in a savepoint
+            # outlives the savepoint.
+            async with conn.transaction():
+                await conn.execute(set_timeout, (RETIRED_INDEX_LOCK_TIMEOUT, True))
+                await conn.execute(f"DROP INDEX IF EXISTS {index}")
+                await conn.execute(set_timeout, (callers_timeout, True))
+    except psycopg.DatabaseError as exc:
+        # Whatever the database answered: our own lock_timeout, a shorter statement_timeout of the
+        # caller, a deadlock between two starts, a full disk, an object that depends on the index.
+        # Only the class goes to the log, because the message can quote what it was raised on.
+        logger.warning("stage=schema event=retired_index_kept index=%s table=%s error=%s "
+                       "remedy=retried_at_the_next_start", index, table, type(exc).__name__)
+        return
+    logger.info("stage=schema event=retired_index_dropped index=%s table=%s", index, table)
+
+
 async def ensure_schema(conn, *, embedding_dim: int = DEFAULT_EMBEDDING_DIM,
                         ts_config: str = DEFAULT_TS_CONFIG,
                         partition_by_scope: bool = False, partitions: int = 8,
@@ -291,6 +374,11 @@ async def ensure_schema(conn, *, embedding_dim: int = DEFAULT_EMBEDDING_DIM,
     into HASH(scope) partitioning over a fixed number of buckets (``partitions``),
     the generic equivalent of the parent's LIST(tenant) partitioning — zero DDL
     per new scope. Every query carries ``scope`` so partition pruning applies.
+
+    Its last step drops the indexes an older version created and no query reads
+    (:data:`_RETIRED_INDEXES`). That step waits a bounded time for each of its locks, and a drop
+    the database refuses is logged, never raised. It needs a direct connection, not a pooler in
+    transaction mode.
     """
     ts_config = _validate_ts_config(ts_config)  # interpolated into the tsvector DDL
     await conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
@@ -564,8 +652,6 @@ async def ensure_schema(conn, *, embedding_dim: int = DEFAULT_EMBEDDING_DIM,
         "ON turn_traces (scope text_pattern_ops, created_at DESC)",
         "CREATE INDEX IF NOT EXISTS idx_memories_scope_time ON memories (scope, created_at DESC)",
         "CREATE INDEX IF NOT EXISTS idx_memories_tsv ON memories USING gin (tsv)",
-        "CREATE INDEX IF NOT EXISTS idx_memories_embedding ON memories "
-        "USING hnsw (embedding vector_cosine_ops)",
         "CREATE INDEX IF NOT EXISTS idx_nodes_embedding ON knowledge_nodes "
         "USING hnsw (embedding vector_cosine_ops)",
         "CREATE INDEX IF NOT EXISTS idx_edges_session ON knowledge_edges (scope, source_session)",
@@ -576,7 +662,8 @@ async def ensure_schema(conn, *, embedding_dim: int = DEFAULT_EMBEDDING_DIM,
         # memory there is no DDL to order. The integration test for an existing database can,
         # and did.
         "CREATE INDEX IF NOT EXISTS idx_edges_audience ON knowledge_edges (scope, audience)",
-        "CREATE INDEX IF NOT EXISTS idx_edges_source ON knowledge_edges (source_id)",
+        # No index on `source_id` alone: the UNIQUE (source_id, target_id, relation) of the table
+        # begins with it and answers the same lookups. `target_id` leads no other index.
         "CREATE INDEX IF NOT EXISTS idx_edges_target ON knowledge_edges (target_id)",
     ]
     for stmt in stmts:
@@ -593,6 +680,10 @@ async def ensure_schema(conn, *, embedding_dim: int = DEFAULT_EMBEDDING_DIM,
 
     await ensure_documents_schema(conn, embedding_dim=embedding_dim, ts_config=ts_config,
                                   unaccent=unaccent)
+
+    # LAST: nothing the schema needs stands behind a drop that is waiting for its lock.
+    for index, table in _RETIRED_INDEXES:
+        await _drop_retired_index(conn, index, table)
 
 
 # ── documents (see cogno_engram.documents) ────────────────────────────────────────────
@@ -1056,8 +1147,9 @@ class _PgBase:
 #
 # Only the NODE search needs it. The memory search orders by an EXPRESSION (the hybrid score, or
 # the distance minus a feedback term), which an HNSW index cannot serve, so it scans the scope
-# exactly — pinned in the same test file by its behaviour in the defect's shape. The document
-# chunks have no vector index at all (see `kb_chunks` below).
+# exactly — pinned in the same test file by its behaviour in the defect's shape — and `memories`
+# has no vector index (see `_RETIRED_INDEXES`). Neither have the document chunks (see `kb_chunks`
+# below).
 #
 # * `strict_order` and not `relaxed_order`: the callers take the FIRST rows as the nearest
 #   (a walk starts from them, a baseline is "the first two"), so the order must stay exact.

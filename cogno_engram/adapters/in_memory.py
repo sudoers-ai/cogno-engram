@@ -10,12 +10,11 @@ in-process structures (no persistence, single-process).
 from __future__ import annotations
 
 import asyncio
-import math
 import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
-from typing import AsyncIterator, Iterable, Optional
+from typing import Any, AsyncIterator, Collection, Iterable, Mapping, Optional
 from uuid import uuid4
 
 
@@ -79,8 +78,9 @@ from cogno_engram.documents import (
     text_page_filter,
     text_window,
 )
-from cogno_engram import write_loss
+from cogno_engram import retrieval, write_loss
 from cogno_engram.chunking import chunk_text
+from cogno_engram.retrieval import FeedbackOutcome, Hit, Scored
 from cogno_engram.trace_policy import TRACE_REVISION_WINDOW_S
 from cogno_engram.types import (
     AUDIENCE_STAFF,
@@ -146,14 +146,9 @@ def _require_session(session_id: str) -> str:
 
 
 def _cosine(a: Optional[list[float]], b: Optional[list[float]]) -> float:
-    if not a or not b or len(a) != len(b):
-        return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
-    na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(y * y for y in b))
-    if na == 0 or nb == 0:
-        return 0.0
-    return dot / (na * nb)
+    """What the stores here ORDER by: a pair nothing can be measured on counts as 0."""
+    near = retrieval.cosine(a, b)
+    return 0.0 if near is None else near
 
 
 def _lexical(query: str, content: str) -> float:
@@ -443,6 +438,34 @@ class InMemoryStore:
                             limit: int = 50,
                             weights: Optional[HybridWeights] = None,
                             min_score: Optional[float] = None) -> list[MemoryRecord]:
+        return [m for _, m in self._found(scope, query, limit, weights, min_score)]
+
+    async def load_memories_scored(self, scope: str, *, query: Optional[RetrievalQuery] = None,
+                                   limit: int = 50,
+                                   weights: Optional[HybridWeights] = None,
+                                   min_score: Optional[float] = None,
+                                   ) -> list[Scored[MemoryRecord]]:
+        """``load_memories`` with what was measured beside each memory."""
+        found = self._found(scope, query, limit, weights, min_score)
+        text = (query.text if query is not None else "") or ""
+        asked = lexical.query_terms(text) if self.memory_any_term else text.split()
+        content_words = lexical.terms(text)
+        out = []
+        for place, (score, m) in enumerate(found, start=1):
+            words = None                     # no word to look for: not measured, which is not 0
+            if asked:
+                words = _term_coverage(asked, m.content) if self.memory_any_term \
+                    else _lexical(text, m.content)
+            out.append(Scored(m, retrieval.memory_hit(
+                m, position=place, question=content_words, lexical_score=words, score=score,
+                vector_score=retrieval.cosine(query.embedding if query else None, m.embedding),
+                weights=weights)))
+        return out
+
+    def _found(self, scope: str, query: Optional[RetrievalQuery], limit: int,
+               weights: Optional[HybridWeights], min_score: Optional[float],
+               ) -> list[tuple[Optional[float], MemoryRecord]]:
+        """The one search behind both: the memories in order, each with the score it was ordered by."""
         _require_scope(scope)
         weights = weights or HybridWeights()
         mems = [m for m in self._memories if m.scope == scope]
@@ -453,7 +476,7 @@ class InMemoryStore:
         # No query signal → chronological (most recent first).
         if query is None or (not query.text and query.embedding is None):
             mems.sort(key=lambda m: (m.created_at or _now()), reverse=True)
-            return mems[:limit]
+            return [(None, m) for m in mems[:limit]]
 
         any_term = self.memory_any_term and bool(query.text.strip())
         terms = lexical.query_terms(query.text) if any_term else []
@@ -472,7 +495,7 @@ class InMemoryStore:
             if min_score is None or score >= min_score:
                 scored.append((score, m))
         scored.sort(key=lambda pair: pair[0], reverse=True)
-        return [m for _, m in scored[:limit]]
+        return [*scored[:limit]]
 
     async def scan_memories(self, scope: str, *, after_id: Optional[str] = None,
                             limit: int = 1000) -> list[MemoryRecord]:
@@ -493,6 +516,21 @@ class InMemoryStore:
                 if touched >= limit:
                     break
         return touched
+
+    async def adjust_feedback_by_codes(self, scope: str, codes: Collection[str], delta: float, *,
+                                       session_id: str,
+                                       shown: Iterable[Mapping[str, Any]]) -> FeedbackOutcome:
+        """Move the feedback of the memories that were SHOWN, by their code: see the port."""
+        _require_scope(scope)
+        step = retrieval.feedback_step(delta)
+        targets, refused = retrieval.feedback_targets(codes, shown, scope=scope,
+                                                      session_id=session_id)
+        moved = set()
+        for m in self._memories:
+            if m.scope == scope and (code := retrieval.result_code(m.id)) in targets:
+                m.feedback_score = max(-10.0, min(10.0, m.feedback_score + step))
+                moved.add(code)
+        return FeedbackOutcome(adjusted=len(moved), missing=len(targets - moved), refused=refused)
 
     async def memory_count(self, scope: str) -> int:
         _require_scope(scope)
@@ -745,6 +783,24 @@ class InMemoryGraph:
     async def find_nodes_by_embedding(self, scope: str, embedding: list[float],
                                       *, audience: str, limit: int = 5,
                                       related_only: bool = False) -> list[GraphNode]:
+        return [n for _, n in self._nearest(scope, embedding, audience, limit, related_only)]
+
+    async def find_nodes_scored(self, scope: str, embedding: list[float],
+                                *, audience: str, limit: int = 5,
+                                related_only: bool = False) -> list[Scored[GraphNode]]:
+        """``find_nodes_by_embedding`` with how near each node was. It is not safe to expose to readers of
+        mixed audiences until it takes an ``audiences`` filter applied in the WHERE before the LIMIT:
+        see the port."""
+        out = []
+        for place, (_, n) in enumerate(
+                self._nearest(scope, embedding, audience, limit, related_only), start=1):
+            near = retrieval.cosine(embedding, n.embedding)
+            out.append(Scored(n, Hit(id=str(n.id), source=retrieval.SOURCE_GRAPH, vector=near,
+                                     positions=(place,), score=near)))
+        return out
+
+    def _nearest(self, scope: str, embedding: list[float], audience: str, limit: int,
+                 related_only: bool) -> list[tuple[float, GraphNode]]:
         _require_scope(scope)
         related: set = set()
         if related_only:
@@ -761,7 +817,7 @@ class InMemoryGraph:
                   and (not related_only
                        or (fold_label(n.label) in related and not self._is_apart(n)))]
         scored.sort(key=lambda pair: pair[0], reverse=True)
-        return [n for _, n in scored[:limit]]
+        return scored[:limit]
 
     async def pending_edges(self, scope: str, *, audience: str,
                             limit: int = 100) -> list[GraphEdge]:

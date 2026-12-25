@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from contextlib import AbstractAsyncContextManager
 from datetime import datetime
-from typing import Optional, Protocol, Sequence, runtime_checkable
+from typing import Any, Collection, Iterable, Mapping, Optional, Protocol, Sequence, runtime_checkable
 
 from cogno_engram.documents import (
     KbChunk,
@@ -37,6 +37,7 @@ from cogno_engram.documents import (
     KbVersion,
     KbVersionText,
 )
+from cogno_engram.retrieval import FeedbackOutcome, Scored
 
 from cogno_engram.types import (
     GraphEdge,
@@ -177,6 +178,47 @@ class SupportsVectorSearch(Protocol):
     breaking.
     """
     def supports_vector(self) -> bool: ...
+
+
+@runtime_checkable
+class SupportsScoredSearch(Protocol):
+    """Optional capability — a MemoryStore that returns what it measured beside each memory, and that
+    moves a memory's feedback by the CODE it was shown under (see ``cogno_engram.retrieval``).
+
+    Not part of ``MemoryStore``, so a store written before it still satisfies that port.
+    """
+
+    # The memories ``load_memories`` returns for the same arguments, in the same order, each with its
+    # ``Hit``. The order is the store's own; ``score`` is the fused score ``min_score`` compares, which
+    # on a query with one signal is not always what the store orders by. ``None`` on a listing with no
+    # query: it is chronological.
+    async def load_memories_scored(self, scope: str, *, query: Optional[RetrievalQuery] = None,
+                                   limit: int = 50,
+                                   weights: Optional[HybridWeights] = None,
+                                   min_score: Optional[float] = None,
+                                   ) -> list[Scored[MemoryRecord]]: ...
+    # A like (+) or a dislike (-) on what was SHOWN. ``shown`` is the search records of the turn the
+    # person reacted to; a code they do not say was shown to this scope in this session is refused, and
+    # the row is then looked for inside ``scope`` only. ``adjust_feedback_score`` guesses instead: it
+    # reaches whatever memory carries the words of a text.
+    async def adjust_feedback_by_codes(self, scope: str, codes: Collection[str], delta: float, *,
+                                       session_id: str,
+                                       shown: Iterable[Mapping[str, Any]]) -> FeedbackOutcome: ...
+
+
+@runtime_checkable
+class SupportsScoredNodes(Protocol):
+    """Optional capability — a KnowledgeGraph that returns how near each node was.
+
+    It reads for ONE ``audience``, and it is **not safe to expose to readers of mixed audiences until it
+    takes an ``audiences`` filter applied in the WHERE before the LIMIT**. Nodes dropped after the
+    search have used up the limit, and the gaps they leave in ``positions`` say they were there.
+    """
+
+    # The nodes ``find_nodes_by_embedding`` returns for the same arguments, in the same order.
+    async def find_nodes_scored(self, scope: str, embedding: list[float],
+                                *, audience: str, limit: int = 5,
+                                related_only: bool = False) -> list[Scored[GraphNode]]: ...
 
 
 @runtime_checkable

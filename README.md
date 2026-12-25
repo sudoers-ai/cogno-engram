@@ -81,7 +81,7 @@ store = PostgresStore(dsn=dsn, ts_config="portuguese", memory_any_term=True,
 hits = await store.load_memories("acme/phone1", query=q, min_score=0.3)
 ```
 
-The lexical score becomes the share of the query's words the memory carries, from 0 to 1, where the default is an unbounded `ts_rank_cd`: weights tuned for one do not carry over to the other. A word matches when any of the dictionaries finds it, and a word any of them calls a stopword, or `lexical.STOPWORDS` lists, is ignored. `adjust_feedback_score` keeps matching every word. With text and no vector, a memory must match at least one word. The extra dictionaries are applied while the query reads the scope, so they need no migration, and their cost grows with the number of memories in the scope. `InMemoryStore(memory_any_term=True)` scores the same way on whole words, without stemming.
+The lexical score becomes the share of the query's words the memory carries, from 0 to 1, where the default is an unbounded `ts_rank_cd`: weights tuned for one do not carry over to the other. A word matches when any of the dictionaries finds it, and a word any of them calls a stopword, or `lexical.STOPWORDS` lists, is ignored. `adjust_feedback_score` keeps matching every word (`adjust_feedback_by_codes` matches none: it goes by what was shown). With text and no vector, a memory must match at least one word. The extra dictionaries are applied while the query reads the scope, so they need no migration, and their cost grows with the number of memories in the scope. `InMemoryStore(memory_any_term=True)` scores the same way on whole words, without stemming.
 
 `min_score` works with or without the option. It compares the fused score (`0.60·vector + 0.40·lexical + 0.05·feedback` by default) and a missing signal counts as 0, so with default weights a query with text alone reaches 0.40 at most before feedback when any-term is on.
 
@@ -374,7 +374,71 @@ candidates = await store.load_memories("acme/phone1", query=q, limit=20)
 top = rerank(candidates, query_text=q.text, top_k=5)   # sim + recency-decay + category boost
 ```
 
+`sim` is the memory's place in the list unless you pass `base_scores`; a store that returns its scores (next section) has them. `rerank_scores(...)` answers the numbers `rerank` orders by. Among scores that were measured, a `None` goes last, and so does a memory past the end of a shorter list.
+
 Pass 1 is pure (`sim·0.60 + recency·0.25 + category·0.15`, half-life and boosts configurable via `RerankConfig`). Pass 2 is an optional **host-injected** cross-encoder callable `(query, [content]) -> [score]` — so cogno-engram ships no heavy ML dependency.
+
+## Every result with its scores — `cogno_engram.retrieval`
+
+`load_memories` and `find_nodes_by_embedding` answer rows. `load_memories_scored` and
+`find_nodes_scored` answer the same rows in the same order, each with a `Hit`: what the search
+measured about it. `find_nodes_scored` is not safe to expose to readers of mixed audiences until it
+takes an `audiences` filter applied in the WHERE before the LIMIT.
+
+```python
+from cogno_engram import retrieval
+
+asked = [await store.load_memories_scored(scope, query=q, limit=10) for q in (as_written, rewritten)]
+rows = {found.hit.key: found.row for one in asked for found in one}
+
+hits = retrieval.fuse([[found.hit for found in one] for one in asked], method="position")
+decision = retrieval.decide(hits, floor=my_floor, limit=5)          # answered | partial | nothing
+memories = [rows[hit.key] for hit in decision.shown]
+```
+
+| Field of a `Hit` | What it is | Compare it with |
+| --- | --- | --- |
+| `lexical` | the word score of the engine that searched | the same search |
+| `vector` | the cosine similarity | the same embedding model |
+| `coverage` | share of the question's content words in the text, 0 to 1 | any search |
+| `score` | the number a floor compares, the same one as `min_score` | the same weights and model |
+| `positions` | its place in each list it was fused from | nothing: a place only orders |
+| `rerank`, `feedback` | what a reranker gave it, what likes added up to | the same reranker |
+
+**`None` is "not measured", never 0.0.** A memory with no vector has `vector=None`, and a listing by
+date has no score at all. The order is the store's own: with only words, or only a vector, Postgres
+orders by that signal, so `score` may not descend.
+
+**One path.** `fuse` puts lists together: two engines, two wordings of the question, two languages.
+`"weights"` orders by the score and `"position"` by the places (reciprocal rank fusion); **the score is
+the same in both**, so a floor means the same thing whichever orders. `apply_rerank` orders by a
+reranker's numbers and keeps the score. `decide` says what is shown, which gate cut the rest and which
+result was the best one cut. `search(items, question=..., embedding=...)` is the whole path over texts
+you hold, with no store.
+
+**A score is not a probability.** 0.8 does not mean "right eight times in ten". To say that of one of
+your searches, keep its records, have a person mark about a hundred of them, and count the share of
+right results in each band of score. It holds for that search, that embedding model and those weights,
+and is counted again when one of them changes. Until then say "similar", never a percentage.
+
+**The record.** `search_record(decision, tool=..., tools=..., scope=..., session_id=...)` is one search
+as JSON for your trace: numbers, closed words and codes. No question, no text, no name, no raw id. It
+is for the trace, with its access and its deadline, and never for a log.
+
+**A like reaches what was shown.** `adjust_feedback_score` looks for memories again by the words of a
+text, so it can move one nobody saw. `adjust_feedback_by_codes` takes the codes in the record of the
+turn the person reacted to:
+
+```python
+codes = retrieval.shown_codes(records, scope=scope, session_id=session_id)
+out = await store.adjust_feedback_by_codes(scope, codes, +1.0, session_id=session_id, shown=records)
+out.adjusted, out.missing, out.refused
+```
+
+A code those records do not say was shown to this scope in this session is refused, and the row is
+looked for inside the scope: a code says which row, not whose. Drop what you will not show BEFORE
+`decide`, so that the record says what the person got. What the library leaves to you is listed in
+[HOST_INTEGRATION](docs/HOST_INTEGRATION.md) under "What not to take for granted".
 
 ## Lexical relevance — `cogno_engram.lexical`
 

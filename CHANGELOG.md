@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased — a search returns its scores, and a like reaches what was shown
+
+No existing function changes what it returns or in which order, but for `rerank` given a base score that
+is NaN or infinite, or fewer base scores than memories, and the statements Postgres receives for them
+are byte for byte the ones before. No schema change and nothing to migrate; the embedding model and the
+stored vectors are not touched.
+
+### Added
+
+- **`retrieval`**: one pure path for a search over text. `by_words` and `by_meaning` rank, `fuse` puts
+  lists together (`"weights"` orders by the score, `"position"` by reciprocal rank, and the score is the
+  same in both), `apply_rerank` orders by a reranker's numbers and keeps them, and `decide` says what is
+  shown (`answered`, `partial` or `nothing`), which gate cut the rest and which result was the best one
+  cut. `search` is the whole of it over items the caller holds. Every result is a `Hit` with its
+  numbers, `None` where nothing was measured. A score is not a probability: the README says what would
+  be needed to turn one into that.
+- **`load_memories_scored`** and **`find_nodes_scored`**, on both adapters: the rows of `load_memories`
+  and `find_nodes_by_embedding`, in the same order, each with its `Hit`. They are capabilities of their
+  own (`SupportsScoredSearch`, `SupportsScoredNodes`), so a store that does not have them still
+  satisfies `MemoryStore` and `KnowledgeGraph`. `find_nodes_scored` is not safe to expose to readers of
+  mixed audiences until it takes an `audiences` filter applied in the WHERE before the LIMIT.
+- **`retrieval.search_record`**: one search as JSON for the caller's trace. Numbers, closed words and
+  digests; no question, no text, no name, no raw id. Never for a log.
+- **`adjust_feedback_by_codes`**, on both adapters: a like or a dislike on the memories that were SHOWN,
+  by the codes in the search records. A code that was not shown to this scope in this session is
+  refused, the row is looked for inside the scope only, and a step that is not a finite number is a
+  `ValueError`. `adjust_feedback_score` stays as it was: it finds memories by the words of a text,
+  whether or not anybody saw them.
+- **`rerank_scores`**: the numbers `rerank` orders by. Both take a `None` among their `base_scores`, for
+  what was not measured, and read a NaN or an infinity as one: beside entries that were measured it has
+  no number and goes last. So does a memory past the end of a shorter `base_scores`, which used to
+  be scored by its place and could come first. The place stands in only where no entry was measured.
+
+### What a caller must not assume
+
+`docs/HOST_INTEGRATION.md` says each of these at length.
+
+- That a like is checked against the turn, or that a repeated one is stopped: every call adds its step,
+  within the limits of a stored score.
+- That memories and nodes are scored on a common scale: one floor does not serve both.
+- That `decide` joins lists: without `fuse` before it, a result two lists brought is there twice.
+- That nodes can be filtered after the search: the gaps in `positions` say that something was withheld.
+- That a trace has a `searches` list: a turn that searched nothing may have none.
+
 ## Unreleased — the mechanics around a store: grouping, names, durability, probes and upkeep
 
 Modules a consumer of this library otherwise writes again, each with its own idea of the rule. Every

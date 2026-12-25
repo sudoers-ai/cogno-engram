@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from cogno_engram.reranker import RerankConfig, recency_score, rerank
+from cogno_engram.reranker import RerankConfig, recency_score, rerank, rerank_scores
 from cogno_engram.types import MemoryRecord
 
 NOW = datetime(2026, 6, 17, tzinfo=timezone.utc)
@@ -12,6 +12,14 @@ def _mem(content, category="fact", age_days=0.0):
 
 def test_empty_returns_empty():
     assert rerank([]) == []
+
+
+def test_memories_given_as_a_generator_are_read_once_and_kept():
+    mems = [_mem("weak"), _mem("strong"), _mem("unmeasured")]
+    assert rerank((m for m in mems), now=NOW) == mems
+    assert rerank((m for m in mems), now=NOW, base_scores=[0.1, 0.9]) == [mems[1], mems[0], mems[2]]
+    assert rerank_scores((m for m in mems), now=NOW) == rerank_scores(mems, now=NOW)
+    assert rerank(m for m in ()) == []
 
 
 def test_recency_decay_curve():

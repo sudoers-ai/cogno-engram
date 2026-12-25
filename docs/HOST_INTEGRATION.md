@@ -59,6 +59,52 @@ configured language or in English, instead of on all of them; `load_memories(...
 drops weak matches. Both are off by default. Check `getattr(PostgresStore, "memory_any_term", None)
 is not None` before passing the option to an older version.
 
+**With the scores, and a record of the search.** `load_memories_scored` returns the same memories in the
+same order, each with what was measured about it (`cogno_engram.retrieval.Hit`):
+
+```python
+from cogno_engram import retrieval
+
+started = time.monotonic()
+asked = []
+for query in queries:                                           # one per wording, or per language
+    found = await store.load_memories_scored(scope, query=query, limit=10)
+    asked.append([s for s in found if may_be_shown(s.row)])     # host: filter BEFORE deciding
+rows = {s.hit.key: s.row for one in asked for s in one}
+decision = retrieval.decide(retrieval.fuse([[s.hit for s in one] for one in asked]),
+                            floor=my_floor, limit=5)
+memories = [rows[hit.key] for hit in decision.shown]
+trace.setdefault("searches", []).append(retrieval.search_record(
+    decision, tool="recall", tools=MY_TOOLS, scope=scope, session_id=session_id,
+    fusion="weights", variants=len(queries), langs=["pt", "en"],
+    ms=int((time.monotonic() - started) * 1000)))
+```
+
+The host owns the floor and its calibration (a floor is a number measured on YOUR weights and embedding
+model; a score is not a probability), the closed set of tool names, and what is filtered out before
+`decide`. A source that raised is not a source that found nothing: do not decide without it as if it had
+answered. The record goes in the trace and never in a log. Check
+`isinstance(store, SupportsScoredSearch)` before calling an adapter of your own.
+
+**What not to take for granted.**
+
+- **A like is not checked against the turn, and a repeated one counts again.** The library checks
+  that the records you pass say the memory was shown in this scope and session, and nothing else. Whether
+  they are of the turn the person reacted to, and whether that person had already reacted, is for the
+  host to know. Every call adds its step, and only the limits of a stored score (-10 to 10) stop the sum.
+- **Memories and nodes are not on a common scale.** The `score` of a node is its cosine and the one of a
+  memory is a weighted sum: with the default weights, a cosine of 0.5 and no word in common is 0.5 for a
+  node and 0.3 for a memory. One floor does not serve both. Measure one for each source.
+- **`decide` does not join lists.** Without `fuse` before it, a result that two lists brought is shown
+  twice and takes two places of the `limit`.
+- **Filtering nodes after the search leaks positions.** The store numbered its list before anything was
+  dropped, so a gap in `positions` says that something was withheld and how near it was, and what was
+  dropped used up the `limit`. What a reader may see has to be part of the search. For that reason
+  `find_nodes_scored` is not safe to expose to readers of mixed audiences until it takes an `audiences`
+  filter applied in the WHERE before the LIMIT.
+- **`trace["searches"]` may be absent.** The trace is the host's: a turn that searched nothing has no
+  list, and neither has one stored before the records were kept. Read it as an empty one.
+
 ## Persist + Tier-1 (every turn)
 
 ```python
@@ -471,6 +517,19 @@ await store.set_feedback(scope, session_id, turn_n, -1)         # host: emoji ðŸ
 # Tier-2/3 then exclude disliked turns; consolidate_session prunes that session's
 # KG edges; store.adjust_feedback_score() boosts/penalises hybrid ranking.
 ```
+
+`adjust_feedback_score(scope, text, delta)` moves the memories that carry the words of `text`, shown or
+not. With the search records of the turn in your trace, move the ones that WERE shown:
+
+```python
+records = trace.get("searches") or []                           # of the turn the person reacted to
+codes = retrieval.shown_codes(records, scope=scope, session_id=session_id)
+out = await store.adjust_feedback_by_codes(scope, codes, delta, session_id=session_id, shown=records)
+```
+
+Pass the session id the record was made with, in the same form: a code of another scope or another
+session is refused and counted in `out.refused`. No migration is needed, and a turn with no record has
+nothing to move.
 
 ## Relevance over what you retrieved â€” `cogno_engram.lexical`
 

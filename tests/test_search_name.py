@@ -85,7 +85,7 @@ def test_the_corpus_lists_every_entry_whose_letters_come_near():
         typed = compared(case.typed)
         while case.titled and typed and typed[0] in CASE_TITLES:
             typed.pop(0)
-        if case.exact or case.kinded or not typed or not case.typed.isascii() or case.typed == "da":
+        if case.exact or case.coded or case.kinded or not typed or not case.typed.isascii() or case.typed == "da":
             continue
         scores = {e.id: max(token_ratio(typed, compared(n)) for n in e.names) for e in case.entries}
         near = {i: round(s, 3) for i, s in scores.items() if s >= LOWEST_CUT}
@@ -705,6 +705,36 @@ def test_an_entry_with_no_id_is_asked_about_and_never_joined_to_another():
     one = search_name("Jonas", [("", "Jonas")])
     assert (one.outcome, one.chosen, ids(one)) == ("ask", None, [""])
     assert search_name("", [("", "Jonas"), ("", "")]).outcome == "none"
+
+
+def test_a_code_or_a_second_name_is_not_chosen_over_somebody_of_that_name():
+    clara, sofia = Entry("sofia", ("Clara Dorvelo",)), Entry("x9", ("Sofia",))
+    strict, parts = Policy(), Policy(part="ask")
+    for coded in (clara, Entry("x1", ("Clara Dorvelo", "Sofia"))):
+        for policy in (strict, parts, LOOSEST):
+            assert search_name("sofia", [coded], policy=policy).chosen.id == coded.id
+            assert ids(search_name("sofia", [sofia, coded], policy=policy)) in ([coded.id, "x9"], ["x9", coded.id])
+            longer = search_name("sofia", [("x9", "Sofia Fidral"), coded], policy=policy)
+            assert longer.outcome == "ask"                  # and the longer name is shown by who reads parts
+            assert ids(longer) == ([coded.id] if policy is strict else [coded.id, "x9"])
+        # the name shown is a name like any other: nobody called Sofia Fidral takes it
+        for own in (sofia, Entry("sofia", ("Sofia",))):
+            assert search_name("sofia", [own, ("x7", "Sofia Fidral")], policy=LOOSEST).chosen.id == own.id
+    # two that fit are the question, and no longer name is added to it
+    assert ids(search_name("sofia", [("x7", "Sofia Fidral"), clara, sofia], policy=LOOSEST)) == ["sofia", "x9"]
+    # a code that no name has the words of
+    assert search_name("acct-4471", [("acct-4471", "Clara"), ("x9", "Acct")], policy=LOOSEST).chosen.tier == "id"
+    signs = [("🚀", "Clara"), ("x9", "🚀")]
+    assert ids(search_name("🚀", signs)) == ["🚀", "x9"] and search_name("🚀", signs[:1]).chosen.id == "🚀"
+
+
+def test_a_code_with_the_word_that_says_what_is_named_is_read_like_any_other():
+    policy = Policy(part="ask", kind_words={"group"})
+    entries = [Entry("group lia", ("Finance",)), Entry("x9", ("Lia",))]
+    assert ids(search_name("group lia", entries, policy=policy)) == ["group lia", "x9"]
+    assert search_name("group lia", entries[:1], policy=policy).chosen.id == "group lia"
+    second = [Entry("x1", ("Finance", "Lia")), ("x9", "Lia Group of Yard"), ("x8", "Lia Yard")]
+    assert ids(search_name("group lia", second, policy=policy)) == ["x1", "x9", "x8"]
 
 
 def test_an_id_is_read_by_equality_alone():

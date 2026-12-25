@@ -42,11 +42,11 @@ missing.outcome                                       # "none"
 
 ## The rungs
 
-The first rung that finds anything decides, and two entries on the same rung are always a question.
+The first rung that finds anything decides, and two entries on the same rung are always a question. So is an entry found by its `id`, or by a name other than the one it is shown under, when the words typed are in another entry's name: a person whose code is «lia» is not chosen in silence over somebody called Lia, nor over «Lia Dorvelo». A policy that does not read parts of names asks about the coded one alone.
 
 | Rung (`tier`) | It finds | Without a policy | The policy may say |
 | --- | --- | --- | --- |
-| `id` | the query is an id, by equality | on | |
+| `id` | the query is an id, by equality, and no other entry's name | on | |
 | `words` | the same words in any order, accents and case aside | on | `titles`: words dropped from the front of both names; only with `people=True` |
 | `part` | some of the words of one name | off | `part="ask"` or `"sure"` |
 | `contained` | a name of two words or more inside a longer one typed | off | `contained="ask"` or `"sure"` |

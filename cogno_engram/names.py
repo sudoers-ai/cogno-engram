@@ -824,12 +824,14 @@ def same_sound(a: str, b: str) -> bool:
 
 class _Name:
     """One label as words: ``whole``, and ``bare`` without the titles at its front. ``order`` holds
-    the marks (:func:`_marks`) whose ORDER is part of the name: numbers and lone letters."""
+    the marks (:func:`_marks`) whose ORDER is part of the name: numbers and lone letters. ``shown``:
+    it is the name its entry is shown under."""
 
-    __slots__ = ("whole", "bare", "core", "order", "emoji")
+    __slots__ = ("whole", "bare", "core", "order", "emoji", "shown")
 
-    def __init__(self, words: "list[str]", titles: "frozenset[str]", text: Any = "") -> None:
-        self.emoji = _emoji(text)
+    def __init__(self, words: "list[str]", titles: "frozenset[str]", text: Any = "",
+                 shown: bool = False) -> None:
+        self.emoji, self.shown = _emoji(text), shown
         self.whole = frozenset(words)
         self.bare = _untitled(words, titles) or words      # a name made of titles is still a name
         self.core = frozenset(self.bare)
@@ -914,9 +916,15 @@ def _listed(entries: Any, titles: "frozenset[str]") -> "list[_Listed]":
             if _text(name):
                 entry.texts.add(_text(name))
             if words:
-                entry.names.append(_Name(words, titles, name))
+                entry.names.append(_Name(words, titles, name, name == entry.label))
         entry.quals.update(w for q in quals for w in _name_words(q))
     return out
+
+
+def _beside(hits: "list[_Hit]", more: "list[_Hit]") -> "list[_Hit]":
+    """The hits of ``more`` about entries that are not in ``hits``, each entry once."""
+    found = {id(hit.entry) for hit in hits}
+    return list({id(hit.entry): hit for hit in more if id(hit.entry) not in found}.values())
 
 
 def _joins(word: str) -> bool:
@@ -1119,7 +1127,9 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
     (:class:`Policy`), usually bound once with ``functools.partial``; without one only the id or the
     whole name counts and nothing is offered.
 
-    The first rung that finds anything decides. Two entries on one rung are always a question:
+    The first rung that finds anything decides. Two entries on one rung are always a question, and so is an
+    entry found by its id, or by a name other than the one it is shown under, when the words typed are in
+    the name of another: the code «lia» of one person is not chosen in silence over somebody called Lia.
 
     1. the query IS an id; 2. the same words in any order, without titles and registered qualifiers; 3. a part of one name; 4. one name inside what was typed; 5. the name the asker
     wrote; 6. the look-alikes, which are ONLY offered: a :class:`Chosen` does not build from one.
@@ -1214,13 +1224,13 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
         rest = without_quals(name, entry)
         return len(name.order) == sum(mark in rest for mark in asked.order)
 
-    if typed:
-        by_id = [_Hit(1.0, "id", e) for e in pool if e.id == typed]
-        if by_id:
-            return answer(by_id, "sure")
+    def is_shown(entry: _Listed) -> bool:
+        return any(n.shown and is_name(n, entry) for n in entry.names)
+
+    code = [_Hit(1.0, "id", e) for e in pool if typed and e.id == typed]
     text = _text(typed)
     if typed and not words:                                 # with no word in it, the text is the name
-        return answer([_Hit(1.0, "words", e) for e in pool if text in e.texts], "sure")
+        return answer(code + _beside(code, [_Hit(1.0, "words", e) for e in pool if text in e.texts]), "sure")
     used = frozenset(k for k in policy.kind_words if any(k in n.whole for e in pool for n in e.names))
     readings = _readings(words, policy.kind_words, used)
     longer: "list[_Hit]" = []                               # the labels that have every word of `kept`
@@ -1230,14 +1240,20 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
         hits = same("words", is_name)
         if hits:
             hits.sort(key=lambda hit: text not in hit.entry.texts)       # the label typed as it is, first
+            hits = code + _beside(code, hits)
+            if len(hits) == 1 and not is_shown(hits[0].entry):
+                longer += same("part", is_part)
             # «study group» is the group Study, unless a «Study Group of Finance» is there too
-            found = {id(h.entry) for h in hits}
-            longer = [h for h in longer if id(h.entry) not in found]
+            longer = _beside(hits, longer)
             return answer(hits + (longer if policy.part != "no" else []), "ask" if longer else "sure")
         if len(readings) > 1 and not longer:
             every = frozenset(w for w in left if not _joins(w))
             longer = same("part", lambda n, _e: every <= n.whole)
             kept = (asked, enough) if longer else None
+    if code:
+        asked = _Name(words, policy.titles, typed)
+        longer = _beside(code, same("part", is_part))
+        return answer(code + (longer if policy.part != "no" else []), "ask" if longer else "sure")
     asked, enough = kept or (asked, enough)
     core = asked.core
     if any(core <= idle for idle in (policy.titles, policy.kind_words, _PARTICLES)):

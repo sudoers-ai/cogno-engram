@@ -61,7 +61,9 @@ class NameCase:
     before it are empty or off. ``near`` lists every entry whose letters score 0.70 or more, except
     the ones in ``apart``: alike as they are, a number, a short word or a word like none of theirs makes
     them ANOTHER thing, and no policy offers them as a look-alike. ``doubt``: what was typed differs by a
-    number, a lone letter or an emoji, or leaves one out: enough to ask and never to act. ``siblings``: the entries
+    number, a lone letter or an emoji, or leaves one out: enough to ask and never to act. ``coded``: found
+    by its id, or by a name it is not shown under, with the words typed in the name of somebody else, who
+    is in ``part``: always asked about, and beside ``part`` when the policy reads parts. ``siblings``: the entries
     with the same words and other numbers, for when nothing is found."""
 
     name: str
@@ -73,6 +75,7 @@ class NameCase:
     kinded: bool = False
     doubt: bool = False
     exact: "tuple[str, ...]" = ()
+    coded: "tuple[str, ...]" = ()
     part: "tuple[str, ...]" = ()
     contained: "tuple[str, ...]" = ()
     written: "tuple[str, ...]" = ()
@@ -90,11 +93,13 @@ class NameCase:
                 if (policy.cut is not None and n.score >= policy.cut)
                 or (policy.one_letter and "one_letter" in n.rules)
                 or (policy.same_sound and "same_sound" in n.rules)}
-        for ids, take in ((self.exact, "sure"), (self.part, policy.part),
+        for ids, take in ((self.exact, "sure"), (self.coded, "ask"), (self.part, policy.part),
                           (self.contained, policy.contained), (self.written, policy.written)):
             if not ids or take == "no":
                 continue
             found = set(ids) | (near if ids is self.written else set())
+            if ids is self.coded and policy.part != "no":
+                found |= set(self.part)
             sure = take == "sure" and len(found) == 1 and "" not in found and not self.doubt
             return "sure" if sure else "ask", frozenset(found)
         return ("ask", frozenset(near)) if near else ("none", frozenset())
@@ -178,7 +183,16 @@ NAME_CASES: "tuple[NameCase, ...]" = (
     # ── ids ──
     NameCase("an id", "ids", "p3", _STAFF, exact=("p3",)),
     NameCase("an id over somebody of that name", "ids", "ana",
-             (Entry("ana", ("Jonas Zolvuk",)), Entry("x9", ("Ana",))), exact=("ana",)),
+             (Entry("ana", ("Jonas Zolvuk",)), Entry("x9", ("Ana",))), exact=("ana", "x9")),
+    NameCase("an id that is a word of somebody's name", "ids", "lia",
+             (Entry("lia", ("Jonas Zolvuk",)), Entry("x9", ("Lia Dorvelo",))), coded=("lia",), part=("x9",)),
+    NameCase("an id that is also the name shown", "ids", "Lia",
+             (Entry("Lia", ("Lia",)), Entry("x9", ("Lia Dorvelo",))), exact=("Lia",)),
+    NameCase("another name of one, a word of somebody's name", "aliases", "Tila",
+             (Entry("a1", ("Otília Bravudim", "Tila")), Entry("a2", ("Tila Zolvuk",))), coded=("a1",),
+             part=("a2",)),
+    NameCase("another name of one, the name of somebody", "aliases", "Tila",
+             (Entry("a1", ("Otília Bravudim", "Tila")), Entry("a2", ("Tila",))), exact=("a1", "a2")),
     NameCase("a piece of an id", "ids", "acct", (Entry("acct-4471", ("Jonas Zolvuk",)),)),
     NameCase("an id one letter off", "ids", "acct-4472", (Entry("acct-4471", ("Jonas Zolvuk",)),)),
     # ── a part of the name ──

@@ -701,6 +701,12 @@ _INVISIBLE = re.compile(
 #: type for one. Read as the letters they look like, «1ª» would be «1A», which is another thing. After a
 #: lone «C», «D» or «M» they are an abbreviation instead: «Cª», «Dª», «Mª».
 _ORDINAL = re.compile("((?<=\\d)|(?<![^\\W_])(?:[ivxl]|[ivxlcdm]{2,}))[\\s.]*[ªº°ᵃᵒ]", re.IGNORECASE)
+#: The same mark written in letters: «1a turma», «2.o andar», «3rd floor», «1ra clase», «2do grado». One letter
+#: after a number is also how a code is written, «Turma 1A», so it is read both ways (:class:`_Text`).
+_LETTER_ORDINAL = re.compile(
+    r"(?<![^\W_])(?<!\d[.,])(\d+)[.\-]?([ao]s?|st|nd|rd|th|eme|e?re|er|[rdtvn][ao]|(?:(?<=7)|(?<=\b10))m[ao])"
+    r"(?![^\W_])", re.IGNORECASE)
+_APART_ORDINAL = re.compile(r"^(\W*\d+)\s+([ao])(?=\s+[^\W\d_]{2})")    # «1 a turma»
 # What frames a name in a message, beside the punctuation `name_tokens` cuts at.
 _FRAME = re.compile("[?!:;\"«»“”‘…*~`<>|{}¡¿\\[\\]]")
 _LATIN = "a-z\u00df-\u00f6\u00f8-\u024f\u0259\u02b0-\u02ff\u1e00-\u1eff"
@@ -800,21 +806,47 @@ def _name_words(text: Any) -> "list[str]":
 class _Text:
     """What somebody wrote, as words. ``readings`` holds the way it is read first and then the OTHER ways
     it may be read: «Premium + 2026» is «Premium» and «2026», or it is «Premium+» and «2026». What is found
-    only by another reading is a question. ``signs`` are the signs the first reading dropped."""
+    only by another reading is a question. ``signs`` are the signs the first reading dropped.
 
-    __slots__ = ("readings", "signs")
+    «1a» is the NUMBER of what comes after it («1a turma») and a CODE at the end («turma 1a»), and the other
+    way round it is only another reading. In the middle of what somebody typed, in capitals at its start or
+    alone it may be either, and it is not ``certain``. A capital at the end is a code («Turma 1A»), and so is
+    any capital in a ``label``."""
 
-    def __init__(self, text: Any) -> None:
+    __slots__ = ("readings", "signs", "certain")
+
+    def __init__(self, text: Any, label: bool = False) -> None:
         plain = _visible(text)
         if not plain.isascii():
             plain = plain.replace("’", "'").replace("ʼ", "'")
             plain = "".join(" " if unicodedata.category(ch) in ("So", "Sk") else ch for ch in plain)
         plain = _NUMBER_SIGN.sub(lambda m: m.group().strip(), plain)
-        words, self.signs = _split(plain)
-        self.readings = [words]
-        if _SIGN.search(plain):
-            other = _split(plain, glued=True)[0]
-            self.readings += [other] if other != words else []
+        texts, self.certain = _ordinals(plain, label)
+        self.signs = _split(texts[0])[1]
+        self.readings: "list[list[str]]" = []
+        for glued in (False, True) if _SIGN.search(plain) else (False,):
+            for words in (_split(one, glued)[0] for one in texts):
+                if words not in self.readings:
+                    self.readings.append(words)
+
+
+def _ordinals(plain: str, label: bool) -> "tuple[list[str], bool]":
+    """A visible text with each «1a» as its number, as the code it is written as, or both, the way it is read
+    first at the front; and whether that one is certain."""
+    if not label:
+        plain = _APART_ORDINAL.sub(r"\1\2", plain)
+    marks = list(_LETTER_ORDINAL.finditer(plain))
+    if not marks:
+        return [plain], True
+    capital = any(m.group(2) in ("A", "O") for m in marks) and (label or plain != plain.upper())
+    last = not _split(plain[marks[-1].end():])[0]
+    if capital and (label or last):
+        return [plain], True
+    first = not last and _PARTICLES.issuperset(_split(plain[:marks[0].start()])[0])
+    number = _LETTER_ORDINAL.sub(r"\1 ", plain)
+    if first and not capital:
+        return [number, plain], True
+    return [plain, number], last and marks[0].start() > 0
 
 
 def _split(plain: str, glued: bool = False) -> "tuple[list[str], frozenset[str]]":
@@ -936,11 +968,11 @@ class _Name:
     it is the name its entry is shown under. ``others``: the same label by its other readings
     (:class:`_Text`)."""
 
-    __slots__ = ("whole", "bare", "core", "order", "emoji", "shown", "signs", "others")
+    __slots__ = ("whole", "bare", "core", "order", "emoji", "shown", "signs", "others", "text")
 
     def __init__(self, words: "list[str]", titles: "frozenset[str]", text: Any = "", shown: bool = False,
                  signs: "frozenset[str]" = frozenset(), others: "Iterable[list[str]]" = ()) -> None:
-        self.emoji, self.shown, self.signs = _emoji(text), shown, signs
+        self.text, self.emoji, self.shown, self.signs = text, _emoji(text), shown, signs
         self.others = [_Name(other, titles) for other in others]
         self.whole = frozenset(words)
         self.bare = _untitled(words, titles) or words      # a name made of titles is still a name
@@ -1040,7 +1072,7 @@ def _listed(entries: Any, titles: "frozenset[str]") -> "list[_Listed]":
             if id_:
                 by_id[id_] = entry
         for name in names:
-            read = _Text(name)
+            read = _Text(name, label=True)
             if _text(name):
                 entry.texts.add(_text(name))
             if read.readings[0]:
@@ -1328,14 +1360,17 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
              score: "Callable[[_Name, _Name], float]" = lambda _a, _n: 1.0) -> "list[_Hit]":
         """The entries of a rung of WHOLE words. ``fits`` and ``enough`` read what was asked, one name and its
         entry. One is not firm when what was typed is not ``enough`` for any of its names, when it does not
-        agree (:func:`agrees`), or when only another reading of either side fits (:class:`_Text`)."""
+        agree (:func:`agrees`), or when only another reading of either side fits (:class:`_Text`): the name
+        typed letter by letter is the name, however it is read."""
         hits: "list[_Hit]" = []
         for entry in pool:
             fit = [(a, n, a is asked and n is name) for name in entry.names for n in (name, *name.others)
                    for a in (asked, *asked.others) if fits(a, n, entry)]
             if fit:
+                whole = text in entry.texts
                 hits.append(_Hit(max(score(a, n) for a, n, _ in fit), tier, entry,
-                                 any(first and enough(a, n, entry) and agrees(n) for a, n, first in fit)))
+                                 any((whole or first and read.certain) and enough(a, n, entry) and agrees(n)
+                                     for a, n, first in fit)))
         return hits
 
     def without_quals(a: _Name, name: _Name, entry: _Listed) -> "frozenset[str]":
@@ -1381,7 +1416,9 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
         return answer(code + _beside(code, [_Hit(1.0, "words", e) for e in pool if text in e.texts]), "sure")
     used = frozenset(k for k in policy.kind_words if any(k in n.whole for e in pool for n in e.names))
     readings = _readings(words, policy.kind_words, used)
-    others = [_readings(other, policy.kind_words, used) for other in read.readings[1:]]
+    # what was typed exactly as a name is registered has no other reading
+    others = [] if any(n.text.strip() == typed for e in pool for n in e.names) else [
+        _readings(other, policy.kind_words, used) for other in read.readings[1:]]
     longer: "list[_Hit]" = []                               # the labels that have every word of `kept`
     kept: Optional[_Name] = None
     for at, left in enumerate(readings):

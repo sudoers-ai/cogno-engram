@@ -348,6 +348,7 @@ _CHAPTERS = _people("Chapter LVIII", "Aula Setenta", "Class Seventeen", "Primeir
 _LESSONS = _people("Lesson 1", "Lesson 02", "Lesson 10", "Report 03/04")
 _TEAMS = _people("Sales", "Night Shift", "Study Group", "Study", "Group B")
 _YEARS = _people("Turma 1", "Turma 1A", "2.º Andar", "Turma B - Manhã")
+_FLOORS = _people("Floor 1", "Floor 2", "Floor 3", "Floor 4", "Floor 1O")
 
 LABEL_CASES: "tuple[NameCase, ...]" = (
     # ── groups: years, numbers, emoji, separators ──
@@ -528,6 +529,40 @@ LABEL_CASES: "tuple[NameCase, ...]" = (
              doubt=True, near=(Near("p2", 1.0),), siblings=("p2",)),
     NameCase("a number and a class of that number", "ordinals", "Turma 1", _YEARS[1:], part=("p2",),
              doubt=True, near=(Near("p2", 1.0),), siblings=("p2",)),
+    # ── the mark of an ordinal in letters is the number, and never the code it looks like ──
+    NameCase("an ordinal with a letter for its mark", "ordinals in letters", "1a turma", _YEARS[:1],
+             exact=("p1",)),
+    NameCase("an ordinal that may be a code", "ordinals in letters", "1a turma", _YEARS, coded=("p1", "p2")),
+    NameCase("an ordinal, and only the code", "ordinals in letters", "1a turma", _YEARS[1:], coded=("p2",)),
+    NameCase("an ordinal in capitals", "ordinals in letters", "1A TURMA", _YEARS, coded=("p1", "p2")),
+    NameCase("an ordinal in capitals, and one of the two", "ordinals in letters", "1A Turma", _YEARS[:1],
+             coded=("p1",)),
+    NameCase("an ordinal and its letter apart", "ordinals in letters", "1 a turma", _YEARS, coded=("p1", "p2")),
+    NameCase("an ordinal after its noun", "ordinals in letters", "turma 1a", _YEARS, coded=("p1", "p2")),
+    NameCase("an ordinal after its noun, and one of the two", "ordinals in letters", "turma 1a", _YEARS[:1],
+             coded=("p1",)),
+    NameCase("a code in small letters", "ordinals in letters", "turma 1a", _YEARS[1:], exact=("p2",)),
+    NameCase("a code with its capital", "ordinals in letters", "turma 1A", _YEARS, exact=("p2",)),
+    NameCase("a code as registered", "ordinals in letters", "Turma 1A", _YEARS, exact=("p2",)),
+    NameCase("an ordinal after another word", "ordinals in letters", "manhã 1a turma",
+             _people("Turma 1 Manhã", "Turma 1A Manhã"), coded=("p1", "p2")),
+    NameCase("an ordinal with a dot and a letter", "ordinals in letters", "1.o floor", _FLOORS[:4],
+             exact=("p1",)),
+    NameCase("a masculine ordinal that may be a code", "ordinals in letters", "1o floor", _FLOORS,
+             coded=("p1", "p5")),
+    NameCase("an ordinal in English", "ordinals in letters", "1st floor", _FLOORS, exact=("p1",)),
+    NameCase("the second in English", "ordinals in letters", "2nd Floor", _FLOORS, exact=("p2",)),
+    NameCase("the third in English", "ordinals in letters", "3RD FLOOR", _FLOORS, exact=("p3",)),
+    NameCase("the fourth in English", "ordinals in letters", "4th floor", _FLOORS, exact=("p4",)),
+    NameCase("an ordinal in Spanish", "ordinals in letters", "1ra clase", _people("Clase 1", "Clase 1A"),
+             exact=("p1",)),
+    NameCase("a masculine ordinal in Spanish", "ordinals in letters", "1er piso", _people("Piso 1", "Piso 1A"),
+             exact=("p1",)),
+    NameCase("another ordinal in letters", "ordinals in letters", "3a turma", _YEARS, siblings=("p1", "p2")),
+    NameCase("a label that starts with a code", "ordinals in letters", "3a yard", _people("3A Yard"),
+             exact=("p1",)),
+    NameCase("a mark that registers an ordinal", "ordinals in letters", "turma 1", _people("1a Turma"),
+             exact=("p1",)),
     # ── the word that says what is named ──
     NameCase("the kind in front", "kind words", "group Sales", _TEAMS, kinded=True, exact=("p1",)),
     NameCase("the kind behind", "kind words", "Night Shift group", _TEAMS, kinded=True, exact=("p2",)),

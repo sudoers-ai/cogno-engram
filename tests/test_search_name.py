@@ -482,6 +482,18 @@ def test_a_sign_read_in_two_ways_is_a_question_on_every_rung(typed, one, other):
         assert ids(search_name(typed, [entry], policy=LOOSEST)) == [entry[0]]
 
 
+@pytest.mark.parametrize("typed, label", [
+    ("Dra. Serena Dorvelo", "Prof. Serena Lobrigo Dorvelo"), ("Dra. Serena Lobrigo Dorvelo", "Prof. Serena Dorvelo"),
+    ("Lia Vuel Vuel", "Lia Noronte Vuel"), ("Lia Vuel Vuel Noronte", "Lia Vuel"),
+    ("Lia Vuel Noronte", "Lia Vuel Vuel"), ("Serena + Dorvelo", "Serena Lobrigo Dorvelo"),
+])
+def test_what_contradicts_a_name_is_a_question_for_a_policy_that_acts_on_parts(typed, label):
+    found = search_name(typed, [("p", label), ("q", "Otília Bravudim")], policy=LOOSEST)
+    assert found.outcome == "ask" and ids(found) == ["p"]
+    same = typed.replace("Dra.", "Prof.").replace("Vuel Vuel", "Vuel").replace("+ ", "")
+    assert search_name(same, [("p", label.replace("Vuel Vuel", "Vuel"))], policy=LOOSEST).chosen.id == "p"
+
+
 def test_a_sign_the_message_wrote_apart_is_read_both_ways():
     labels = [("a", "Plano Premium"), ("b", "Plano Premium+")]
     found = search_name("Golden Offer", labels, "quero o plano premium + agora", LOOSEST_LABELS)
@@ -765,8 +777,8 @@ def test_with_no_policy_only_the_id_or_the_whole_name_is_an_answer():
     assert chosen(search_name("fidral DÁLMO", entries)) == ("p2", "Dalmo Fidral", 1.0, "words")
 
 
-def test_with_no_policy_it_answers_what_resolve_does():
-    outcomes = set()
+def test_with_no_policy_it_answers_what_resolve_does_but_for_a_word_that_one_side_repeats():
+    outcomes, repeated = set(), 0
     for typed, entries in _directories(800, seed=9):
         entries += entries[:1] if len(typed) % 3 == 0 else [("twin", typed)] if len(typed) % 3 == 1 else []
         known = resolve("group", typed, [Candidate(*e) for e in entries])
@@ -776,9 +788,12 @@ def test_with_no_policy_it_answers_what_resolve_does():
             assert found.outcome == "none"
         elif isinstance(known, Ambiguous):
             assert sorted(ids(found)) == sorted(c.stable_id for c in known.candidates)
+        elif sorted(name_tokens(typed)) != sorted(name_tokens(known.label)):
+            assert ids(found) == [known.stable_id]
+            repeated += 1
         else:
             assert (found.chosen.id, found.chosen.label) == (known.stable_id, known.label)
-    assert outcomes == {"sure", "ask", "none"}
+    assert outcomes == {"sure", "ask", "none"} and 0 < repeated < 40
 
 
 def test_by_the_cut_alone_it_offers_what_close_matches_does_but_for_a_word_like_no_other():

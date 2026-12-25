@@ -732,6 +732,12 @@ _NOT_ALNUM = re.compile(r"[\W_]+")
 _LOOKS_LIKE = str.maketrans({"➕": "+", "♯": "#", "™": " ", "℠": " "})
 #: A sign that belongs to the word before it, with a space between them or not: «Premium +», «C #».
 _SIGN = re.compile("[+#%$€£]+")
+#: A minus belongs to the number it touches: «Piso -1» is below «Piso 1». After a word or a space it is the
+#: dash that separates, «Piso-1» and «Piso - 1», and only another reading says minus. «2026-03» has none.
+_DASH = "[\\-\u2010-\u2015\u2212]"
+_MINUS = re.compile(f"(?<![^\\W_])(?<!{_DASH}){_DASH}(?=\\d)")
+_LOOSE_MINUS = re.compile(f"(?<!\\d){_DASH}\\s*(?=\\d)")
+_ZEROS = re.compile(r"(\u2212?)0+(\d+)")
 _NUMBER_SIGN = re.compile(r"(?<![\w#+])#\s+(?=\d)|(?<=\d)\s+(?=%)")      # «No. # 3» is «No. #3», «50 % off» is «50% off»
 #: A word that is a NUMBER: it holds a digit, or it is a roman numeral up to XXXIX or a size (XS, XXL).
 _NUMBER = re.compile(r".*\d.*|(?=[ivx])x{0,3}(?:ix|iv|v?i{0,3})|x{1,4}[sl]", re.DOTALL)
@@ -824,7 +830,7 @@ class _Text:
         texts, self.certain = _ordinals(plain, label)
         self.signs = _split(texts[0])[1]
         self.readings: "list[list[str]]" = []
-        for glued in (False, True) if _SIGN.search(plain) else (False,):
+        for glued in (False, True) if _SIGN.search(plain) or _LOOSE_MINUS.search(plain) else (False,):
             for words in (_split(one, glued)[0] for one in texts):
                 if words not in self.readings:
                     self.readings.append(words)
@@ -852,13 +858,14 @@ def _ordinals(plain: str, label: bool) -> "tuple[list[str], bool]":
 def _split(plain: str, glued: bool = False) -> "tuple[list[str], frozenset[str]]":
     """The words of a visible text, and the signs between two of them that are read as no part of either:
     «Mask + Comb». A sign after the last word belongs to it, and so do two together («C ++ course»). With
-    ``glued``, every sign belongs to the word before it."""
+    ``glued``, every sign belongs to the word before it, and a dash before a number is a minus."""
     plain = _FRAME.sub(" ", plain.casefold())
     out: "list[str]" = []
     for run in plain.split() if "@" in plain else [plain]:
         if "@" in run:                                      # an address is one word, its neighbours not
             out.append(run)
         else:
+            run = (_LOOSE_MINUS if glued else _MINUS).sub(" \u2212", run)
             run = _NUMBER_EDGE.sub(" ", _DECIMAL_COMMA.sub(".", run))
             out += _NAME_SEPARATORS.split(run)
     words: "list[str]" = []
@@ -878,7 +885,7 @@ def _split(plain: str, glued: bool = False) -> "tuple[list[str], frozenset[str]]
                 dropped.add(sign)
             elif not words:
                 w = sign.lstrip("#") + w                    # «+ Yard» is «+Yard», and «# promo» is «promo»
-            words.append((w.lstrip("0") or "0") if w.isdigit() else w)
+            words.append(_ZEROS.sub(r"\1\2", w) if _ZEROS.fullmatch(w) else w)
     if words:
         words[-1] += "".join(loose)
     return words, frozenset(dropped)
@@ -965,18 +972,22 @@ def same_sound(a: str, b: str) -> bool:
 class _Name:
     """One label as words: ``whole``, and ``bare`` without the titles at its front. ``order`` holds
     the marks (:func:`_marks`) whose ORDER is part of the name: numbers and lone letters. ``shown``:
-    it is the name its entry is shown under. ``others``: the same label by its other readings
-    (:class:`_Text`)."""
+    it is the name its entry is shown under. ``again``: how many times a word that it repeats is there.
+    ``others``: the same label by its other readings (:class:`_Text`)."""
 
-    __slots__ = ("whole", "bare", "core", "order", "emoji", "shown", "signs", "others", "text")
+    __slots__ = ("whole", "bare", "core", "order", "emoji", "shown", "signs", "titles", "again",
+                 "others", "text")
 
     def __init__(self, words: "list[str]", titles: "frozenset[str]", text: Any = "", shown: bool = False,
                  signs: "frozenset[str]" = frozenset(), others: "Iterable[list[str]]" = ()) -> None:
         self.text, self.emoji, self.shown, self.signs = text, _emoji(text), shown, signs
-        self.others = [_Name(other, titles) for other in others]
+        self.others = [_Name(other, titles, text) for other in others]
         self.whole = frozenset(words)
         self.bare = _untitled(words, titles) or words      # a name made of titles is still a name
+        self.titles = frozenset(words[:len(words) - len(self.bare)])
         self.core = frozenset(self.bare)
+        self.again = {} if len(self.core) == len(self.bare) else {
+            w: n for w, n in Counter(self.bare).items() if n > 1 and not _joins(w)}
         self.order = _marks(self.bare, 1)
 
     def sizes(self) -> "tuple[int, int]":
@@ -1349,11 +1360,16 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
             "siblings": len(others), "capped": capped or near.capped},
             tuple(Sibling(e.id, e.label) for e in others[:policy.max_options]))
 
-    def agrees(name: _Name) -> bool:
+    def agrees(a: _Name, name: _Name) -> bool:
         """Whether nothing that was typed CONTRADICTS ``name``, whose words it has. One that does was found
-        and is only asked about: another emoji than the label's («Launch 🎉» for «Launch 🚀»), and a sign
-        between two words that the label has not («Premium + 2026» for «Premium 2026»)."""
-        return (not asked.emoji or not name.emoji or asked.emoji == name.emoji) and asked.signs <= name.signs
+        and is only asked about: another emoji than the label's («Launch 🎉» for «Launch 🚀»), a sign
+        between two words that the label has not («Premium + 2026» for «Premium 2026»), another title («Dra.
+        Serena» for «Prof. Serena»), and a word that one of the two repeats («Lia Vuel Vuel» for «Lia Vuel»)."""
+        return ((not asked.emoji or not name.emoji or asked.emoji == name.emoji)
+                and asked.signs <= name.signs
+                and (a.titles <= name.titles or name.titles <= a.titles)
+                and all(a.again.get(w) == name.again.get(w) for w in a.again.keys() | name.again.keys()
+                        if w in a.core and w in name.core))
 
     def same(tier: SureTier, fits: "Callable[[_Name, _Name, _Listed], bool]",
              enough: "Callable[[_Name, _Name, _Listed], bool]" = lambda _a, _n, _e: True,
@@ -1369,7 +1385,7 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
             if fit:
                 whole = text in entry.texts
                 hits.append(_Hit(max(score(a, n) for a, n, _ in fit), tier, entry,
-                                 any((whole or first and read.certain) and enough(a, n, entry) and agrees(n)
+                                 any((whole or first and read.certain) and enough(a, n, entry) and agrees(a, n)
                                      for a, n, first in fit)))
         return hits
 

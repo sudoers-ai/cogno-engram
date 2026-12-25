@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import os
+import re
 import socket
 import warnings
 from collections.abc import Mapping
 from functools import lru_cache
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import pytest
 
@@ -23,19 +24,80 @@ from cogno_engram.adapters.in_memory import InMemoryBuffer, InMemoryGraph, InMem
 # box's live database and took out `memories`, `knowledge_nodes` and `knowledge_edges`.
 # `cogno-host` already had this guard and was the only repo in the batch that refused.
 #
-# A database whose name says "test" is one someone is willing to lose. Anything else is
-# assumed real until proven otherwise — a deployment is never worth a green test run.
-_TEST_DB_MARKER = "test"
+# The databases these suites may DROP TABLE in, by EXACT name. A name that merely contains the word
+# ("latest" does) says nothing about whether somebody is willing to lose what is inside.
+# `engram_ctest` is CI's second pass over the same suite, created there with the C collation.
+_TEST_DATABASE = "engram_test"
+_ALLOWED_DATABASES = frozenset({"engram_test", "engram_ctest"})
 _DSN_ENV = "ENGRAM_TEST_DSN"
 
+# Only a server on this machine. A test database's name on somebody's managed instance is not
+# ours to drop, whoever typed the address.
+_LOCAL_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1", "0.0.0.0"})
 
-def names_a_test_database(dsn: str) -> bool:
-    """Whether ``dsn`` targets a database safe to DROP TABLE in.
+# What libpq takes from the environment when the string leaves it out, among the keywords that
+# decide WHERE a connection goes.
+_FROM_THE_ENVIRONMENT = {"service": "PGSERVICE", "dbname": "PGDATABASE", "host": "PGHOST",
+                         "hostaddr": "PGHOSTADDR", "port": "PGPORT"}
 
-    Matches on the database NAME only. Matching the whole DSN would accept
-    ``postgres:test@host/cogno`` — "test" in the password, production in the path.
+
+def _as_the_driver_reads(dsn: str, env: Mapping[str, str] | None = None) -> dict[str, str] | None:
+    """``dsn`` as libpq will open it, keyword by keyword; ``None`` when that cannot be known.
+
+    The string is read by the driver's own parser, never by its look: the path of a URL is not
+    where a connection goes when a query parameter says otherwise, and a keyword/value string has
+    no path at all. No parser (the driver is not installed) and a string it rejects are both
+    ``None``, and the parser's own message is dropped: it can quote the password.
     """
-    return _TEST_DB_MARKER in urlsplit(dsn).path.lstrip("/").lower()
+    env = os.environ if env is None else env
+    try:
+        from psycopg.pq import Conninfo                    # libpq's own PQconninfoParse
+    except ImportError:
+        return None
+    try:
+        read = {option.keyword.decode(): option.val.decode()
+                for option in Conninfo.parse(dsn.encode()) if option.val is not None}
+    except Exception:       # noqa: BLE001 — whatever the parser refuses, nothing here can vouch for
+        return None
+    for key, variable in _FROM_THE_ENVIRONMENT.items():
+        if key not in read and env.get(variable) is not None:
+            read[key] = env[variable]
+    return read
+
+
+def why_refused(dsn: str, env: Mapping[str, str] | None = None) -> str:
+    """Why these suites may not ``DROP TABLE`` through ``dsn``; ``""`` when they may.
+
+    They may when the connection certainly ends in one of ``_ALLOWED_DATABASES`` on this machine.
+    Everything else is refused, a string whose destination is not certain included. The answer
+    never carries the string.
+    """
+    read = _as_the_driver_reads(dsn, env)
+    if read is None:
+        return "its connection string cannot be read the way the driver reads it"
+    if "service" in read or "servicefile" in read:
+        return "it goes through a connection service file, which decides the server on its own"
+    database = read.get("dbname", "")
+    if not database:
+        return "it names no database, so the driver would choose one"
+    if database not in _ALLOWED_DATABASES:
+        shown = repr(database) if re.fullmatch(r"[\w.-]{1,63}", database) else "another database"
+        return (f"it opens {shown}, and these suites run only in "
+                f"{' or '.join(map(repr, sorted(_ALLOWED_DATABASES)))}")
+    for key in ("host", "hostaddr"):
+        host = read.get(key, "")
+        if host.lower() not in _LOCAL_HOSTS and not host.startswith(("/", "@")):   # a socket is local
+            return "its server is not on this machine"
+    return ""
+
+
+def names_a_test_database(dsn: str, env: Mapping[str, str] | None = None) -> bool:
+    """Whether ``dsn`` targets a database safe to DROP TABLE in — see :func:`why_refused`.
+
+    Split out from the collection hook so the rule is unit-testable: the hook ends in
+    ``pytest.exit``, which cannot be exercised from inside the same run.
+    """
+    return not why_refused(dsn, env)
 
 
 # ── the disposable database is the DEFAULT, not something you have to remember ───────────
@@ -49,12 +111,6 @@ def names_a_test_database(dsn: str) -> bool:
 # The database name is the part that is never carried across: `_for_test_database`
 # OVERWRITES it. Handing this function the exact DSN that caused the outage returns the
 # disposable one — which is the property `tests/test_db_guard.py` pins, in both directions.
-_TEST_DATABASE = "engram_test"
-
-# Only a LOCAL server is adopted implicitly. A `COGNO_PG_DSN` pointing at a managed cloud
-# instance is somebody's production server, and `engram_test` is not ours to create there.
-_LOCAL_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1", "0.0.0.0"})
-
 _PROBE_TIMEOUT_S = 0.5
 
 
@@ -72,11 +128,12 @@ def default_test_dsn(env: Mapping[str, str] | None = None) -> str:
 
     Server and credentials come from the ambient `COGNO_PG_DSN` when it is local, else from
     libpq's own `PG*` variables (whose defaults are what CI's postgres service container
-    serves). The database is always `_TEST_DATABASE` — there is no input that changes it.
+    serves). The database is always `_TEST_DATABASE` — there is no input that changes it: an
+    ambient DSN that would open anything else once renamed, or that is not local, is not adopted.
     """
     env = os.environ if env is None else env
     ambient = (env.get("COGNO_PG_DSN") or "").strip()
-    if ambient and (urlsplit(ambient).hostname or "") in _LOCAL_HOSTS:
+    if ambient and not why_refused(_for_test_database(ambient), env):
         return _for_test_database(ambient)
     host = env.get("PGHOST") or "localhost"
     return (f"postgresql://{env.get('PGUSER') or 'postgres'}:"
@@ -92,14 +149,14 @@ def _server_is_listening(dsn: str) -> bool:
     Keeps the old ergonomics: with no server around, the modules skip exactly as they did
     when the variable was simply unset. A box with no Postgres must not go red.
     """
-    parts = urlsplit(dsn)
-    host = unquote(parts.hostname or "localhost")
+    read = _as_the_driver_reads(dsn) or {}
+    host = read.get("hostaddr") or read.get("host") or "localhost"
     if host.startswith("/"):
         return os.path.exists(host)
     try:
-        with socket.create_connection((host, parts.port or 5432), _PROBE_TIMEOUT_S):
+        with socket.create_connection((host, int(read.get("port") or 5432)), _PROBE_TIMEOUT_S):
             return True
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
@@ -108,12 +165,18 @@ def _without_password(dsn: str) -> str:
 
     Splits the netloc on the LAST ``@`` exactly as ``urlsplit`` itself does, so a password
     that contains one is removed whole rather than half-printed. A DSN carrying no password
-    comes back untouched.
+    comes back untouched. A password can also travel as a URL parameter or in a keyword/value
+    string, where there is no netloc to split: the parameters are dropped, and such a string is
+    not shown at all.
     """
     parts = urlsplit(dsn)
+    if not parts.scheme:
+        return "the server its keywords name"
+    shown = dsn.partition("?")[0]
     userinfo, at, hostport = parts.netloc.rpartition("@")
     if not at or ":" not in userinfo:
-        return dsn
+        return shown
+    parts = parts._replace(query="", fragment="")
     return urlunsplit(parts._replace(netloc=f"{userinfo.split(':', 1)[0]}:***@{hostport}"))
 
 
@@ -128,6 +191,8 @@ def resolve_test_dsn(env: Mapping[str, str] | None = None) -> str:
     if explicit:
         return explicit
     fallback = default_test_dsn(env)
+    if why_refused(fallback, env):
+        return ""                    # nobody named a database, and this one is not certainly ours
     return fallback if _server_is_listening(fallback) else ""
 
 
@@ -185,15 +250,16 @@ def pytest_collection_modifyitems(items) -> None:
 
     Three outcomes, and none of them collapses into another:
 
-    * the database name does not say "test" → ABORT the whole session, loudly and by name;
-    * the name is safe but nothing answers there → SKIP those tests (the environment, not
+    * the connection does not certainly end in a disposable database on this machine
+      (``why_refused``) → ABORT the whole session, loudly and by name;
+    * the destination is safe but nothing answers there → SKIP those tests (the environment, not
       the code — see ``_blank_the_dsn_when_nothing_is_listening``);
-    * the name is safe and the server answers → do nothing, and whatever the tests find is
+    * the destination is safe and the server answers → do nothing, and whatever the tests find is
       reported as it happens. A failure against a reachable server is a real failure.
 
     Checks the RESOLVED DSN, not the raw variable: the guard has to inspect the same string
     the fixtures will open, or the two can drift apart and only one of them is checked. The
-    unreachable case is decided AFTER the name, so a dangerous DSN aimed at a dead server is
+    unreachable case is decided AFTER the destination, so a dangerous DSN aimed at a dead server is
     still refused by name rather than quietly skipped — otherwise the person keeps a live
     DSN in their shell and only finds out once the server is back up.
 
@@ -208,16 +274,15 @@ def pytest_collection_modifyitems(items) -> None:
     targets = [i for i in items if getattr(getattr(i, "module", None), "DSN", None)]
     if not targets:
         return                                   # nothing collected would touch that database
-    if names_a_test_database(dsn):
+    refusal = why_refused(dsn)
+    if not refusal:
         _blank_the_dsn_when_nothing_is_listening(dsn, targets)
         return
-    database = urlsplit(dsn).path.lstrip("/")
     pytest.exit(
-        f"refusing to run: {_DSN_ENV} points at database {database!r}, which is not a "
-        f"test database (its name must contain {_TEST_DB_MARKER!r}). These tests DROP TABLE "
-        f"and recreate the engram tables with a tiny embedding dim — running them here would "
+        f"refusing to run: {_DSN_ENV} is not a place to DROP TABLE in: {refusal}. These tests "
+        f"recreate the engram tables with a tiny embedding dim — running them there would "
         f"destroy real data AND leave the schema unusable by a real embedder. Unset "
-        f"{_DSN_ENV} and the suite aims at {_TEST_DATABASE!r} on the same server by itself.",
+        f"{_DSN_ENV} and the suite aims at {_TEST_DATABASE!r} on the local server by itself.",
         returncode=pytest.ExitCode.USAGE_ERROR,
     )
 

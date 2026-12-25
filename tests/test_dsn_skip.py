@@ -250,6 +250,20 @@ def test_the_password_is_removed_whole_not_by_prefix():
     assert "s3cr3t" not in _without_password("postgresql://u:s3cr3t@h/db")
 
 
+def test_a_password_outside_the_netloc_is_not_shown_either():
+    assert _without_password("postgresql://h:5432/db?user=u&password=s3cr3t") == "postgresql://h:5432/db"
+    assert _without_password("postgresql://u:pw@h/db?sslpassword=s3cr3t") == "postgresql://u:***@h/db"
+    assert _without_password("host=h password=s3cr3t dbname=db") == "the server its keywords name"
+
+
+def test_the_probe_asks_the_server_the_driver_would():
+    # The URL's own host answers nothing here; the parameter the driver prefers does.
+    with _a_socket_that_answers_but_is_not_postgres() as port:
+        assert _server_is_listening(f"postgresql://localhost:1/engram_test?hostaddr=127.0.0.1&port={port}")
+        assert _server_is_listening(f"host=127.0.0.1 port={port} dbname=engram_test")
+    assert not _server_is_listening("host=127.0.0.1 port=1 dbname=engram_test")
+
+
 def test_a_dsn_with_nothing_to_mask_survives_unchanged():
     for dsn in ("postgresql://h:5432/db", "postgresql://user@h/db", "postgresql:///db"):
         assert _without_password(dsn) == dsn

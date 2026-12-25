@@ -7,8 +7,8 @@ auto-skip when nothing is listening there. The fixture DROPs and recreates the e
 (with a tiny embedding dim) so runs are deterministic, which is why the destination is chosen
 for you rather than typed.
 
-**The database name must contain "test"** or ``tests/conftest.py`` aborts the run: these
-tests do not just delete rows, they leave the schema with a ``vector(8)`` embedding column
+**The connection must end in ``engram_test`` (or CI's ``engram_ctest``) on this machine**, as the
+driver reads it, or ``tests/conftest.py`` aborts the run: these tests do not just delete rows, they leave the schema with a ``vector(8)`` embedding column
 that a real 768-dimension embedder cannot write to. The example below used to say
 ``/postgres`` — a database that exists on every server, production ones included.
 
@@ -16,7 +16,7 @@ that a real 768-dimension embedder cannot write to. The example below used to sa
         -e POSTGRES_DB=engram_test -p 5432:5432 pgvector/pgvector:pg16
     python3 -m pytest tests/test_postgres_integration.py     # ← no DSN to type
 
-``ENGRAM_TEST_DSN`` still overrides, for a server that is neither of those.
+``ENGRAM_TEST_DSN`` still overrides, for another server on this machine.
 """
 
 from __future__ import annotations

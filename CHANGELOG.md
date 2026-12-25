@@ -60,6 +60,10 @@ changes, and of what existed one method gains an option: `delete_memories(limit=
   `scope_digest(session_id)` gives, in the place of `session`. A session id is the host's to compose
   and can hold a contact's phone number. A reader that searches the log by session searches by its
   digest now.
+- **The suites that drop tables run only in `engram_test` or `engram_ctest`, on this machine.** The
+  guard takes the name whole and reads `ENGRAM_TEST_DSN` with the driver's own parser and the libpq
+  environment. What does not certainly end there is refused at collection, and no message shows the
+  connection string's password, wherever in the string it travels. Nothing in the package changes.
 
 ## Unreleased — two indexes no query needs are gone
 

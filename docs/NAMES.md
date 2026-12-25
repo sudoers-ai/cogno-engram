@@ -47,7 +47,7 @@ The first rung that finds anything decides, and two entries on the same rung are
 | Rung (`tier`) | It finds | Without a policy | The policy may say |
 | --- | --- | --- | --- |
 | `id` | the query is an id, by equality | on | |
-| `words` | the same text; if no ONE entry has it, the same words in any order. Accents and case aside | on | `titles`: words dropped from the front of both names; only with `people=True` |
+| `words` | the same words in any order, accents and case aside | on | `titles`: words dropped from the front of both names; only with `people=True` |
 | `part` | some of the words of one name | off | `part="ask"` or `"sure"` |
 | `contained` | a name of two words or more inside a longer one typed | off | `contained="ask"` or `"sure"` |
 | `written` | the name the asker's own message (`said`) wrote, where a translated query has another | off | `written="ask"` or `"sure"` |
@@ -73,7 +73,7 @@ Two steps are about people's names: `titles` and `same_sound`. They build only i
 - **An ordinal is its number**: «1ª turma», «1.º» and «1°» are «1». The mark is not the letter it looks like, and a letter after a number is another thing: «Turma 1A» is not «Turma 1». When only «Turma 1A» exists, «Turma 1» can only be asked about.
 - **So is a lone letter, or a word of two.** «Team A» and «Team B», «300 ml» and «300 mg», «HR» and «HQ». A label typed whole with one more number or letter («Class 3 B» for «Class 3») can only be asked about.
 - **So is a word that is like none of the label's**, however many of the others are equal: «Rice Cake without Nuts» for «Rice Cake with Nuts», «May 2026» for «March 2026», «Outdoor Use» for «Indoor Use». The average of the letters hides the word that changed, so each word typed is also compared by itself. Two words that ARE alike still make a question: «Bakery Vuqo» for «Bakery Vuqa».
-- **Two labels of the same words can both be named.** «Sales - North» typed as it is registered is that one, and not «Sales/North». Typed any other way («north sales»), both are listed.
+- **Two entries of the same words are always a question**, even when one of them was typed letter by letter: «Serena Dorvelo» and «Dra. Serena Dorvelo» (for a policy that has the title), «Sales - North» and «Sales/North», «Launch 🚀» and «Launch 🎉». Whoever typed the one may not know that the other exists. The label that was typed as it is registered comes first. What the person picks is an `id`: act on it, and do not search for its label again.
 - **Another emoji is asked about.** «Launch 🎉» may be a slip for «Launch 🚀». With no emoji on one of the sides, the words decide.
 - **Signs are not letters.** An emoji, a separator and what frames a name are no word and add nothing to a score. A sign that belongs to a word stays with it: «C++» is not «C#». A label with no word at all («🚀», «!!!») matches the same label and nothing else.
 - **A number and the letters glued to it are two words**: «300ml» is «300 ml», and «3B» is not «B3».

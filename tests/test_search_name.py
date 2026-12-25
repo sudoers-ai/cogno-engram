@@ -238,18 +238,40 @@ def test_each_word_typed_is_like_a_word_of_the_label_and_not_only_the_average():
     assert ids(search_name("Mirela", [("p", "Mirna")], policy=Policy(cut=LOWEST_CUT))) == ["p"]    # 0.727
 
 
-def test_a_label_typed_as_it_is_registered_wins_over_its_twin():
+def test_two_labels_of_the_same_words_are_a_question_and_the_one_typed_comes_first():
     twins = [("a", "Sales - North"), ("b", "Sales/North"), ("c", "Night - Team A"), ("d", "Team A - Night"),
              ("e", "Staff (Day)"), ("f", "Staff Day"), ("g", "Launch"), ("h", "Launch 🚀"),
              ("i", "Launch 🎉"), ("j", "Dorvelo, Serena"), ("k", "Serena Dorvelo")]
+    group = {id_: g for g in ("ab", "cd", "ef", "ghi", "jk") for id_ in g}
     for policy in (Policy(), LOOSEST):
         for id_, label in twins:
-            assert search_name(label, twins, policy=policy).chosen.id == id_
-            assert search_name(f"  {label.upper()} ", twins, policy=policy).chosen.id == id_
+            for typed in (label, f"  {label.upper()} "):
+                found = search_name(typed, twins, policy=policy)
+                assert found.outcome == "ask" and ids(found) == [id_, *group[id_].replace(id_, "")], typed
         assert ids(search_name("north sales", twins, policy=policy)) == ["a", "b"]
-        assert ids(search_name("Sales - North", [*twins, ("z", "sales  -  north")], policy=policy)) == \
-            ["a", "b", "z"]
-    # an entry with no id is found and never chosen
+        assert ids(search_name("Sales/North", [*twins, ("z", "sales/north ")], policy=policy)) == \
+            ["b", "z", "a"]
+    # the one that was typed is never among those a limit leaves out
+    crowd = [(str(at), f"Sales{sep}North") for at, sep in enumerate((" ", "-", ", ", ".", "/"))]
+    assert ids(search_name("sales/north", crowd, policy=Policy(max_options=2))) == ["4", "0"]
+
+
+def test_the_same_name_with_a_title_and_without_is_a_question():
+    both, titles = [("a", "Serena Dorvelo"), ("b", "Dra. Serena Dorvelo")], {"dra", "prof"}
+    policy = Policy(people=True, titles=titles)
+    for typed, first in [("Serena Dorvelo", "a"), ("dra serena dorvelo", "a"), ("Dra. Serena Dorvelo", "b"),
+                         ("Prof. Serena Dorvelo", "a"), ("Dorvelo Serena", "a")]:
+        for loose in (policy, LOOSEST):
+            found = search_name(typed, both, policy=loose)
+            assert found.outcome == "ask" and ids(found)[0] == first and set(ids(found)) == {"a", "b"}, typed
+    for typed in ("Serena Dorvelo", "Dra. Serena Dorvelo"):
+        for entry in both:                                  # one of them alone is who was named
+            assert search_name(typed, [entry], policy=policy).chosen.id == entry[0]
+    # a policy that was not given the title does not know that it is one
+    assert search_name("Serena Dorvelo", both).chosen.id == "a"
+
+
+def test_an_entry_with_no_id_is_found_and_never_chosen():
     assert search_name("Sales - North", [("", "Sales - North")]).outcome == "ask"
     assert search_name("\u200b", [("p", "\u200b"), ("q", "")], policy=LOOSEST).outcome == "none"
 
@@ -577,8 +599,8 @@ def test_with_no_policy_only_the_id_or_the_whole_name_is_an_answer():
     assert search_name("fidral DÁLMO", entries).chosen == Chosen("p2", "Dalmo Fidral", 1.0, "words")
 
 
-def test_with_no_policy_it_answers_what_resolve_does_and_a_text_typed_whole_wins_a_tie():
-    outcomes, won = set(), 0
+def test_with_no_policy_it_answers_what_resolve_does():
+    outcomes = set()
     for typed, entries in _directories(800, seed=9):
         entries += entries[:1] if len(typed) % 3 == 0 else [("twin", typed)] if len(typed) % 3 == 1 else []
         known = resolve("group", typed, [Candidate(*e) for e in entries])
@@ -587,15 +609,10 @@ def test_with_no_policy_it_answers_what_resolve_does_and_a_text_typed_whole_wins
         if known is NOT_FOUND:
             assert found.outcome == "none"
         elif isinstance(known, Ambiguous):
-            tied = [c.stable_id for c in known.candidates]
-            same_text = [i for i in tied if " ".join(dict(entries)[i].split()) == " ".join(typed.split())]
-            assert ids(found) == (tied if len(same_text) != 1 else [])
-            if len(same_text) == 1:
-                assert found.chosen.id == same_text[0]
-                won += 1
+            assert sorted(ids(found)) == sorted(c.stable_id for c in known.candidates)
         else:
             assert (found.chosen.id, found.chosen.label) == (known.stable_id, known.label)
-    assert outcomes == {"sure", "ask", "none"} and won > 3
+    assert outcomes == {"sure", "ask", "none"}
 
 
 def test_by_the_cut_alone_it_offers_what_close_matches_does_but_for_a_word_like_no_other():

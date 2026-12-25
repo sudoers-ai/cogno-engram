@@ -27,7 +27,8 @@ changes. The rule is in `docs/NAMES.md`.
   from the options.
 - **A look-alike is like the name word by word** (`MIN_NEAR_WORD`), and not only on average: «Rice Cake without
   Nuts» is not offered for «Rice Cake with Nuts».
-- **A label typed as it is registered wins** over another of the same words («Sales - North», «Sales/North»).
+- **Two entries of the same words are always a question** («Sales - North» and «Sales/North», «Serena Dorvelo»
+  and «Dra. Serena Dorvelo»), the one typed as it is registered first.
 - **`Policy(kind_words={"group"})`** drops the word that says what is named from both ends of what was typed
   («the group Sales»), unless it is part of a label («Study Group»).
 - **A record of each lookup** (`NameSearch.record`), for the caller's trace: the outcome, the rung, counts

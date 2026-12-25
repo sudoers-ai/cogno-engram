@@ -746,8 +746,8 @@ def _name_words(text: Any) -> "list[str]":
 
 
 def _text(text: Any) -> str:
-    """A whole label as one text: what tells «Sales - North» from «Sales/North» when both exist, and
-    how a label with no word in it («🚀», «!!!») is compared."""
+    """A whole label as one text: how a label with no word in it («🚀», «!!!») is compared, and which of
+    two labels of the same words is shown first."""
     return " ".join(_visible(text).casefold().split())
 
 
@@ -1121,8 +1121,7 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
 
     The first rung that finds anything decides. Two entries on one rung are always a question:
 
-    1. the query IS an id; 2. the same text, and then the same words in any order, without titles and
-    registered qualifiers; 3. a part of one name; 4. one name inside what was typed; 5. the name the asker
+    1. the query IS an id; 2. the same words in any order, without titles and registered qualifiers; 3. a part of one name; 4. one name inside what was typed; 5. the name the asker
     wrote; 6. the look-alikes, which are ONLY offered: a :class:`Chosen` does not build from one.
 
     A number or a lone letter that differs is another thing on every rung: «Class 2» is never taken
@@ -1196,6 +1195,11 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
         return asked.core - (entry.quals - name.core)
 
     def is_name(name: _Name, entry: _Listed) -> bool:
+        """Whether every word is the same, a title in front of either aside. Two entries that are, say
+        «Serena Dorvelo» and «Dra. Serena Dorvelo», are two whoever typed one of them may mean, even
+        when one was typed letter by letter."""
+        if name.whole == asked.whole and name.order == asked.order:
+            return True
         rest = without_quals(name, entry)
         return rest == name.core and tuple(m for m in asked.order if m in rest) == name.order
 
@@ -1214,19 +1218,18 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
         by_id = [_Hit(1.0, "id", e) for e in pool if e.id == typed]
         if by_id:
             return answer(by_id, "sure")
-        text = _text(typed)
-        by_text = [_Hit(1.0, "words", e) for e in pool if text in e.texts]
-        if len(by_text) == 1 or not words:
-            return answer(by_text, "sure")
+    text = _text(typed)
+    if typed and not words:                                 # with no word in it, the text is the name
+        return answer([_Hit(1.0, "words", e) for e in pool if text in e.texts], "sure")
     used = frozenset(k for k in policy.kind_words if any(k in n.whole for e in pool for n in e.names))
     readings = _readings(words, policy.kind_words, used)
     longer: "list[_Hit]" = []                               # the labels that have every word of `kept`
     kept: "Optional[tuple[_Name, bool]]" = None
     for left, enough in readings:
         asked = _Name(left, policy.titles, typed)
-        hits = (same("words", lambda n, _e: n.whole == asked.whole and n.order == asked.order)
-                or same("words", is_name))
+        hits = same("words", is_name)
         if hits:
+            hits.sort(key=lambda hit: text not in hit.entry.texts)       # the label typed as it is, first
             # «study group» is the group Study, unless a «Study Group of Finance» is there too
             found = {id(h.entry) for h in hits}
             longer = [h for h in longer if id(h.entry) not in found]

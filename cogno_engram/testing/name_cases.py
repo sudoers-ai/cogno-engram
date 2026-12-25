@@ -114,6 +114,7 @@ _ANE = _people("Ane Talverne", "André Talverne")
 _ANDRE = _ANE[1:]
 _ROOMS = _people("Compras", "Logística", "Obras Norte", "Obras Sul")
 _ARTS = _people("Pintura", "Escultura", "Pintura em Tela")
+_TITLED = _people("Serena Dorvelo", "Dra. Serena Dorvelo", "Dalmo Fidral")
 _TWINS = (Entry("t1", ("Rosa Zolvuk",), frozenset({"morning"})),
           Entry("t2", ("Rosa Zolvuk",), frozenset({"evening"})))
 
@@ -157,6 +158,12 @@ NAME_CASES: "tuple[NameCase, ...]" = (
              near=(Near("p2", 0.8, "one_letter"),)),
     NameCase("a code made of a title and a name", "titles", "dr_dalmo_fidral", _STAFF, titled=True,
              exact=("p2",)),
+    NameCase("the same name with a title and without", "titles", "Serena Dorvelo", _TITLED, titled=True,
+             exact=("p1", "p2")),
+    NameCase("the title of one of two", "titles", "Dra. Serena Dorvelo", _TITLED, titled=True,
+             exact=("p1", "p2")),
+    NameCase("a title neither has", "titles", "Prof. Dorvelo Serena", _TITLED, titled=True,
+             exact=("p1", "p2")),
     NameCase("a title alone", "titles", "Dra.", _people("Dra. Serena Dorvelo"), titled=True),
     NameCase("a title that is the whole name", "titles", "professora",
              _people("Professora", "Professora Serena"), titled=True, exact=("p1",)),
@@ -423,12 +430,12 @@ LABEL_CASES: "tuple[NameCase, ...]" = (
              near=(Near("p2", 0.942),)),
     NameCase("a word much like the other", "one word", "Bakery Vuqo", _people("Bakery Vuqa"),
              near=(Near("p1", 0.875),)),
-    # ── two labels of the same words ──
-    NameCase("a twin as registered", "twins", "Sales/North", _TWIN_LABELS, exact=("p2",)),
-    NameCase("its twin as registered", "twins", "Sales - North", _TWIN_LABELS, exact=("p1",)),
-    NameCase("a twin in capitals", "twins", "SALES/NORTH", _TWIN_LABELS, exact=("p2",)),
+    # ── two labels of the same words: which one is a question, however one of them was typed ──
+    NameCase("a twin as registered", "twins", "Sales/North", _TWIN_LABELS, exact=("p1", "p2")),
+    NameCase("its twin as registered", "twins", "Sales - North", _TWIN_LABELS, exact=("p1", "p2")),
+    NameCase("a twin in capitals", "twins", "SALES/NORTH", _TWIN_LABELS, exact=("p1", "p2")),
     NameCase("the words of two twins", "twins", "north sales", _TWIN_LABELS, exact=("p1", "p2")),
-    NameCase("the emoji that tells two apart", "twins", "launch 🎉", _TWIN_LABELS, exact=("p4",)),
+    NameCase("the emoji that tells two apart", "twins", "launch 🎉", _TWIN_LABELS, exact=("p3", "p4")),
     NameCase("the label with no emoji", "twins", "Launch", _TWIN_LABELS, exact=("p3", "p4")),
     NameCase("another emoji than the label's", "twins", "Launch 🎈", _TWIN_LABELS[2:3], exact=("p3",),
              doubt=True),

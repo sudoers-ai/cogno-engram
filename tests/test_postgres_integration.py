@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 from uuid import uuid4
 
 import pytest
@@ -579,6 +580,35 @@ async def test_session_lock(pg):
         order.append("first out")
     await asyncio.wait_for(waiting, timeout=10)              # released: it goes in by itself
     assert order == ["second in other", "first out", "second in sess"]
+
+
+class _KeptOpen:
+    """A pool of one connection, which stays open between borrowers as a pool's do."""
+
+    def __init__(self, conn) -> None:
+        self._conn = conn
+
+    @asynccontextmanager
+    async def connection(self):
+        yield self._conn
+
+
+async def test_session_lock_is_released_when_its_holder_fails(pg):
+    """The connection outlives the turn, so the lock has to be given back and not merely dropped with
+    it: the next turn of the conversation goes in from another connection."""
+    scope = f"t/{uuid4()}"
+    kept = await _connect()
+    try:
+        with pytest.raises(RuntimeError, match="the turn failed"):
+            async with PostgresStore(pool=_KeptOpen(kept)).session_lock(scope, "sess"):
+                raise RuntimeError("the turn failed")
+
+        async def enter() -> bool:
+            async with PostgresStore(dsn=pg).session_lock(scope, "sess"):
+                return True
+        assert await asyncio.wait_for(enter(), timeout=10)
+    finally:
+        await kept.close()
 
 
 # ── knowledge graph ───────────────────────────────────────────────────────

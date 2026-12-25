@@ -25,6 +25,17 @@
   (`types.rendered_attributes`, read by `format_graph_context` and by `lexical.edge_text`). It is
   stored, merged and read back as before. Attributes without the underscore render as they did.
 
+- **No log line carries text somebody else wrote.** Every line that logged the raw scope logs its
+  digest instead, under another key: `scope=<scope>` became `scope_sha=<12 hex>`
+  (`write_loss.scope_digest`), in `hypnos`, `maintenance` and `PostgresKnowledgeGraph`.
+  `node_reference_ambiguous` carries the `ids` of the nodes and no `label`;
+  `status_predicate_failed` carries no `relation`. `status_predicate_failed`, `kb_gate_failed`,
+  `kb_embed_failed`, `write_loss_observer_failed` and `write_loss_record_failed` say
+  `error=<class>` and no longer attach a traceback, whose last line quotes the text the error was
+  raised on. Event names and levels are the same. A reader that searches the log by scope searches
+  by `scope_digest(scope)` now. `tests/test_no_log_line_carries_third_party_text.py` reads every
+  logging call of the package and fails on a new one.
+
 ## Unreleased — one graph node per label, any-term memory search (both opt-in)
 
 ### Added

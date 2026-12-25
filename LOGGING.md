@@ -26,6 +26,12 @@ veja `cogno/core/logging.py` no host como referência.
   extração de relações do Knowledge Graph (degradação tratada, não fatal).
 - **WARNING** quando a `edge_rule` do host falha numa relação (`event=edge_rule_failed`): só o
   tipo do erro, nunca os rótulos. A relação não é gravada.
+- **No line carries text somebody else wrote.** A scope is logged as `scope_sha`
+  (`write_loss.scope_digest`: the same conversation gives the same twelve characters), a node by
+  its id, an error by its class (`error=ValueError`), never with a traceback: the message of an
+  exception quotes the text it was raised on. No label, relation, message or document text, at any
+  level. `tests/test_no_log_line_carries_third_party_text.py` reads every logging call and holds
+  the short list of exceptions, each with its reason.
 - **INFO** nos marcos caros e raros: consolidação Tier-2/Tier-3 concluída,
   pruning/re-embedding/poda de órfãos (contagens).
 - **DEBUG** em ingestão de entidades NER no grafo e nos scores do reranker

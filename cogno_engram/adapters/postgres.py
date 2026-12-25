@@ -2492,8 +2492,9 @@ class PostgresKnowledgeGraph(_PgBase):
             exact = [r for r in rows if _field(r, 1, "label") == label]
             if len(exact) != 1:
                 logger.warning(
-                    "event=node_reference_ambiguous op=%s scope=%s label=%s matches=%d "
-                    "reason=fold_matches_several_node_types", op, scope, label, len(rows))
+                    "event=node_reference_ambiguous op=%s scope_sha=%s ids=%s matches=%d "
+                    "reason=fold_matches_several_node_types", op, write_loss.scope_digest(scope),
+                    ",".join(str(_field(r, 0, "id")) for r in rows), len(rows))
                 return None
             rows = exact
         return int(_field(rows[0], 0, "id"))

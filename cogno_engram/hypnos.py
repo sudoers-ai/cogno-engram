@@ -49,6 +49,7 @@ from cogno_engram.types import (
     SessionSummary,
     TurnRecord,
 )
+from cogno_engram.write_loss import scope_digest
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from cogno_synapse import Embedder, LLMBackend
@@ -253,10 +254,12 @@ def _parse_memories(text: str, scope: str, confidence: float,
     try:
         data = json.loads(_strip_fence(text))
     except (json.JSONDecodeError, ValueError):
-        logger.warning("stage=hypnos event=parse_failed kind=memories scope=%s", scope)
+        logger.warning("stage=hypnos event=parse_failed kind=memories scope_sha=%s",
+                       scope_digest(scope))
         return []
     if not isinstance(data, dict):
-        logger.warning("stage=hypnos event=parse_failed kind=memories reason=not_object scope=%s", scope)
+        logger.warning("stage=hypnos event=parse_failed kind=memories reason=not_object "
+                       "scope_sha=%s", scope_digest(scope))
         return []
     out: list[MemoryRecord] = []
     for category, items in data.items():
@@ -328,10 +331,12 @@ async def _extract_relations(kg: KnowledgeGraph, backend: Any, *, scope: str, se
     try:
         data = json.loads(_strip_fence(text))
     except (json.JSONDecodeError, ValueError):
-        logger.warning("stage=hypnos event=parse_failed kind=relations scope=%s", scope)
+        logger.warning("stage=hypnos event=parse_failed kind=relations scope_sha=%s",
+                       scope_digest(scope))
         return 0
     if not isinstance(data, dict):
-        logger.warning("stage=hypnos event=parse_failed kind=relations reason=not_object scope=%s", scope)
+        logger.warning("stage=hypnos event=parse_failed kind=relations reason=not_object "
+                       "scope_sha=%s", scope_digest(scope))
         return 0
 
     # What `edge_rule` is told: each node of the answer, and the type of each end.
@@ -349,8 +354,8 @@ async def _extract_relations(kg: KnowledgeGraph, backend: Any, *, scope: str, se
                 src, tgt, rel, declared.get(fold_label(squeeze_label(src)), ""),
                 declared.get(fold_label(squeeze_label(tgt)), ""), conf, tuple(turns), nodes))
         except Exception as exc:  # noqa: BLE001 — an edge nobody could judge is not written
-            logger.warning("stage=hypnos event=edge_rule_failed scope=%s error=%s", scope,
-                           type(exc).__name__)
+            logger.warning("stage=hypnos event=edge_rule_failed scope_sha=%s error=%s",
+                           scope_digest(scope), type(exc).__name__)
             return None
         return decision if isinstance(decision, EdgeDecision) else None
 
@@ -466,9 +471,9 @@ def _status_rule(
         # would let one broken classifier publish exactly the class it exists to hold back.
         try:
             hold = propose(source, target, relation)
-        except Exception:  # noqa: BLE001 — an unclassifiable edge is held, not lost
-            logger.warning("stage=hypnos event=status_predicate_failed relation=%s", relation,
-                           exc_info=True)
+        except Exception as exc:  # noqa: BLE001 — an unclassifiable edge is held, not lost
+            logger.warning("stage=hypnos event=status_predicate_failed error=%s",
+                           type(exc).__name__)
             return EDGE_PROPOSED
         return EDGE_PROPOSED if hold else EDGE_ACCEPTED
 
@@ -685,7 +690,8 @@ async def consolidate_session(
         # bad SCOPE as a blank session id — a wrong diagnosis is worse than none.
         if not (session.id or "").strip():
             logger.warning("stage=hypnos tier=3 event=prune_skipped reason=blank_session_id "
-                           "scope=%s — feedback pruning needs a real session id", session.scope)
+                           "scope_sha=%s — feedback pruning needs a real session id",
+                           scope_digest(session.scope))
         else:
             await kg.delete_edges_by_session(kg_scope or session.scope, session.id)
     if close:

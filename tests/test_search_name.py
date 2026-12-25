@@ -409,7 +409,8 @@ def test_an_ordinal_is_its_number_and_never_the_letter_its_mark_looks_like(typed
 
 
 def test_an_ordinal_mark_is_one_only_after_a_number():
-    for one, other in [("20 °C", "20C"), ("1º A", "1a"), ("Nº 7", "no 7"), ("Sala ª", "sala a"),
+    for one, other in [("IIª Turma", "Turma II"), ("X.º Yard", "yard x"), ("LVIIIº Yard", "Yard LVIII"),
+                       ("Lª Turma", "Turma L"), ("Mª Dorvelo", "Ma Dorvelo"), ("Sofiª", "Sofia"), ("20 °C", "20C"), ("1º A", "1a"), ("Nº 7", "no 7"), ("Sala ª", "sala a"),
                        ("2ª e 3ª", "2 e 3")]:
         assert search_name(one, [("p", other)]).chosen.id == "p", one
     assert search_name("1ª", [("p", "1A")]).outcome == "none"

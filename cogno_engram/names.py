@@ -697,9 +697,10 @@ class NameSearch:
 _INVISIBLE = re.compile(
     "[\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u20dd-\u20e4"
     "\ufe00-\ufe0f\ufeff\U000e0000-\U000e0fff]")
-#: The marks that make an ordinal of the number before them, «1ª», «1.º», and the degree sign people type
-#: for one. Read as the letters they look like, «1ª» would be «1A», which is another thing.
-_ORDINAL = re.compile("(?<=\\d)[\\s.]*[ªº°ᵃᵒ]")
+#: The marks that make an ordinal of the number before them, «1ª», «1.º», «IIº», and the degree sign people
+#: type for one. Read as the letters they look like, «1ª» would be «1A», which is another thing. After a
+#: lone «C», «D» or «M» they are an abbreviation instead: «Cª», «Dª», «Mª».
+_ORDINAL = re.compile("((?<=\\d)|(?<![^\\W_])(?:[ivxl]|[ivxlcdm]{2,}))[\\s.]*[ªº°ᵃᵒ]", re.IGNORECASE)
 # What frames a name in a message, beside the punctuation `name_tokens` cuts at.
 _FRAME = re.compile("[?!:;\"«»“”‘…*~`<>|{}¡¿\\[\\]]")
 _LATIN = "a-z\u00df-\u00f6\u00f8-\u024f\u0259\u02b0-\u02ff\u1e00-\u1eff"
@@ -773,7 +774,7 @@ def _visible(text: Any) -> str:
     plain = text if isinstance(text, str) else ""
     if plain.isascii():
         return plain
-    plain = _ORDINAL.sub("", _INVISIBLE.sub("", plain))
+    plain = _ORDINAL.sub(r"\1", _INVISIBLE.sub("", plain))
     plain = unicodedata.normalize("NFKD", plain.replace("™", " ").replace("℠", " "))
     return _INVISIBLE.sub("", "".join(ch for ch in plain if not _is_accent(ch)))
 

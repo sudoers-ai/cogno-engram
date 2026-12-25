@@ -674,7 +674,9 @@ class OriginalTooLarge(ValueError):
 
 class ExtractionError(Exception):
     """An extraction that ended for a reason the uploader must see. ``reason`` is sanitised to
-    :data:`VALID_KB_REASONS`; ``detail`` is for the log and never reaches a stored row."""
+    :data:`VALID_KB_REASONS`; ``detail`` is for the log and never reaches a stored row. Because
+    it is logged, whoever raises this puts a media type, a count, a class name or a fixed phrase
+    there, and never text of the file."""
 
     def __init__(self, reason: str, detail: str = "") -> None:
         self.reason = sanitize_reason(reason)

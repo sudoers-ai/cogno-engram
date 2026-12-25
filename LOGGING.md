@@ -13,8 +13,9 @@ contexto de tenant). Regras:
    - **ERROR**  → nunca aqui; erro fatal vira exceção e propaga (host loga ERROR).
    - **WARNING**→ condição recuperada/tratada (fallback, parse coercion, verify falho).
    - **INFO**   → marco caro e raro; NÃO happy-path por request.
-   - **DEBUG**  → trace de fidelidade total (prompt/raw/scores). DEV-ONLY,
-                  jamais ligado em produção multi-tenant. Redija secrets (apikey).
+   - **DEBUG**  → trace de diagnóstico (contagens, ids, scores). DEV-ONLY,
+                  jamais ligado em produção multi-tenant. Nunca prompt, resposta
+                  crua ou transcrição: a regra abaixo vale em todos os níveis.
 4. Controle de nível é por pacote: `logging.getLogger("cogno_engram").setLevel(...)`.
 
 O host anexa o handler (TenantFilter + JsonFormatter) ao root logger real;
@@ -36,4 +37,4 @@ veja `cogno/core/logging.py` no host como referência.
   pruning/re-embedding/poda de órfãos (contagens).
 - **DEBUG** em ingestão de entidades NER no grafo e nos scores do reranker
   (Pass-1 sim/recency/category + cross-encoder Pass-2). A transcrição enviada ao
-  modelo é conteúdo de usuário → DEBUG apenas (dev-only).
+  modelo é conteúdo de usuário → nunca entra no log, em nível nenhum.

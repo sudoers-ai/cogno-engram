@@ -111,7 +111,8 @@ def record(event: str, *, scope: str = "", session: str = "", turn: Optional[int
             try:
                 obs(event, dict(fields))
             except Exception as exc:  # noqa: BLE001 — an observer must never break a write path
-                logger.warning("event=write_loss_observer_failed observer=%r error=%s", obs,
+                logger.warning("event=write_loss_observer_failed observer=%s error=%s",
+                               getattr(obs, "__qualname__", type(obs).__name__),
                                type(exc).__name__)
     except Exception as exc:  # noqa: BLE001 — reporting a loss must never become a second failure
         logger.warning("event=write_loss_record_failed name=%s error=%s", event,

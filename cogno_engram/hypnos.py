@@ -435,12 +435,17 @@ def _accepts_three(params: "Any") -> bool:
 
 def _status_rule(
     propose: "Union[bool, Callable[[str, str, str], bool]]",
+    *,
+    scope: str = "",
 ) -> "Union[str, Callable[[str, str, str], str]]":
     """`propose_relations` (bool or predicate) → what `_extract_relations` should stamp.
 
     A bool keeps the original meaning exactly (every edge the same), so nothing changes for a
     host that never passes a predicate. A callable is forwarded, and the per-edge decision plus
     its failure mode live at the single site that applies it.
+
+    ``scope`` is the graph the edges belong to. It only reaches the log, as a digest, so a
+    predicate that fails can be traced to a conversation.
     """
     if not callable(propose):
         return EDGE_PROPOSED if propose else EDGE_ACCEPTED
@@ -472,8 +477,8 @@ def _status_rule(
         try:
             hold = propose(source, target, relation)
         except Exception as exc:  # noqa: BLE001 — an unclassifiable edge is held, not lost
-            logger.warning("stage=hypnos event=status_predicate_failed error=%s",
-                           type(exc).__name__)
+            logger.warning("stage=hypnos event=status_predicate_failed error=%s scope_sha=%s",
+                           type(exc).__name__, scope_digest(scope))
             return EDGE_PROPOSED
         return EDGE_PROPOSED if hold else EDGE_ACCEPTED
 
@@ -585,7 +590,7 @@ async def periodic_consolidate(
                                          if relation_goal.strip() else relation_system),
                                  prompt=relation_prompt,
                                  edge_filter=edge_filter,
-                                 status=_status_rule(propose_relations),
+                                 status=_status_rule(propose_relations, scope=kg_scope or scope),
                                  audience=audience, node_filter=node_filter,
                                  edge_rule=edge_rule)
     logger.info("stage=hypnos tier=2 event=periodic_done turns=%d extracted=%d",

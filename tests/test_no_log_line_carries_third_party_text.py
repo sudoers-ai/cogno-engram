@@ -39,7 +39,7 @@ _LEVELS = frozenset({"debug", "info", "warning", "warn", "error", "critical", "e
 _TEXT = frozenset({
     "scope", "scopes", "label", "labels", "relation", "relations", "rel", "source", "target",
     "src", "tgt", "text", "texts", "content", "contents", "summary", "narrative", "transcript",
-    "goal", "query", "question", "title", "response", "prompt", "attributes",
+    "goal", "query", "question", "title", "input", "response", "prompt", "attributes",
 })
 #: What turns any value into one that holds no text.
 _REDUCES = frozenset({"scope_digest", "len", "type", "bool"})
@@ -159,6 +159,7 @@ def test_every_exception_to_the_rule_is_still_needed():
     ('logger.info("event=x a=%s", kg_scope or "")', "value kg_scope"),
     ('logger.info(f"event=x a={node.label!r}")', "value label"),
     ('logger.info("event=x a=%s", row["relation"])', "value relation"),
+    ('logger.info("event=x a=%s", turn.user_input)', "value user_input"),
     ('self._log.debug("event=x a=%s", memory.content[:40])', "value content"),
     ('logging.getLogger("a").error("event=x a=%s", str(exc))', "exception exc"),
     ('logger.error("event=x a=%s", exc.args)', "exception exc.args"),
@@ -191,9 +192,12 @@ def test_a_predicate_that_fails_is_logged_without_the_edge_or_the_message(caplog
         raise ValueError(f"cannot judge {source} {relation} {target}")
 
     with caplog.at_level(logging.WARNING, logger="cogno_engram.hypnos"):
-        assert hypnos._status_rule(breaks)("Ana", "Acme", "OWES_MONEY_TO") == "proposed"
-    assert "event=status_predicate_failed error=ValueError" in caplog.text
-    assert not [w for w in ("Ana", "Acme", "OWES_MONEY_TO", "cannot judge") if w in caplog.text]
+        rule = hypnos._status_rule(breaks, scope="acme/contact-1")
+        assert rule("Ana", "Acme", "OWES_MONEY_TO") == "proposed"
+    digest = write_loss.scope_digest("acme/contact-1")
+    assert f"event=status_predicate_failed error=ValueError scope_sha={digest}" in caplog.text
+    assert not [w for w in ("Ana", "Acme", "OWES_MONEY_TO", "cannot judge", "contact-1")
+                if w in caplog.text]
 
 
 async def test_an_ambiguous_node_is_logged_by_its_ids(caplog):

@@ -29,7 +29,9 @@
   digest instead, under another key: `scope=<scope>` became `scope_sha=<12 hex>`
   (`write_loss.scope_digest`), in `hypnos`, `maintenance` and `PostgresKnowledgeGraph`.
   `node_reference_ambiguous` carries the `ids` of the nodes and no `label`;
-  `status_predicate_failed` carries no `relation`. `status_predicate_failed`, `kb_gate_failed`,
+  `status_predicate_failed` carries the `scope_sha` and no `relation`;
+  `write_loss_observer_failed` names the observer by its qualified name, not its `repr`, which can
+  show bound arguments. `status_predicate_failed`, `kb_gate_failed`,
   `kb_embed_failed`, `write_loss_observer_failed` and `write_loss_record_failed` say
   `error=<class>` and no longer attach a traceback, whose last line quotes the text the error was
   raised on. Event names and levels are the same. A reader that searches the log by scope searches

@@ -93,7 +93,16 @@ ITERATIVE scan for its own transaction (`strict_order`, bounded by
 `adapters.postgres.HNSW_MAX_SCAN_TUPLES` = 20 000 index tuples — the worst case, a scope that
 never fills its `limit`, measured at ~40–47 ms at 768 dimensions). On a pgvector older than 0.8
 the setting does not exist and the query runs as before. The memory search needs none of this:
-it orders by an expression the index cannot serve, and scans the scope exactly.
+it orders by an expression no vector index can serve and scans the scope exactly, so `memories`
+has no vector index.
+
+**Indexes an older version created.** `ensure_schema` ends by dropping the ones no query of this
+library reads: `idx_memories_embedding`. A plain index goes with `DROP INDEX CONCURRENTLY` when the
+connection is in autocommit and outside a transaction. A partitioned one, or a call made inside a
+transaction, takes an `ACCESS EXCLUSIVE` lock for a moment (until your commit, if the transaction
+is yours). Each wait for a lock ends after `adapters.postgres.RETIRED_INDEX_LOCK_TIMEOUT` (3 s): the
+index then stays, the log says `event=retired_index_kept`, and the next call tries again. If your
+own SQL orders `memories` by the bare distance, create an index for it under another name.
 
 For scale, opt the high-volume tables into HASH(scope) partitioning (the generic
 equivalent of the parent's LIST(tenant), with zero DDL per new scope):

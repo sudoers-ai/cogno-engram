@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased — the indexes no query reads are gone
+
+### Removed
+
+- **`idx_memories_embedding`**, the HNSW index on `memories.embedding`. No search of this library
+  can use it: a vector index serves `ORDER BY embedding <=> $1`, and `load_memories` orders by the
+  distance mixed with the feedback score. On a partitioned database in use it had no scan on any
+  partition, was the largest index of the schema, and every stored memory paid for it. The searches
+  return the same rows. `knowledge_nodes` keeps its vector index, which its search does read.
+
+  `ensure_schema` no longer creates it and drops it where it exists, as its last step. A plain index
+  goes with `DROP INDEX CONCURRENTLY` outside a transaction. A partitioned one, or a call inside a
+  transaction, takes `ACCESS EXCLUSIVE` for the time of a catalogue change. Each wait for a lock
+  ends after `RETIRED_INDEX_LOCK_TIMEOUT` (3 s), which never fails the start: the index stays, the
+  log says `event=retired_index_kept`, and the next start tries again.
+
+  Before upgrading: SQL of your own that orders `memories` by the bare distance needs an index under
+  another name, because this one is dropped at every start. A process still on an older version
+  creates it again at its own start.
+
 ## Unreleased — a closed vocabulary of relations for the extraction (opt-in)
 
 ### Added

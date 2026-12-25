@@ -219,6 +219,12 @@ DIFFERENT = [
     ("HR", "HQ"), ("CRM", "CRN"), ("C++", "C#"), ("C++", "C"), ("🚀", "🎉"), ("🚀", "🚀🚀"), ("!!!", "!!"),
     ("Команда 7", "Команда 8"), ("東京 1", "東京 2"), ("فريق 1", "فريق 2"),
     ("Turma A - Manhã", "Turma E - Manhã"),
+    ("Chapter LVII", "Chapter LVIII"), ("Track MCMXC", "Track MCMXCI"), ("Track III", "Track IIII"),
+    ("Aula Sessenta", "Aula Setenta"), ("Sala Dezesseis", "Sala Dezessete"), ("Turma Seis", "Turma Três"),
+    ("Turma Seiscentos", "Turma Setecentos"), ("Class Seventy", "Class Seventeen"), ("Sixteenth Yard", "Sixtieth Yard"),
+    ("Night Course of Web Design Sixty", "Night Course of Web Design Sixty Six"),
+    ("Aula Vinte e Seis", "Aula Vinte e Sete"), ("Aula Veintiséis", "Aula Veintisiete"),
+    ("Sétima Turma", "Sexta Turma"),
 ]
 
 
@@ -249,9 +255,54 @@ def test_a_number_that_changed_is_never_offered_wherever_it_is():
     assert asked > 40
 
 
+def _roman(number):
+    digits = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
+              (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")]
+    out = ""
+    for value, letters in digits:
+        while number >= value:
+            number, out = number - value, out + letters
+    return out
+
+
+def test_no_number_in_letters_is_offered_for_another_one():
+    loosest = dataclasses.replace(LOOSEST, max_options=9_999)
+    assert len(set(names._SPELLED.values())) == len(names._SPELLED_ROWS.split(";")) == 47
+    spelled = [(word, names._SPELLED[word]) for word in names._SPELLED_ROWS.replace(";", " ").split()]
+    assert {names._SPELLED[form] for form in ("duas", "segundas", "second")} == {"dois"} and len(spelled) > 150
+    roman = [(_roman(n), str(n)) for n in sorted({*range(1, 400, 7), *range(40, 90)})]
+    offered = 0
+    for numbers in (spelled, roman):
+        entries = [(f"{value}/{at}", f"Night Class {word}") for at, (word, value) in enumerate(numbers)]
+        for at, (word, value) in enumerate(numbers):
+            typed = f"Nigth Class {word}" if at % 3 else f"Night Classe {word}"
+            found = search_name(typed, entries, policy=loosest)
+            assert found.outcome == "ask" and {o.id.split("/")[0] for o in found.options} == {value}, typed
+            offered += len(found.options)
+            assert search_name(f"Night Class {word}", entries).chosen.id == entries[at][0]
+    assert offered > 250                                    # «Nigth Class first» is asked about
+
+
+def test_a_word_that_looks_like_a_number_is_still_a_word():
+    for typed, label, outcome in [("Liv", "Livia Dorvelo", "ask"), ("Fruit Mixx", "Fruit Mix", "ask"),
+                                  ("Mix", "Mix", "sure"), ("Liv Dorvelo", "Dorvelo Liv", "sure"),
+                                  ("Seta", "Sete", "ask"), ("Uma Salla Norte", "Sala Norte", "none")]:
+        assert search_name(typed, [("p", label)], policy=LOOSEST).outcome == outcome, typed
+    kinds = Policy(kind_words={"group"})
+    assert search_name("group Mix", [("p", "Mix"), ("q", "Group Night")], policy=kinds).chosen.id == "p"
+    for typed in ("group seven", "group 7"):                # a group of that number, and there is none
+        assert search_name(typed, [("p", "Seven"), ("q", "Group Two"), ("r", "7")], policy=kinds
+                           ).outcome == "none"
+    said = search_name("First Class", [("p", "Primeira Turma"), ("q", "Pintura")], "a primeira turma",
+                       LOOSEST_LABELS)
+    assert said.chosen.id == "p"
+    assert search_name("Class Four", [("p", "Turma Três")], "a turma três", LOOSEST_LABELS).outcome == "none"
+
+
 def test_more_than_a_label_is_asked_about_when_the_rest_is_a_number_or_a_letter():
     for typed, label, outcome in [("Night Class B", "Night Class", "ask"), ("Class 3 B", "Class 3", "ask"),
-                                  ("Class 3 2026", "Class 3", "ask"),
+                                  ("Class 3 2026", "Class 3", "ask"), ("Night Class Seven", "Night Class", "ask"),
+                                  ("Night Class LVII", "Night Class", "ask"),
                                   ("Night Class Online", "Night Class", "sure")]:
         found = search_name(typed, [("p", label)], policy=LOOSEST)
         assert found.outcome == outcome and {o.tier for o in found.options} <= {"contained"}, typed
@@ -479,6 +530,8 @@ def test_the_order_of_the_numbers_is_part_of_the_name():
     assert search_name("03-04 minutes", [entries[1]], policy=Policy(part="sure")).outcome == "none"
     assert search_name("04/03 minutes", [entries[0]]).outcome == "none"
     assert search_name("Minutes 03/04", entries).chosen.id == "p"
+    assert ids(search_name("Sala Cinco Sete", [("p", "Sala Sete Cinco")], policy=LOOSEST)) == ["p"]
+    assert search_name("Sala Cinco Sete", [("p", "Sala Sete Cinco")]).outcome == "none"
 
 
 def test_an_emoji_and_a_sign_are_no_letters_of_the_score():

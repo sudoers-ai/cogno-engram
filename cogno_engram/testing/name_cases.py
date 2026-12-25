@@ -342,6 +342,7 @@ _SCRIPTS = _people("Équipe Örvane 1", "Команда 7", "東京 Team 1", "ف
 _MENU = _people("Rice Cake with Nuts", "Rice Cake Large", "Blue Pencil Case M", "Lemon Soda 1 L")
 _PAGES = _people("Price Table March 2026", "Field Guide for Indoor Use")
 _TWIN_LABELS = _people("Sales - North", "Sales/North", "Launch 🚀", "Launch 🎉")
+_CHAPTERS = _people("Chapter LVIII", "Aula Setenta", "Class Seventeen", "Primeira Turma")
 _LESSONS = _people("Lesson 1", "Lesson 02", "Lesson 10", "Report 03/04")
 _TEAMS = _people("Sales", "Night Shift", "Study Group", "Study", "Group B")
 _YEARS = _people("Turma 1", "Turma 1A", "2.º Andar", "Turma B - Manhã")
@@ -474,6 +475,19 @@ LABEL_CASES: "tuple[NameCase, ...]" = (
     NameCase("a number the label has twice", "zeros", "Lesson 8", _people("Lesson 8/8"), part=("p1",),
              doubt=True, near=(Near("p1", 1.0),), siblings=("p1",)),
     NameCase("a date with no zeros", "zeros", "Report 3/4", _LESSONS, exact=("p4",)),
+    # ── a number in letters is a number: in Portuguese, Spanish and English, and in roman numerals ──
+    NameCase("a long roman numeral", "numbers in letters", "Chapter LVII", _CHAPTERS, apart=("p1",),
+             siblings=("p1",)),
+    NameCase("a number spelled out", "numbers in letters", "Aula Sessenta", _CHAPTERS, apart=("p2",),
+             siblings=("p2",)),
+    NameCase("a number spelled out in English", "numbers in letters", "Class Seventy", _CHAPTERS,
+             apart=("p3",), siblings=("p3",)),
+    NameCase("one number of two spelled out", "numbers in letters", "Nigth Class Sixty",
+             _people("Night Class Sixty Six"), apart=("p1",)),
+    NameCase("the same number in another gender", "numbers in letters", "Primeiro Turma", _CHAPTERS,
+             near=(Near("p4", 0.938),), siblings=("p4",)),
+    NameCase("a slip in a number spelled out", "numbers in letters", "Aula Setemta", _CHAPTERS,
+             near=(Near("p2", 0.929),)),
     # ── an ordinal is its number, and never the letter its mark looks like ──
     NameCase("a feminine ordinal", "ordinals", "1ª turma", _YEARS, exact=("p1",)),
     NameCase("an ordinal with its dot", "ordinals", "1.ª Turma", _YEARS, exact=("p1",)),

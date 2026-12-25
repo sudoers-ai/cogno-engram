@@ -722,6 +722,49 @@ _NOT_ALNUM = re.compile(r"[\W_]+")
 #: A word that is a NUMBER: it holds a digit, or it is a roman numeral up to XXXIX or a size (XS, XXL).
 _NUMBER = re.compile(r".*\d.*|(?=[ivx])x{0,3}(?:ix|iv|v?i{0,3})|x{1,4}[sl]", re.DOTALL)
 
+#: A roman numeral of any size. Past XXXIX it may as well be a word («Mix», «Liv»), so it is no
+#: :data:`_NUMBER` by itself, and only tells two names apart when both have one (:func:`_numerals`).
+_ROMAN = re.compile("(?=..)m{0,4}(?:cm|cd|d?c{0,4})(?:xc|xl|l?x{0,4})(?:ix|iv|v?i{0,4})")
+#: The numbers people spell out, one row for each, folded: DATA in Portuguese, Spanish and English, which
+#: other languages are read without. The first word of a row stands for its number. «dos» is not here,
+#: because it joins the words of a name.
+_SPELLED_ROWS = """
+um uma un uno one primeiro primero primer first; dois duas two segundo second; tres three terceiro tercero third;
+quatro cuatro four quarto cuarto fourth; cinco five quinto fifth; seis six sexto sixth;
+sete siete seven setimo septimo seventh; oito ocho eight oitavo octavo eighth; nove nueve nine nono ninth;
+dez diez ten decimo tenth; onze once eleven eleventh; doze doce twelve twelfth; treze trece thirteen thirteenth;
+quatorze catorze catorce fourteen fourteenth; quinze quince fifteen fifteenth;
+dezesseis dezasseis dieciseis sixteen sixteenth; dezessete dezassete diecisiete seventeen seventeenth;
+dezoito dieciocho eighteen eighteenth; dezenove dezanove diecinueve nineteen nineteenth;
+vinte veinte twenty vigesimo twentieth; veintiuno; veintidos; veintitres; veinticuatro; veinticinco;
+veintiseis; veintisiete; veintiocho; veintinueve; trinta treinta thirty trigesimo thirtieth;
+quarenta cuarenta forty quadragesimo cuadragesimo fortieth; cinquenta cincuenta fifty quinquagesimo fiftieth;
+sessenta sesenta sixty sexagesimo sixtieth; setenta seventy septuagesimo setuagesimo seventieth;
+oitenta ochenta eighty octogesimo eightieth; noventa ninety nonagesimo ninetieth;
+cem cento cien ciento hundred centesimo hundredth; duzentos doscientos; trezentos trescientos;
+quatrocentos cuatrocientos; quinhentos quinientos; seiscentos seiscientos; setecentos setecientos;
+oitocentos ochocientos; novecentos novecientos; mil thousand milesimo thousandth;
+milhao milhoes millon millones million"""
+
+
+def _number_words() -> "dict[str, str]":
+    """Each spelling, with its plural and its feminine, and the word that stands for its number."""
+    out: "dict[str, str]" = {}
+    for row in (row.split() for row in _SPELLED_ROWS.split(";")):
+        for word in row:
+            stem = word.removesuffix("s").removesuffix("o")
+            feminine = (stem + "a", stem + "as") if word.endswith(("o", "os")) else ()
+            out.update(dict.fromkeys((word, word + "s", *feminine), row[0]))
+    return out
+
+
+_SPELLED = _number_words()
+
+
+def _is_numeral(word: str) -> bool:
+    """Whether a word is a number written in LETTERS."""
+    return word in _SPELLED or bool(_ROMAN.fullmatch(word))
+
 
 def _visible(text: Any) -> str:
     """Text as :func:`search_name` reads it: compatibility letters, no accent, nothing invisible, and an
@@ -770,10 +813,11 @@ def _emoji(text: Any) -> "frozenset[str]":
 
 
 def _marks(words: "list[str]", letters: int) -> "tuple[str, ...]":
-    """The words that TELL two labels apart, in order: a number, and a word of at most ``letters``
-    letters. «Class 2» and «Class 3», «Team A» and «Team B» are two things, however alike the rest
-    is. «de» and its like join words and tell nothing; alone, «a» may be the name of a team."""
-    return tuple(w for w in words if _NUMBER.fullmatch(w)
+    """The words that TELL two labels apart, in order: a number, in digits or in letters, and a word of at
+    most ``letters`` letters. «Class 2» and «Class 3», «Team A» and «Team B» are two things, however
+    alike the rest is. «de» and its like join words and tell nothing; alone, «a» may be the name of a
+    team."""
+    return tuple(w for w in words if _NUMBER.fullmatch(w) or _is_numeral(w)
                  or len(_NOT_ALNUM.sub("", w)) <= letters and (len(w) == 1 or w not in _PARTICLES))
 
 
@@ -861,12 +905,18 @@ class _Name:
     def is_another(self, theirs: "tuple[str, ...]", letters: int) -> bool:
         """Whether what was asked is a DIFFERENT thing than this one, however alike. ``theirs`` are its
         marks, and one is a number this name has not, or each side has a short word (of at most
-        ``letters``) the other has not. More marks than this name has words is another thing too."""
+        ``letters``) the other has not. So are two numbers in letters that are not the same one: «Sixty» for
+        «Sixty Six», «LVII» for «LVIII»; «first» and «one» are the same. More marks than this name has words
+        is another thing too."""
         if not theirs or len(theirs) > len(self.bare):
             return bool(theirs)
-        mine, asked = Counter(_marks(self.bare, letters)), Counter(theirs)
+        mine, asked = (Counter(_SPELLED.get(w, w) for w in marks)
+                       for marks in (_marks(self.bare, letters), theirs))
         extra = asked - mine
-        return any(_NUMBER.fullmatch(w) for w in extra) or bool(extra and mine - asked)
+        if any(_NUMBER.fullmatch(w) for w in extra) or (extra and mine - asked):
+            return True
+        numbers = [{w: n for w, n in marks.items() if _is_numeral(w)} for marks in (mine, asked)]
+        return all(numbers) and numbers[0] != numbers[1]
 
 
 class _Listed:
@@ -973,7 +1023,7 @@ def _readings(words: "list[str]", kinds: "frozenset[str]", used: "frozenset[str]
             rest = rest[1:]
         while rest and _joins(rest[-1]):
             rest = rest[:-1]
-        only_marks = len(_marks(rest, 2)) == len(rest)
+        only_marks = all(_NUMBER.fullmatch(w) or w in _SPELLED or len(w) < 3 for w in rest)
         if only_marks and (not rest or used & (frozenset(words) - frozenset(rest))):
             break
         out.append(rest)

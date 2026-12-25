@@ -33,7 +33,7 @@ from uuid import UUID, uuid4
 import psycopg
 from psycopg.rows import dict_row
 
-from cogno_engram import lexical, write_loss
+from cogno_engram import lexical, retrieval, write_loss
 from cogno_engram.documents import (
     CLAIM_EXPIRED,
     CLAIM_MISSING,
@@ -91,6 +91,7 @@ from cogno_engram.documents import (
     text_window,
 )
 from cogno_engram.chunking import chunk_text
+from cogno_engram.retrieval import Hit, Scored
 from cogno_engram.trace_policy import TRACE_REVISION_WINDOW_S
 from cogno_engram.folding import FOLD_FUNCTION_SQL, fold_label, has_diacritics, squeeze_label
 from cogno_engram.types import (
@@ -174,6 +175,18 @@ def _require_session(session_id: str) -> str:
 def _vec(v: Optional[list[float]]) -> Optional[str]:
     """Render an embedding as a pgvector literal, e.g. ``[0.1,0.2]``."""
     return None if v is None else "[" + ",".join(repr(float(x)) for x in v) + "]"
+
+
+def _memory(r: dict) -> MemoryRecord:
+    return MemoryRecord(scope=r["scope"], category=r["category"], content=r["content"],
+                        confidence=r["confidence"], feedback_score=r["feedback_score"],
+                        first_heard_by=r["first_heard_by"],
+                        created_at=r["created_at"], id=str(r["id"]))
+
+
+def _nearest_node(r: dict) -> GraphNode:
+    return GraphNode(scope=r["scope"], label=r["label"], node_type=r["node_type"],
+                     attributes=r["attributes"], id=r["id"])
 
 
 def _mask_pii(text: str) -> str:
@@ -1716,6 +1729,29 @@ class PostgresStore(_PgBase):
                             limit: int = 50,
                             weights: Optional[HybridWeights] = None,
                             min_score: Optional[float] = None) -> list[MemoryRecord]:
+        return [_memory(r) for r in await self._memory_rows(scope, query, limit, weights, min_score)]
+
+    async def load_memories_scored(self, scope: str, *, query: Optional[RetrievalQuery] = None,
+                                   limit: int = 50,
+                                   weights: Optional[HybridWeights] = None,
+                                   min_score: Optional[float] = None,
+                                   ) -> list[Scored[MemoryRecord]]:
+        """``load_memories`` with what was measured beside each memory. The statement is the same one
+        with the two signals added to what it selects: the rows, their order and the limit are decided
+        by the same text."""
+        rows = await self._memory_rows(scope, query, limit, weights, min_score, scored=True)
+        out = []
+        for place, r in enumerate(rows, start=1):
+            m = _memory(r)
+            out.append(Scored(m, retrieval.memory_hit(
+                m, position=place, question=query.text if query else "",
+                lexical_score=r.get("lexical_score"), vector_score=r.get("vector_score"),
+                score=r.get("score"), weights=weights)))
+        return out
+
+    async def _memory_rows(self, scope: str, query: Optional[RetrievalQuery], limit: int,
+                           weights: Optional[HybridWeights], min_score: Optional[float], *,
+                           scored: bool = False) -> list[dict]:
         _require_scope(scope)
         w = weights or HybridWeights()
         where = "WHERE scope = %s"
@@ -1728,30 +1764,41 @@ class PostgresStore(_PgBase):
         q_emb = query.embedding if query else None
         q_txt = query.text if (query and query.text and query.text.strip()) else None
         tsq = f"plainto_tsquery('{self._ts}', %s)"
+        # What `scored` adds to the SELECT list, and the parameters of it. NULL when the question has
+        # no word the dictionary keeps: `ts_rank_cd` says 0 then, and nothing was looked for.
+        more = ""
+        seen: list = []
+        if scored and q_emb is not None:
+            more += ", (1.0 - (embedding <=> %s::vector)) AS vector_score"
+            seen.append(_vec(q_emb))
+        if scored and q_txt is not None:
+            more += f", CASE WHEN numnode({tsq}) > 0 THEN ts_rank_cd(tsv, {tsq}) END AS lexical_score"
+            seen += [q_txt, q_txt]
 
         if (q_emb is not None or q_txt is not None) and (
                 min_score is not None or (self.memory_any_term and q_txt is not None)):
             sql, full = self._scored_memories_sql(
-                scope, query.categories if query else None, q_emb, q_txt, w, min_score, limit)
+                scope, query.categories if query else None, q_emb, q_txt, w, min_score, limit,
+                scored=scored)
         elif q_emb is not None and q_txt is not None:
             sql = (
                 f"SELECT id, scope, category, content, confidence, feedback_score, first_heard_by, created_at, "
                 f"  ({w.vector} * (1.0 - (embedding <=> %s::vector)) "
                 f"   + {w.lexical} * ts_rank_cd(tsv, {tsq}) "
-                f"   + COALESCE(feedback_score, 0) * {w.feedback}) AS score "
+                f"   + COALESCE(feedback_score, 0) * {w.feedback}) AS score{more} "
                 f"FROM memories {where} AND embedding IS NOT NULL "
                 f"ORDER BY score DESC LIMIT %s")
-            full = [_vec(q_emb), q_txt] + params + [limit]
+            full = [_vec(q_emb), q_txt] + seen + params + [limit]
         elif q_emb is not None:
-            sql = (f"SELECT id, scope, category, content, confidence, feedback_score, first_heard_by, created_at "
-                   f"FROM memories {where} AND embedding IS NOT NULL "
+            sql = (f"SELECT id, scope, category, content, confidence, feedback_score, first_heard_by, "
+                   f"created_at{more} FROM memories {where} AND embedding IS NOT NULL "
                    f"ORDER BY (embedding <=> %s::vector) - COALESCE(feedback_score,0)*0.1 ASC LIMIT %s")
-            full = params + [_vec(q_emb), limit]
+            full = seen + params + [_vec(q_emb), limit]
         elif q_txt is not None:
-            sql = (f"SELECT id, scope, category, content, confidence, feedback_score, first_heard_by, created_at "
-                   f"FROM memories {where} AND tsv @@ {tsq} "
+            sql = (f"SELECT id, scope, category, content, confidence, feedback_score, first_heard_by, "
+                   f"created_at{more} FROM memories {where} AND tsv @@ {tsq} "
                    f"ORDER BY ts_rank_cd(tsv, {tsq}) DESC LIMIT %s")
-            full = params + [q_txt, q_txt, limit]
+            full = seen + params + [q_txt, q_txt, limit]
         else:
             sql = (f"SELECT id, scope, category, content, confidence, feedback_score, first_heard_by, created_at "
                    f"FROM memories {where} ORDER BY created_at DESC LIMIT %s")
@@ -1759,16 +1806,12 @@ class PostgresStore(_PgBase):
 
         async with self._conn() as conn:
             cur = await conn.execute(sql, full)
-            rows = await cur.fetchall()
-        return [MemoryRecord(scope=r["scope"], category=r["category"], content=r["content"],
-                             confidence=r["confidence"], feedback_score=r["feedback_score"],
-                             first_heard_by=r["first_heard_by"],
-                             created_at=r["created_at"], id=str(r["id"])) for r in rows]
+            return await cur.fetchall()
 
     def _scored_memories_sql(self, scope: str, categories: "Optional[list[str]]",
                              q_emb: "Optional[list[float]]", q_txt: Optional[str],
-                             w: HybridWeights, min_score: Optional[float],
-                             limit: int) -> "tuple[str, dict]":
+                             w: HybridWeights, min_score: Optional[float], limit: int, *,
+                             scored: bool = False) -> "tuple[str, dict]":
         """``load_memories`` when it needs each row's score: any-term search, or a ``min_score``.
 
         Apart from the historical statements so that those stay as they were, byte for byte."""
@@ -1777,12 +1820,13 @@ class PostgresStore(_PgBase):
                         "wf": float(w.feedback), "limit": limit}
         where, joins, terms_cte = "m.scope = %(scope)s", "", ""
         vector = lexical_score = "0.0"
+        near = words = "NULL"                 # what `scored` selects: NULL is "not measured"
         if categories:
             where += " AND m.category = ANY(%(categories)s)"
             params["categories"] = categories
         if q_emb is not None:
             params["embedding"] = _vec(q_emb)
-            vector = "(1.0 - (m.embedding <=> %(embedding)s::vector))"
+            near = vector = "(1.0 - (m.embedding <=> %(embedding)s::vector))"
             where += " AND m.embedding IS NOT NULL"
         if any_term:
             # One array of lexemes per word and dictionary, matched against the same dictionary's
@@ -1803,12 +1847,14 @@ class PostgresStore(_PgBase):
                      f" CROSS JOIN LATERAL (SELECT COALESCE(count(*) FILTER (WHERE {hit})::float8"
                      f" / NULLIF(count(*), 0), 0) AS coverage FROM terms t) c")
             lexical_score = "c.coverage"
+            words = "CASE WHEN EXISTS (SELECT 1 FROM terms) THEN c.coverage END"
             if q_emb is None:
                 where += " AND c.coverage > 0"
         elif q_txt is not None:
             params["text"] = q_txt
             tsq = f"plainto_tsquery('{self._ts}', %(text)s)"
             lexical_score = f"ts_rank_cd(m.tsv, {tsq})"
+            words = f"CASE WHEN numnode({tsq}) > 0 THEN {lexical_score} END"
             if q_emb is None:
                 where += f" AND m.tsv @@ {tsq}"
         score = (f"(%(wv)s * {vector} + %(wl)s * {lexical_score} "
@@ -1819,13 +1865,15 @@ class PostgresStore(_PgBase):
             rank = lexical_score
         elif q_txt is None:
             rank = f"({vector} + COALESCE(m.feedback_score, 0) * 0.1)"
+        more = f", {near} AS vector_score, {words} AS lexical_score" if scored else ""
         floor = ""
         if min_score is not None:
             floor = " WHERE s.score >= %(min_score)s"
             params["min_score"] = float(min_score)
         return (f"{terms_cte}SELECT * FROM (SELECT m.id, m.scope, m.category, m.content, "
                 f"m.confidence, m.feedback_score, m.first_heard_by, m.created_at, "
-                f"{rank} AS rank, {score} AS score FROM memories m{joins} WHERE {where}) s{floor} "
+                f"{rank} AS rank, {score} AS score{more} "
+                f"FROM memories m{joins} WHERE {where}) s{floor} "
                 f"ORDER BY s.rank DESC, s.created_at DESC, s.id LIMIT %(limit)s"), params
 
     async def scan_memories(self, scope: str, *, after_id: "Optional[str]" = None,
@@ -1844,10 +1892,7 @@ class PostgresStore(_PgBase):
         async with self._conn() as conn:
             cur = await conn.execute(sql, params)
             rows = await cur.fetchall()
-        return [MemoryRecord(scope=r["scope"], category=r["category"], content=r["content"],
-                             confidence=r["confidence"], feedback_score=r["feedback_score"],
-                             first_heard_by=r["first_heard_by"],
-                             created_at=r["created_at"], id=str(r["id"])) for r in rows]
+        return [_memory(r) for r in rows]
 
     async def adjust_feedback_score(self, scope: str, query_text: str, delta: float,
                                     *, limit: int = 10) -> int:
@@ -2221,6 +2266,21 @@ class PostgresKnowledgeGraph(_PgBase):
         not fewer, zero — although it holds hundreds. Iterative scan keeps reading the index, in
         exact distance order, until ``limit`` rows pass the conditions or
         :data:`HNSW_MAX_SCAN_TUPLES` index tuples were read."""
+        return [_nearest_node(r) for r in await self._nearest_rows(
+            scope, embedding, audience, limit, related_only)]
+
+    async def find_nodes_scored(self, scope: str, embedding: list[float],
+                                *, audience: str, limit: int = 5,
+                                related_only: bool = False) -> list[Scored[GraphNode]]:
+        """``find_nodes_by_embedding`` with how near each node was: the same statement, which also
+        selects the similarity."""
+        rows = await self._nearest_rows(scope, embedding, audience, limit, related_only, scored=True)
+        return [Scored(_nearest_node(r), Hit(
+            id=str(r["id"]), source=retrieval.SOURCE_GRAPH, vector=r["vector_score"],
+            positions=(place,), score=r["vector_score"])) for place, r in enumerate(rows, start=1)]
+
+    async def _nearest_rows(self, scope: str, embedding: list[float], audience: str, limit: int,
+                            related_only: bool, *, scored: bool = False) -> list[dict]:
         _require_scope(scope)
         # The EXISTS is the whole feature: a caller that will WALK from these nodes wants
         # candidates that can be walked from. An isolated node is a legitimate row — the node
@@ -2236,20 +2296,20 @@ class PostgresKnowledgeGraph(_PgBase):
         related = (" AND EXISTS (SELECT 1 FROM knowledge_edges e "
                    "WHERE (e.source_id = n.id OR e.target_id = n.id) "
                    f"AND e.status = '{EDGE_ACCEPTED}')") if related_only else ""
+        more = ", (1.0 - (n.embedding <=> %s::vector)) AS vector_score" if scored else ""
         async with self._conn() as conn:
             # ONE transaction, so the `set_config(..., true)` (SET LOCAL) lives exactly as long
             # as this query — on a pooled connection the next borrower never inherits it.
             async with conn.transaction():
                 await conn.execute(HNSW_ITERATIVE_SCAN, (str(HNSW_MAX_SCAN_TUPLES),))
                 cur = await conn.execute(
-                    "SELECT n.id, n.scope, n.label, n.node_type, n.attributes "
+                    f"SELECT n.id, n.scope, n.label, n.node_type, n.attributes{more} "
                     "FROM knowledge_nodes n WHERE n.scope = %s AND n.embedding IS NOT NULL "
                     f"AND {_NODE_VISIBLE}{related} "
                     "ORDER BY n.embedding <=> %s::vector LIMIT %s",
-                    (scope, audience, audience, audience, _vec(embedding), limit))
-                rows = await cur.fetchall()
-        return [GraphNode(scope=r["scope"], label=r["label"], node_type=r["node_type"],
-                          attributes=r["attributes"], id=r["id"]) for r in rows]
+                    (*([_vec(embedding)] if scored else ()),
+                     scope, audience, audience, audience, _vec(embedding), limit))
+                return await cur.fetchall()
 
     async def walk(self, scope: str, start_label: str, *, audience: str,
                    max_depth: int = 2) -> list[GraphEdge]:

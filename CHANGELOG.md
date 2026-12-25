@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased — one path for a search over text, with its scores
+## Unreleased — a search returns its scores
 
-A new pure module. No existing function changes.
+No existing function changes what it returns or in which order, and the statements Postgres receives
+for them are byte for byte the ones before. No schema change and nothing to migrate; the embedding
+model and the stored vectors are not touched.
 
 ### Added
 
@@ -13,8 +15,14 @@ A new pure module. No existing function changes.
   cut. `search` is the whole of it over items the caller holds. Every result is a `Hit` with its
   numbers, `None` where nothing was measured. A score is not a probability: the README says what would
   be needed to turn one into that.
+- **`load_memories_scored`** and **`find_nodes_scored`**, on both adapters: the rows of `load_memories`
+  and `find_nodes_by_embedding`, in the same order, each with its `Hit`. They are capabilities of their
+  own (`SupportsScoredSearch`, `SupportsScoredNodes`), so a store that does not have them still
+  satisfies `MemoryStore` and `KnowledgeGraph`.
 - **`retrieval.search_record`**: one search as JSON for the caller's trace. Numbers, closed words and
   digests; no question, no text, no name, no raw id. Never for a log.
+- **`rerank_scores`**: the numbers `rerank` orders by. `rerank` also takes a `None` among its
+  `base_scores`, which falls back to the place.
 
 ## Unreleased — the mechanics around a store: grouping, names, durability, probes and upkeep
 

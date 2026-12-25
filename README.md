@@ -374,18 +374,25 @@ candidates = await store.load_memories("acme/phone1", query=q, limit=20)
 top = rerank(candidates, query_text=q.text, top_k=5)   # sim + recency-decay + category boost
 ```
 
+`sim` is the memory's place in the list unless you pass `base_scores`; a store that returns its scores (next section) has them. `rerank_scores(...)` answers the numbers `rerank` orders by.
+
 Pass 1 is pure (`sim·0.60 + recency·0.25 + category·0.15`, half-life and boosts configurable via `RerankConfig`). Pass 2 is an optional **host-injected** cross-encoder callable `(query, [content]) -> [score]` — so cogno-engram ships no heavy ML dependency.
 
 ## Every result with its scores — `cogno_engram.retrieval`
 
-A `Hit` is one result and what a search measured about it.
+`load_memories` and `find_nodes_by_embedding` answer rows. `load_memories_scored` and
+`find_nodes_scored` answer the same rows in the same order, each with a `Hit`: what the search
+measured about it.
 
 ```python
 from cogno_engram import retrieval
 
-hits = retrieval.search([retrieval.Item("1", "a copper lute", vector)], question="copper lutes",
-                        embedding=question_vector)
+asked = [await store.load_memories_scored(scope, query=q, limit=10) for q in (as_written, rewritten)]
+rows = {found.hit.key: found.row for one in asked for found in one}
+
+hits = retrieval.fuse([[found.hit for found in one] for one in asked], method="position")
 decision = retrieval.decide(hits, floor=my_floor, limit=5)          # answered | partial | nothing
+memories = [rows[hit.key] for hit in decision.shown]
 ```
 
 | Field of a `Hit` | What it is | Compare it with |
@@ -397,8 +404,9 @@ decision = retrieval.decide(hits, floor=my_floor, limit=5)          # answered |
 | `positions` | its place in each list it was fused from | nothing: a place only orders |
 | `rerank`, `feedback` | what a reranker gave it, what likes added up to | the same reranker |
 
-**`None` is "not measured", never 0.0.** A memory with no vector has `vector=None`, and a result
-found with no question has no score at all.
+**`None` is "not measured", never 0.0.** A memory with no vector has `vector=None`, and a listing by
+date has no score at all. The order is the store's own: with only words, or only a vector, Postgres
+orders by that signal, so `score` may not descend.
 
 **One path.** `fuse` puts lists together: two engines, two wordings of the question, two languages.
 `"weights"` orders by the score and `"position"` by the places (reciprocal rank fusion); **the score is

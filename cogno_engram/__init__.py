@@ -9,12 +9,14 @@ from cogno_engram.adapters.in_memory import (
 )
 from cogno_engram.graph_context import format_graph_context, ingest_entities
 from cogno_engram.knowledge_index import EngramIndex, ingest_catalog
-from cogno_engram.reranker import RerankConfig, recency_score, rerank
+from cogno_engram.reranker import RerankConfig, recency_score, rerank, rerank_scores
 from cogno_engram.ports import (
     ConversationBuffer,
     DocumentStore,
     KnowledgeGraph,
     MemoryStore,
+    SupportsScoredNodes,
+    SupportsScoredSearch,
     SupportsVectorSearch,
 )
 from cogno_engram.documents import (
@@ -88,7 +90,7 @@ __all__ = [
     "__version__",
     # ports
     "MemoryStore", "SupportsVectorSearch", "ConversationBuffer", "KnowledgeGraph",
-    "DocumentStore",
+    "DocumentStore", "SupportsScoredSearch", "SupportsScoredNodes",
     # documents (see cogno_engram.documents / .chunking / .ingest)
     "documents", "chunking", "ingest", "ingest_document", "documents_probe", "IngestOutcome",
     "KbDocument", "KbVersion", "KbChunk", "KbHit", "KbSearchResult", "KbTombstone",
@@ -105,7 +107,7 @@ __all__ = [
     # reference adapters
     "InMemoryStore", "InMemoryBuffer", "InMemoryGraph", "InMemoryDocumentStore",
     # consolidation + maintenance + reranking + graph helpers
-    "hypnos", "maintenance", "rerank", "RerankConfig", "recency_score",
+    "hypnos", "maintenance", "rerank", "rerank_scores", "RerankConfig", "recency_score",
     "ingest_entities", "format_graph_context",
     # optional semantic KnowledgeIndex over a MemoryStore (see knowledge_index.py)
     "EngramIndex", "ingest_catalog",

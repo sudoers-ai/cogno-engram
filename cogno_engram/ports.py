@@ -37,6 +37,7 @@ from cogno_engram.documents import (
     KbVersion,
     KbVersionText,
 )
+from cogno_engram.retrieval import Scored
 
 from cogno_engram.types import (
     GraphEdge,
@@ -177,6 +178,35 @@ class SupportsVectorSearch(Protocol):
     breaking.
     """
     def supports_vector(self) -> bool: ...
+
+
+@runtime_checkable
+class SupportsScoredSearch(Protocol):
+    """Optional capability — a MemoryStore that returns what it measured beside each memory (see
+    ``cogno_engram.retrieval``).
+
+    Not part of ``MemoryStore``, so a store written before it still satisfies that port.
+    """
+
+    # The memories ``load_memories`` returns for the same arguments, in the same order, each with its
+    # ``Hit``. The order is the store's own; ``score`` is the fused score ``min_score`` compares, which
+    # on a query with one signal is not always what the store orders by. ``None`` on a listing with no
+    # query: it is chronological.
+    async def load_memories_scored(self, scope: str, *, query: Optional[RetrievalQuery] = None,
+                                   limit: int = 50,
+                                   weights: Optional[HybridWeights] = None,
+                                   min_score: Optional[float] = None,
+                                   ) -> list[Scored[MemoryRecord]]: ...
+
+
+@runtime_checkable
+class SupportsScoredNodes(Protocol):
+    """Optional capability — a KnowledgeGraph that returns how near each node was."""
+
+    # The nodes ``find_nodes_by_embedding`` returns for the same arguments, in the same order.
+    async def find_nodes_scored(self, scope: str, embedding: list[float],
+                                *, audience: str, limit: int = 5,
+                                related_only: bool = False) -> list[Scored[GraphNode]]: ...
 
 
 @runtime_checkable

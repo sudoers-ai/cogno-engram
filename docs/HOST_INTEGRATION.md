@@ -59,6 +59,33 @@ configured language or in English, instead of on all of them; `load_memories(...
 drops weak matches. Both are off by default. Check `getattr(PostgresStore, "memory_any_term", None)
 is not None` before passing the option to an older version.
 
+**With the scores, and a record of the search.** `load_memories_scored` returns the same memories in the
+same order, each with what was measured about it (`cogno_engram.retrieval.Hit`):
+
+```python
+from cogno_engram import retrieval
+
+started = time.monotonic()
+asked = []
+for query in queries:                                           # one per wording, or per language
+    found = await store.load_memories_scored(scope, query=query, limit=10)
+    asked.append([s for s in found if may_be_shown(s.row)])     # host: filter BEFORE deciding
+rows = {s.hit.key: s.row for one in asked for s in one}
+decision = retrieval.decide(retrieval.fuse([[s.hit for s in one] for one in asked]),
+                            floor=my_floor, limit=5)
+memories = [rows[hit.key] for hit in decision.shown]
+trace["searches"].append(retrieval.search_record(
+    decision, tool="recall", tools=MY_TOOLS, scope=scope, session_id=session_id,
+    fusion="weights", variants=len(queries), langs=["pt", "en"],
+    ms=int((time.monotonic() - started) * 1000)))
+```
+
+The host owns the floor and its calibration (a floor is a number measured on YOUR weights and embedding
+model; a score is not a probability), the closed set of tool names, and what is filtered out before
+`decide`. A source that raised is not a source that found nothing: do not decide without it as if it had
+answered. The record goes in the trace and never in a log. Check
+`isinstance(store, SupportsScoredSearch)` before calling an adapter of your own.
+
 ## Persist + Tier-1 (every turn)
 
 ```python

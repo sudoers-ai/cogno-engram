@@ -3,7 +3,9 @@ cogno_engram.reranker — two-pass reranking for retrieved memories.
 
 Ported from the parent's ``reranker.py``. Composable: the host fetches
 candidates via ``MemoryStore.load_memories`` (already relevance-ordered) and
-passes them here to refine the ordering before injecting the top-k.
+passes them here to refine the ordering before injecting the top-k. A store that
+returns its scores (``load_memories_scored``) hands them over as ``base_scores``,
+and ``rerank_scores`` answers the numbers, for ``retrieval.apply_rerank``.
 
   Pass 1 (always, pure): ``score = sim·w_sim + recency·w_recency + category·w_cat``
       - sim       — base relevance (explicit ``base_scores`` if the caller has
@@ -71,6 +73,26 @@ def recency_score(created_at: Optional[datetime], now: Optional[datetime] = None
     return math.exp(-math.log(2) / half_life_days * age_days)
 
 
+def rerank_scores(
+    memories: Sequence[MemoryRecord],
+    *,
+    now: Optional[datetime] = None,
+    config: Optional[RerankConfig] = None,
+    base_scores: Optional[Sequence[Optional[float]]] = None,
+) -> list[float]:
+    """The Pass-1 score of each of ``memories``, in the order given: what :func:`rerank` orders by.
+    A base score that is missing or ``None`` falls back to the position heuristic."""
+    cfg = config or RerankConfig()
+    out = []
+    for idx, mem in enumerate(memories):
+        base = base_scores[idx] if base_scores is not None and idx < len(base_scores) else None
+        sim = float(base) if base is not None else max(0.0, 1.0 - idx * 0.05)
+        rec = recency_score(mem.created_at, now, half_life_days=cfg.half_life_days)
+        cat = cfg.category_boost.get(mem.category.lower(), cfg.default_boost)
+        out.append(sim * cfg.w_sim + rec * cfg.w_recency + cat * cfg.w_category)
+    return out
+
+
 def rerank(
     memories: list[MemoryRecord],
     *,
@@ -78,7 +100,7 @@ def rerank(
     top_k: int = 5,
     now: Optional[datetime] = None,
     config: Optional[RerankConfig] = None,
-    base_scores: Optional[Sequence[float]] = None,
+    base_scores: Optional[Sequence[Optional[float]]] = None,
     cross_encoder: Optional[CrossEncoder] = None,
 ) -> list[MemoryRecord]:
     """Two-pass rerank ``memories`` (already relevance-ordered) → top-k.
@@ -89,18 +111,8 @@ def rerank(
     """
     if not memories:
         return []
-    cfg = config or RerankConfig()
-
-    scored: list[tuple[float, int, MemoryRecord]] = []
-    for idx, mem in enumerate(memories):
-        if base_scores is not None and idx < len(base_scores):
-            sim = float(base_scores[idx])
-        else:
-            sim = max(0.0, 1.0 - idx * 0.05)
-        rec = recency_score(mem.created_at, now, half_life_days=cfg.half_life_days)
-        cat = cfg.category_boost.get(mem.category.lower(), cfg.default_boost)
-        score = sim * cfg.w_sim + rec * cfg.w_recency + cat * cfg.w_category
-        scored.append((score, idx, mem))
+    pass1_scores = rerank_scores(memories, now=now, config=config, base_scores=base_scores)
+    scored = [(score, idx, mem) for idx, (score, mem) in enumerate(zip(pass1_scores, memories))]
 
     # Descending by score; ties broken toward the earlier (more relevant) position.
     scored.sort(key=lambda t: (t[0], -t[1]), reverse=True)

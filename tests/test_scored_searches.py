@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import math
 import random
 import re
 from contextlib import asynccontextmanager
@@ -21,10 +22,11 @@ from cogno_engram import (
     RerankConfig,
     SupportsScoredNodes,
     SupportsScoredSearch,
+    lexical,
     rerank,
     rerank_scores,
 )
-from cogno_engram.retrieval import Hit, apply_rerank, decide, fuse
+from cogno_engram.retrieval import Hit, Item, apply_rerank, decide, fuse, measure
 from cogno_engram.types import (
     AUDIENCE_STAFF,
     GraphEdge,
@@ -185,6 +187,46 @@ def test_with_no_score_the_place_is_the_base_and_it_ends_at_zero():
     assert rerank_scores(rows[:1], now=NOW) == pytest.approx([0.6 + 0.25 + 0.15 * 0.95])
 
 
+def test_what_was_not_measured_has_no_rerank_number_and_goes_last():
+    """The place in the list is not a measurement: it would put the third one first."""
+    rows = [MemoryRecord(SCOPE, "fact", c, id=c, created_at=NOW) for c in ("near", "far", "unmeasured")]
+    scores = rerank_scores(rows, now=NOW, base_scores=[0.6, 0.36, None])
+    assert scores == [pytest.approx(0.6 * 0.6 + 0.3925), pytest.approx(0.6 * 0.36 + 0.3925), None]
+    for order in ([0, 1, 2], [2, 0, 1], [0, 2, 1]):
+        base = [(0.6, 0.36, None)[n] for n in order]
+        found = rerank([rows[n] for n in order], now=NOW, base_scores=base)
+        assert [m.id for m in found] == ["near", "far", "unmeasured"]
+    # a list that says of one entry that it was not measured says nothing of the ones it leaves out
+    assert rerank_scores(rows, now=NOW, base_scores=[0.6, None])[1:] == [None, None]
+    # and one that is only shorter leaves the rest to their place, as before there were scores
+    assert rerank_scores(rows, now=NOW, base_scores=[0.6, 0.36])[2] == rerank_scores(rows, now=NOW)[2]
+
+
+def test_nothing_unmeasured_ever_outranks_what_was_measured():
+    rng = random.Random(11)
+    absent = (None, math.nan, math.inf, -math.inf)
+    mixed = 0
+    for _ in range(2000):
+        base = [rng.choice((rng.random(), rng.uniform(-1, 1), 0.0, *absent)) for _ in range(rng.randint(1, 12))]
+        rows = [MemoryRecord(SCOPE, rng.choice(("fact", "preference", "sentiment", "x")), "c", id=str(n),
+                             created_at=rng.choice((None, NOW - timedelta(days=rng.randint(0, 40)))))
+                for n in range(len(base))]
+        scores = rerank_scores(rows, now=NOW, base_scores=base)
+        found = [int(m.id) for m in rerank(rows, now=NOW, base_scores=base, top_k=len(rows))]
+        measured = {n for n, b in enumerate(base) if b is not None and math.isfinite(b)}
+        if not measured:                            # nothing to compare with: the place, as with no scores
+            assert scores == rerank_scores(rows, now=NOW)
+            assert found == [int(m.id) for m in rerank(rows, now=NOW, top_k=len(rows))]
+            continue
+        mixed += len(measured) < len(base)
+        assert {n for n, score in enumerate(scores) if score is not None} == measured
+        assert set(found[:len(measured)]) == measured
+        assert found[len(measured):] == [n for n in range(len(base)) if n not in measured]
+        hits = [Hit(id=m.id, source="memory", score=b) for m, b in zip(rows, base)]
+        assert [int(h.id) for h in apply_rerank(hits, scores)] == found
+    assert mixed > 1000
+
+
 async def test_a_scored_search_needs_a_scope():
     with pytest.raises(ValueError):
         await InMemoryStore().load_memories_scored(" ")
@@ -316,6 +358,56 @@ async def test_a_row_of_the_database_becomes_a_hit(monkeypatch):
         "5e1f", 0.25, 0.5, 0.77, 0.5, 2.0)
     assert (second.lexical, second.score, second.positions) == (None, pytest.approx(0.4), (2,))
     assert (third.vector, third.score) == (None, None)
+
+
+@pytest.mark.parametrize("weights", [None, HybridWeights(0.2, 0.7, 0.1)], ids=["default", "own"])
+@pytest.mark.parametrize("vector", [[0.0, 0.0], [math.nan, 1.0]], ids=["zeros", "nan"])
+async def test_a_vector_that_measures_nothing_leaves_the_words_to_score_in_both_stores(
+        monkeypatch, vector, weights):
+    """The database answers NaN for a vector of zeros, and for the whole sum it is in. The words were
+    measured, and a floor must not cut in one store what it shows in the other."""
+    row = {"id": "m0", "scope": SCOPE, "category": "fact", "content": "keeps a copper lute",
+           "confidence": 1.0, "feedback_score": 1.0, "first_heard_by": "", "created_at": NOW}
+    database, _ = _postgres(monkeypatch, "PostgresStore", [
+        {**row, "vector_score": math.nan, "lexical_score": 1.0, "score": math.nan}])
+    memory = await _store(("keeps a copper lute", vector, 1.0))
+    query = RetrievalQuery(text="copper lute", embedding=VEC)
+    w = weights or HybridWeights()
+    for store in (memory, database):
+        (found,) = await store.load_memories_scored(SCOPE, query=query, weights=weights)
+        assert found.hit == Hit(id="m0", source="memory", lexical=1.0, coverage=1.0, positions=(1,),
+                                score=w.lexical + w.feedback, feedback=1.0)
+        assert decide([found.hit], floor=0.4).shown == (found.hit,)
+
+
+@pytest.mark.parametrize("any_term", [False, True])
+async def test_the_question_is_read_once_however_many_rows_there_are(monkeypatch, any_term):
+    """A long question over many rows holds the event loop for as long as it takes to read it again
+    for each of them."""
+    question, read = "copper lute of Verdania", []
+    row = {"id": "5e1f", "scope": SCOPE, "category": "fact", "content": "a copper gate",
+           "confidence": 1.0, "feedback_score": 0.0, "first_heard_by": "", "created_at": NOW,
+           "vector_score": 0.5, "lexical_score": 0.5, "score": 0.5}
+    for name in ("tokens", "words"):
+        def counted(text, name=name, real=getattr(lexical, name)):
+            read.append((name, text))
+            return real(text)
+        monkeypatch.setattr(lexical, name, counted)
+    query, times = RetrievalQuery(text=question, embedding=VEC), []
+    for rows in (1, 50):
+        memory = await _store(*[(f"a copper gate {n}", VEC, 0.0) for n in range(rows)],
+                              memory_any_term=any_term)
+        database, _ = _postgres(monkeypatch, "PostgresStore", [row] * rows, memory_any_term=any_term)
+        for store in (memory, database):
+            read.clear()
+            assert len(await store.load_memories_scored(SCOPE, query=query)) == rows
+            assert read.count(("tokens", question)) == 1
+            times.append(read.count(("words", question)))
+        read.clear()
+        assert len(measure([Item(id=str(n), text="a copper gate") for n in range(rows)],
+                           question=question)) == rows
+        assert read.count(("tokens", question)) == 1
+    assert times[:2] == times[2:]                       # nor does the any-term reading grow with them
 
 
 async def test_the_node_statement_is_the_plain_one_that_also_selects_the_similarity(monkeypatch):

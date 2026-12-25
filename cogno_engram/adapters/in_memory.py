@@ -449,6 +449,7 @@ class InMemoryStore:
         found = self._found(scope, query, limit, weights, min_score)
         text = (query.text if query is not None else "") or ""
         asked = lexical.query_terms(text) if self.memory_any_term else text.split()
+        content_words = lexical.terms(text)
         out = []
         for place, (score, m) in enumerate(found, start=1):
             words = None                     # no word to look for: not measured, which is not 0
@@ -456,8 +457,9 @@ class InMemoryStore:
                 words = _term_coverage(asked, m.content) if self.memory_any_term \
                     else _lexical(text, m.content)
             out.append(Scored(m, retrieval.memory_hit(
-                m, position=place, question=text, lexical_score=words, score=score,
-                vector_score=retrieval.cosine(query.embedding if query else None, m.embedding))))
+                m, position=place, question=content_words, lexical_score=words, score=score,
+                vector_score=retrieval.cosine(query.embedding if query else None, m.embedding),
+                weights=weights)))
         return out
 
     def _found(self, scope: str, query: Optional[RetrievalQuery], limit: int,

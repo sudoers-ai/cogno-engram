@@ -33,7 +33,7 @@ import math
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Generic, Optional, TypeVar
+from typing import Any, Generic, Optional, TypeVar, Union
 
 from cogno_engram import lexical
 from cogno_engram.types import HybridWeights, MemoryRecord
@@ -161,11 +161,12 @@ class Scored(Generic[T]):
 
 # ── the measurements ─────────────────────────────────────────────────────────────────
 
-def coverage(question: str, text: str) -> Optional[float]:
+def coverage(question: Union[str, frozenset], text: str) -> Optional[float]:
     """The share of the question's content words that ``text`` carries: ``lexical.relevance`` over
     ``lexical.terms``, the tokenizer and the scale of ``lexical.RELEVANCE_FLOOR``. ``None`` when the
-    question has no content word: there is nothing to have a share of."""
-    asked = lexical.terms(question)
+    question has no content word: there is nothing to have a share of. Whoever asks it about many texts
+    passes ``lexical.terms(question)``, so that the question is read once and not once per text."""
+    asked = question if isinstance(question, frozenset) else lexical.terms(question)
     return lexical.relevance(lexical.terms(text), [asked]) if asked else None
 
 
@@ -195,14 +196,15 @@ def weighted(lexical_score: Optional[float], vector_score: Optional[float],
             + w.feedback * (feedback or 0.0))
 
 
-def memory_hit(memory: MemoryRecord, *, position: int, question: str = "",
+def memory_hit(memory: MemoryRecord, *, position: int, question: Union[str, frozenset] = "",
                lexical_score: Optional[float] = None, vector_score: Optional[float] = None,
                score: Optional[float] = None,
                weights: Optional[HybridWeights] = None) -> Hit:
     """The :class:`Hit` of a stored memory, for a store that returns its scores: one place, so two
-    stores cannot fill the same field with two meanings. ``score`` is the number the store computed;
-    without one it is :func:`weighted`."""
-    words, meaning = _measured(lexical_score), _measured(vector_score)
+    stores cannot fill the same field with two meanings. ``question`` is what :func:`coverage` takes.
+    ``score`` is the number the store computed; without one it is :func:`weighted`, and a NaN is not
+    one: a database gives it to the whole sum when only the vector could not be measured."""
+    words, meaning, score = _measured(lexical_score), _measured(vector_score), _measured(score)
     if words is None and meaning is None:
         score = None
     elif score is None:
@@ -229,9 +231,9 @@ def measure(items: Iterable[Item], *, question: str = "",
             embedding: Optional[Sequence[float]] = None) -> list[Hit]:
     """Every item with both of its numbers, in the order they came: the words (:func:`coverage`, which
     is the word score here) and the meaning (:func:`cosine`). No ranking and no score yet."""
-    out = []
+    out, asked = [], lexical.terms(question)
     for item in items:
-        share = coverage(question, item.text)
+        share = coverage(asked, item.text)
         out.append(Hit(id=item.id, source=item.source, lexical=share, coverage=share,
                        vector=cosine(embedding, item.embedding), feedback=item.feedback))
     return out

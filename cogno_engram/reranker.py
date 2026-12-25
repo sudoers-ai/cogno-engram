@@ -73,20 +73,38 @@ def recency_score(created_at: Optional[datetime], now: Optional[datetime] = None
     return math.exp(-math.log(2) / half_life_days * age_days)
 
 
+def _measured(base: Optional[float]) -> Optional[float]:
+    """A base score as a finite float, ``None`` where there is none: NaN and an infinity are no
+    measurement either."""
+    number = None if base is None else float(base)
+    return number if number is not None and math.isfinite(number) else None
+
+
 def rerank_scores(
     memories: Sequence[MemoryRecord],
     *,
     now: Optional[datetime] = None,
     config: Optional[RerankConfig] = None,
     base_scores: Optional[Sequence[Optional[float]]] = None,
-) -> list[float]:
+) -> list[Optional[float]]:
     """The Pass-1 score of each of ``memories``, in the order given: what :func:`rerank` orders by.
-    A base score that is missing or ``None`` falls back to the position heuristic."""
+
+    A base score that is ``None``, NaN or infinite was not measured, and beside ones that were its
+    memory answers ``None``: a place in the list is not a measurement, and it would outrank them. The
+    position heuristic stands in where there is nothing to outrank, because no entry was measured, and,
+    as it always did, past the end of a shorter list whose every entry was."""
     cfg = config or RerankConfig()
-    out = []
+    given = [] if base_scores is None else [
+        _measured(base) for base, _ in zip(base_scores, memories)]
+    mixed = None in given and any(base is not None for base in given)
+    out: list[Optional[float]] = []
     for idx, mem in enumerate(memories):
-        base = base_scores[idx] if base_scores is not None and idx < len(base_scores) else None
-        sim = float(base) if base is not None else max(0.0, 1.0 - idx * 0.05)
+        sim = given[idx] if idx < len(given) else None
+        if sim is None:
+            if mixed:
+                out.append(None)
+                continue
+            sim = max(0.0, 1.0 - idx * 0.05)
         rec = recency_score(mem.created_at, now, half_life_days=cfg.half_life_days)
         cat = cfg.category_boost.get(mem.category.lower(), cfg.default_boost)
         out.append(sim * cfg.w_sim + rec * cfg.w_recency + cat * cfg.w_category)
@@ -106,16 +124,17 @@ def rerank(
     """Two-pass rerank ``memories`` (already relevance-ordered) → top-k.
 
     ``base_scores`` (parallel to ``memories``) supplies explicit relevance; when
-    absent, a position heuristic is used (1st=1.0, 2nd=0.95, …). ``cross_encoder``,
-    if given with ``query_text``, runs Pass 2 over the Pass-1 shortlist.
+    absent, a position heuristic is used (1st=1.0, 2nd=0.95, …). A memory with no base
+    score among others that have one goes last, in the order it had (:func:`rerank_scores`).
+    ``cross_encoder``, if given with ``query_text``, runs Pass 2 over the Pass-1 shortlist.
     """
     if not memories:
         return []
     pass1_scores = rerank_scores(memories, now=now, config=config, base_scores=base_scores)
     scored = [(score, idx, mem) for idx, (score, mem) in enumerate(zip(pass1_scores, memories))]
 
-    # Descending by score; ties broken toward the earlier (more relevant) position.
-    scored.sort(key=lambda t: (t[0], -t[1]), reverse=True)
+    # Descending by score, no score last; ties broken toward the earlier (more relevant) position.
+    scored.sort(key=lambda t: (t[0] is not None, t[0] or 0.0, -t[1]), reverse=True)
     pass1 = [mem for _, _, mem in scored]
     if logger.isEnabledFor(logging.DEBUG):
         logger.debug("stage=reranker pass=1 candidates=%d top_score=%.3f",

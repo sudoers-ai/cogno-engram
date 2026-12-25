@@ -374,7 +374,7 @@ candidates = await store.load_memories("acme/phone1", query=q, limit=20)
 top = rerank(candidates, query_text=q.text, top_k=5)   # sim + recency-decay + category boost
 ```
 
-`sim` is the memory's place in the list unless you pass `base_scores`; a store that returns its scores (next section) has them. `rerank_scores(...)` answers the numbers `rerank` orders by.
+`sim` is the memory's place in the list unless you pass `base_scores`; a store that returns its scores (next section) has them. `rerank_scores(...)` answers the numbers `rerank` orders by. Among scores that were measured, a `None` goes last.
 
 Pass 1 is pure (`sim·0.60 + recency·0.25 + category·0.15`, half-life and boosts configurable via `RerankConfig`). Pass 2 is an optional **host-injected** cross-encoder callable `(query, [content]) -> [score]` — so cogno-engram ships no heavy ML dependency.
 

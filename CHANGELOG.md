@@ -2,9 +2,9 @@
 
 ## Unreleased — a search returns its scores, and a like reaches what was shown
 
-No existing function changes what it returns or in which order, and the statements Postgres receives
-for them are byte for byte the ones before. No schema change and nothing to migrate; the embedding
-model and the stored vectors are not touched.
+No existing function changes what it returns or in which order, but for `rerank` given a base score that
+is NaN or infinite, and the statements Postgres receives for them are byte for byte the ones before. No
+schema change and nothing to migrate; the embedding model and the stored vectors are not touched.
 
 ### Added
 
@@ -26,8 +26,10 @@ model and the stored vectors are not touched.
   refused, the row is looked for inside the scope only, and a step that is not a finite number is a
   `ValueError`. `adjust_feedback_score` stays as it was: it finds memories by the words of a text,
   whether or not anybody saw them.
-- **`rerank_scores`**: the numbers `rerank` orders by. `rerank` also takes a `None` among its
-  `base_scores`, which falls back to the place.
+- **`rerank_scores`**: the numbers `rerank` orders by. Both take a `None` among their `base_scores`, for
+  what was not measured, and read a NaN or an infinity as one: beside entries that were measured it has
+  no number and goes last. The place in the list stands in where no entry was measured, and past the end
+  of a shorter `base_scores`, as before.
 
 ## Unreleased — the mechanics around a store: grouping, names, durability, probes and upkeep
 

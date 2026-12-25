@@ -1744,11 +1744,12 @@ class PostgresStore(_PgBase):
         with the two signals added to what it selects: the rows, their order and the limit are decided
         by the same text."""
         rows = await self._memory_rows(scope, query, limit, weights, min_score, scored=True)
+        asked = lexical.terms(query.text if query else "")
         out = []
         for place, r in enumerate(rows, start=1):
             m = _memory(r)
             out.append(Scored(m, retrieval.memory_hit(
-                m, position=place, question=query.text if query else "",
+                m, position=place, question=asked,
                 lexical_score=r.get("lexical_score"), vector_score=r.get("vector_score"),
                 score=r.get("score"), weights=weights)))
         return out

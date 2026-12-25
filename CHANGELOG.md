@@ -59,7 +59,9 @@ changes, and of what existed one method gains an option: `delete_memories(limit=
   registered with `subscribe` receives, carry `session_sha`, the twelve characters
   `scope_digest(session_id)` gives, in the place of `session`. A session id is the host's to compose
   and can hold a contact's phone number. A reader that searches the log by session searches by its
-  digest now.
+  digest now. The digest keeps the id from being written in clear and is not anonymisation: it is
+  short and has no key, so a phone number can be recovered from it by hashing every candidate. Its
+  value is unchanged and a test pins it.
 - **The suites that drop tables run only in `engram_test` or `engram_ctest`, on this machine.** The
   guard takes the name whole and reads `ENGRAM_TEST_DSN` with the driver's own parser and the libpq
   environment. What does not certainly end there is refused at collection: every host of a list has

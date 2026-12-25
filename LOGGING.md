@@ -28,7 +28,9 @@ veja `cogno/core/logging.py` no host como referência.
 - **WARNING** quando a `edge_rule` do host falha numa relação (`event=edge_rule_failed`): só o
   tipo do erro, nunca os rótulos. A relação não é gravada.
 - **No line carries text somebody else wrote.** A scope is logged as `scope_sha`
-  (`write_loss.scope_digest`: the same conversation gives the same twelve characters), a node by
+  (`write_loss.scope_digest`: the same conversation gives the same twelve characters, and the digest
+  has no key, so a phone number can be recovered from it by trying them all: it keeps the number out
+  of the line in clear, and the log is still personal data), a node by
   its id, an error by its class (`error=ValueError`), never with a traceback: the message of an
   exception quotes the text it was raised on. No label, relation, message or document text, at any
   level. `tests/test_no_log_line_carries_third_party_text.py` reads every logging call and holds

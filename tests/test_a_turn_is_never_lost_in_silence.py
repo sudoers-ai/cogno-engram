@@ -112,6 +112,14 @@ async def test_the_loss_report_never_carries_the_session_in_clear(caplog):
         assert f"session_sha={write_loss.scope_digest(sid)}" in record.getMessage()
 
 
+@pytest.mark.parametrize("text, digest", [("acme/contact-1", "7150587b2ac3"), ("acme:web:session-1", "71fcd4888f9f"),
+                                          ("", "e3b0c44298fc")])
+def test_the_digest_of_an_id_is_the_value_it_has_always_been(text, digest):
+    """Every line already written is found by this value. A digest computed another way (a key, a
+    length, another hash) has to reach every reader in the same change, so it is changed HERE first."""
+    assert write_loss.scope_digest(text) == digest
+
+
 @pytest.mark.asyncio
 async def test_a_conflict_never_raises():
     """Deliberate, and load-bearing: this write runs after the reply was delivered.

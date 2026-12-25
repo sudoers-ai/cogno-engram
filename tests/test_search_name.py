@@ -271,7 +271,8 @@ def test_no_number_in_letters_is_offered_for_another_one():
     loosest = dataclasses.replace(LOOSEST, max_options=9_999)
     assert len(set(names._SPELLED.values())) == len(names._SPELLED_ROWS.split(";")) == 47
     spelled = [(word, names._SPELLED[word]) for word in names._SPELLED_ROWS.replace(";", " ").split()]
-    assert {names._SPELLED[form] for form in ("duas", "segundas", "second")} == {"dois"} and len(spelled) > 150
+    assert {names._SPELLED[form] for form in ("duas", "segundas", "seconds")} == {"dois"}
+    assert len(spelled) > 150
     roman = [(_roman(n), str(n)) for n in sorted({*range(1, 400, 7), *range(40, 90)})]
     offered = 0
     for numbers in (spelled, roman):
@@ -288,6 +289,7 @@ def test_no_number_in_letters_is_offered_for_another_one():
 def test_a_word_that_looks_like_a_number_is_still_a_word():
     for typed, label, outcome in [("Liv", "Livia Dorvelo", "ask"), ("Fruit Mixx", "Fruit Mix", "ask"),
                                   ("Mix", "Mix", "sure"), ("Liv Dorvelo", "Dorvelo Liv", "sure"),
+                                  ("Jonaz D Fidral Dorvelo", "Jonas D M Fidral Dorvelo", "ask"),
                                   ("Seta", "Sete", "ask"), ("Uma Salla Norte", "Sala Norte", "none")]:
         assert search_name(typed, [("p", label)], policy=LOOSEST).outcome == outcome, typed
     kinds = Policy(kind_words={"group"})
@@ -881,6 +883,7 @@ def test_a_code_with_the_word_that_says_what_is_named_is_read_like_any_other():
     entries = [Entry("group lia", ("Finance",)), Entry("x9", ("Lia",))]
     assert ids(search_name("group lia", entries, policy=policy)) == ["group lia", "x9"]
     assert search_name("group lia", entries[:1], policy=policy).chosen.id == "group lia"
+    assert ids(search_name("group lia", [entries[0], ("x8", "Lia Yard")], policy=policy)) == ["group lia", "x8"]
     second = [Entry("x1", ("Finance", "Lia")), ("x9", "Lia Group of Yard"), ("x8", "Lia Yard")]
     assert ids(search_name("group lia", second, policy=policy)) == ["x1", "x9", "x8"]
 

@@ -19,14 +19,15 @@ changes. The rule is in `docs/NAMES.md`.
   people. A value outside the table is a `ValueError`.
 - **Two rules for a name typed as one word**, `one_letter_apart` and `same_sound` (with `sound_key`):
   «Serina» for «Serena», «Raphael» for «Rafael». With `cut` they are look-alikes, and a look-alike is only
-  ever offered: `Chosen`, the type of what a caller may act on, is made by `search_name` alone. They need four
-  letters, because one letter of three is another name, and they read Latin letters only. `same_sound` and
-  the titles dropped from the front of a name are about people: they need `Policy(people=True)`.
+  ever offered: `Chosen`, the type of what a caller may act on, is made by `search_name` alone. They need
+  four letters, because one letter of three is another name, and they read Latin letters only. `same_sound`
+  and the titles dropped from the front of a name are about people: they need `Policy(people=True)`.
 - **Two labels a mark apart are two things**: a number or a word of one or two letters that differs («Class 2»
   and «Class 3», «Team A» and «Team B», «300 ml» and «500 ml») is never offered as a look-alike. An emoji
   and a separator are no letters of the score, and a label made only of them matches itself alone. «01» is
-  «1», and so is «1ª»; a roman numeral and a number spelled out in Portuguese, Spanish or English are numbers. `Policy(siblings=True)` brings the neighbours of a number that does not exist in `siblings`, apart
-  from the options.
+  «1», and so is «1ª»; a roman numeral and a number spelled out in Portuguese, Spanish or English are
+  numbers. `Policy(siblings=True)` brings the neighbours of a number that does not exist in `siblings`,
+  apart from the options.
 - **A look-alike is like the name word by word** (`MIN_NEAR_WORD`), and not only on average: «Rice Cake without
   Nuts» is not offered for «Rice Cake with Nuts».
 - **Two entries of the same words are always a question** («Sales - North» and «Sales/North», «Serena Dorvelo»

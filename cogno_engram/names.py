@@ -1334,8 +1334,7 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
             every = frozenset(w for w in left if not _joins(w))
             longer = same("part", lambda n, _e: every <= n.whole)
             kept = asked if longer else None
-    if code:
-        asked = _Name(words, policy.titles, typed)
+    if code:                                                # and what is read is the shortest reading
         longer = _beside(code, same("part", is_part))
         return answer(code + (longer if policy.part != "no" else []), "ask" if longer else "sure")
     asked = kept or asked

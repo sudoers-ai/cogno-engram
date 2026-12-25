@@ -33,8 +33,10 @@ from cogno_engram.testing.name_cases import (
 from cogno_engram.write_loss import scope_digest
 
 #: Everything a policy can loosen, loosened: what must not happen here happens nowhere.
-LOOSEST = Policy(part="sure", contained="sure", written="sure", cut=LOWEST_CUT, one_letter=True,
+LOOSEST = Policy(part="sure", contained="sure", written="ask", cut=LOWEST_CUT, one_letter=True,
                  people=True, same_sound=True, titles=CASE_TITLES, max_options=99)
+#: And for things that are not people, where the name the asker wrote may be taken too.
+LOOSEST_LABELS = dataclasses.replace(LOOSEST, written="sure", people=False, same_sound=False, titles=())
 
 
 def ids(found: NameSearch) -> "list[str]":
@@ -49,8 +51,10 @@ def policies():
         (None, 0.75, 0.8, CLOSE_NAME_MIN), (False, True), (False, True))
     for at, (part, contained, written, cut, letter, sound) in enumerate(
             itertools.islice(combinations, 0, None, 11)):
+        people = written != "sure"
         yield Policy(part=part, contained=contained, written=written, cut=cut, one_letter=letter,
-                     people=True, same_sound=sound, titles=CASE_TITLES, max_options=3,
+                     people=people, same_sound=sound and people, titles=CASE_TITLES if people else (),
+                     max_options=3,
                      kind_words=CASE_KINDS if at % 2 else (), siblings=at % 4 < 2)
 
 
@@ -154,7 +158,8 @@ def test_the_steps_about_people_need_people_and_change_nothing_for_other_labels(
     for policy in policies():
         if policy.cut is None or not policy.one_letter:
             continue
-        with_steps = dataclasses.replace(policy, same_sound=True)
+        policy = dataclasses.replace(policy, written="no" if policy.written == "no" else "ask")
+        with_steps = dataclasses.replace(policy, same_sound=True, people=True)
         without = dataclasses.replace(policy, same_sound=False, titles=frozenset(), people=False)
         for case in LABEL_CASES:
             one, other = (search_name(case.typed, case.entries, case.said, p) for p in (with_steps, without))
@@ -469,10 +474,10 @@ def test_a_number_and_the_letters_glued_to_it_are_two_words():
 
 def test_a_translated_query_keeps_its_numbers():
     entries = [("p", "Turma 3"), ("q", "Pintura em Tela")]
-    assert search_name("Class 3", entries, "a turma 3 abriu?", LOOSEST).chosen.tier == "written"
-    assert search_name("Class 4", entries, "a turma 3 abriu?", LOOSEST).outcome == "none"
-    assert search_name("Class A", [("p", "Turma B")], "a Turma B abriu?", LOOSEST).outcome == "none"
-    assert search_name("painting on canvas", entries, "a pintura em tela", LOOSEST).chosen.id == "q"
+    assert search_name("Class 3", entries, "a turma 3 abriu?", LOOSEST_LABELS).chosen.tier == "written"
+    assert search_name("Class 4", entries, "a turma 3 abriu?", LOOSEST_LABELS).outcome == "none"
+    assert search_name("Class A", [("p", "Turma B")], "a Turma B abriu?", LOOSEST_LABELS).outcome == "none"
+    assert search_name("painting on canvas", entries, "a pintura em tela", LOOSEST_LABELS).chosen.id == "q"
 
 
 # ── a look-alike is offered and never chosen ─────────────────────────────────────────────
@@ -655,7 +660,9 @@ def test_by_the_cut_alone_it_offers_what_close_matches_does_but_for_a_word_like_
 
 @pytest.mark.parametrize("wrong", [
     {"part": "yes"}, {"part": True}, {"contained": None}, {"written": "SURE"}, {"written": ""},
-    {"same_sound": True}, {"titles": {"dr"}}, {"people": 1}, {"people": "true", "titles": {"dr"}},
+    {"same_sound": True}, {"titles": {"dr"}}, {"written": "sure", "people": True}, {"people": 1},
+    {"written": "sure", "kind": "person"}, {"written": "sure", "kind": Kind.PROFESSIONAL},
+    {"written": "sure", "kind": "client"}, {"people": "true", "titles": {"dr"}},
     {"one_letter": 1}, {"one_letter": "false"}, {"same_sound": None}, {"record_ids": "true"},
     {"cut": 0.69}, {"cut": 1.01}, {"cut": math.nan}, {"cut": math.inf}, {"cut": "0.85"}, {"cut": True},
     {"cut": 0.0}, {"max_options": 1}, {"max_options": 0}, {"max_options": -3}, {"max_options": True},
@@ -673,7 +680,7 @@ def test_a_policy_outside_its_table_is_refused(wrong):
 def test_a_policy_takes_its_limits_and_its_titles_in_any_spelling():
     assert Policy(cut=LOWEST_CUT).cut == LOWEST_CUT and Policy(cut=1.0).cut == 1.0
     assert Policy(people=True, titles=["Dr.", "DOÑA"]).titles == {"dr", "dona"}
-    assert Policy(kind="host").kind is Kind.HOST
+    assert Policy(kind="host", written="sure").kind is Kind.HOST
     assert Policy(door="a" * 32).door == "a" * 32 and hash(Policy(people=True, titles={"dr"}))
     for policy in (None, {}, "sure"):
         with pytest.raises(TypeError):
@@ -792,7 +799,7 @@ def test_an_entry_answers_with_the_most_alike_of_its_names_and_the_words_in_any_
 # ── the name the asker wrote ─────────────────────────────────────────────────────────────
 
 def test_what_the_asker_wrote_counts_only_when_the_query_is_not_theirs():
-    ask = partial(search_name, entries=[("p1", "Pintura"), ("p2", "Serena Dorvelo")], policy=LOOSEST)
+    ask = partial(search_name, entries=[("p1", "Pintura"), ("p2", "Serena Dorvelo")], policy=LOOSEST_LABELS)
     assert ask("painting", said="a pintura, por favor").chosen == Chosen("p1", "Pintura", 1.0, "written")
     assert ask("painting", said="não quero painting, quero pintura").outcome == "none"
     assert ask("Zeno Karpone", said="diga ao Zeno que a Serena Dorvelo faltou").outcome == "none"
@@ -801,10 +808,10 @@ def test_what_the_asker_wrote_counts_only_when_the_query_is_not_theirs():
     # «the» and its like are not counted, and are not a word the asker chose
     assert ask("the painting", said="quero a pintura").chosen.id == "p1"
     assert search_name("paint de canvas", [("p1", "Pintura em Tela")], "a de pintura em tela",
-                       LOOSEST).chosen.id == "p1"
+                       LOOSEST_LABELS).chosen.id == "p1"
     # but a lone letter is a word: «Team A» has two
     teams = [("p1", "Team A"), ("p2", "Serena Dorvelo")]
-    assert search_name("painting", teams, "o Team A quer pintura", LOOSEST).outcome == "none"
+    assert search_name("painting", teams, "o Team A quer pintura", LOOSEST_LABELS).outcome == "none"
 
 
 @pytest.mark.parametrize("typed, label", [
@@ -821,25 +828,44 @@ def test_a_query_that_is_somebody_elses_slip_is_asked_about_and_the_written_come
     found = search_name("Serina Dorvelo", entries, "o Dalmo Fidral chegou", LOOSEST)
     assert [(o.id, o.tier) for o in found.options] == [("p2", "written"), ("p1", "close")]
     assert found.record["from"] == "said"
-    exact = dataclasses.replace(LOOSEST, cut=None, one_letter=False, same_sound=False)
+    exact = dataclasses.replace(LOOSEST_LABELS, cut=None, one_letter=False)
     assert search_name("Serina Dorvelo", entries, "o Dalmo Fidral chegou", exact).chosen.id == "p2"
+
+
+def test_a_person_the_message_wrote_is_shown_and_never_chosen():
+    """Over people, whatever the policy: the query is the translation of somebody nobody registered,
+    and the one name the message also wrote is somebody else's."""
+    entries = [("p1", "Serena Dorvelo"), ("p2", "Dalmo Fidral"), ("p3", "Pintura")]
+    said = "avise a Zenilda Karpone que a Serena Dorvelo faltou"
+    asked = 0
+    for policy in filter(lambda p: p.people, policies()):
+        found = search_name("Zenild Karpon", entries, said, policy)
+        assert found.chosen is None
+        if policy.written == "ask":
+            assert [(o.id, o.label) for o in found.options] == [("p1", "Serena Dorvelo")]
+            asked += 1
+    assert asked > 5
+    for policy in (LOOSEST, CASE_POLICY, LABEL_POLICY):
+        with pytest.raises(ValueError):
+            dataclasses.replace(policy, written="sure", people=True)
+    assert search_name("Zenild Karpon", entries, said, LOOSEST_LABELS).chosen.id == "p1"
 
 
 def test_a_message_that_wrote_two_names_or_another_name_of_the_same_entry_is_not_an_answer():
     entries = [("p1", "Pintura"), ("p2", "Serena Dorvelo")]
-    found = search_name("painting", entries, "a pintura da Serena Dorvelo", LOOSEST)
+    found = search_name("painting", entries, "a pintura da Serena Dorvelo", LOOSEST_LABELS)
     assert found.chosen is None and ids(found) == ["p1"]                # only one can be it, and it is asked
     # the name with as many words as the query is not the one that was written
     other = [Entry("p1", ("Pintura", "Quadra Norte"))]
-    assert search_name("north yard", other, "a pintura", LOOSEST).outcome == "none"
-    assert search_name("north yard", other, "a quadra norte", LOOSEST).chosen.id == "p1"
+    assert search_name("north yard", other, "a pintura", LOOSEST_LABELS).outcome == "none"
+    assert search_name("north yard", other, "a quadra norte", LOOSEST_LABELS).chosen.id == "p1"
 
 
 def test_a_message_past_the_limit_is_not_read_at_all():
     filler, entries = "bla " * (MAX_SAID_WORDS - 1), [("p1", "Pintura")]
-    read = search_name("painting", entries, filler + "pintura", LOOSEST)
+    read = search_name("painting", entries, filler + "pintura", LOOSEST_LABELS)
     assert read.chosen.id == "p1" and read.record["capped"] is False
-    unread = search_name("painting", entries, "pintura " + filler + "bla", LOOSEST)
+    unread = search_name("painting", entries, "pintura " + filler + "bla", LOOSEST_LABELS)
     assert unread.outcome == "none" and unread.record["capped"] is True
 
 
@@ -951,8 +977,8 @@ def test_an_address_stays_whole_and_the_words_around_it_do_not():
     for typed, listed in (("0ana@example.com", "ana@example.com"), ("ana@example.com", "0ana@example.com")):
         assert search_name(typed, [("p1", listed)], policy=LOOSEST).chosen is None      # a zero is «01» only
     assert search_name("serena", entries, policy=LOOSEST).outcome == "none"
-    assert search_name("painting", [("p1", "Pintura")], "mande a serena.m@example.com: pintura!", LOOSEST
-                       ).chosen.id == "p1"
+    assert search_name("painting", [("p1", "Pintura")], "mande a serena.m@example.com: pintura!",
+                       LOOSEST_LABELS).chosen.id == "p1"
 
 
 # ── the record, and what a value says of itself ──────────────────────────────────────────
@@ -1082,7 +1108,7 @@ def test_past_the_ceiling_a_whole_name_is_still_found_and_a_written_one_is_asked
     entries = [("p1", "Dalmo Fidral"), ("p2", "Serena Dorvelo"), ("p3", "Pintura")]
     assert search_name("serena dorvelo", entries, policy=LOOSEST).chosen.id == "p2"
     assert ids(search_name("dorvelo", entries, policy=LOOSEST)) == ["p2"]
-    unsure = search_name("painting", entries, "a pintura", LOOSEST)
+    unsure = search_name("painting", entries, "a pintura", LOOSEST_LABELS)
     assert (unsure.outcome, ids(unsure), unsure.record["capped"]) == ("ask", ["p3"], True)
 
 

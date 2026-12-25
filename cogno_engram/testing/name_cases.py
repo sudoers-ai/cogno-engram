@@ -36,11 +36,11 @@ CASE_TITLES = frozenset({"dr", "dra", "prof", "professora"})
 CASE_KINDS = frozenset({"group", "document"})
 
 #: A policy with every rung on: whole words act, two of them at least, a longer name asks, a look-alike asks.
-CASE_POLICY = Policy(part="sure", contained="ask", written="sure", cut=CLOSE_NAME_MIN,
+CASE_POLICY = Policy(part="sure", contained="ask", written="ask", cut=CLOSE_NAME_MIN,
                      one_letter=True, people=True, same_sound=True, titles=CASE_TITLES)
 
 #: A policy for things that are not people, which most often share words: a part of a label asks.
-LABEL_POLICY = Policy(part="ask", contained="ask", written="sure", cut=CLOSE_NAME_MIN, one_letter=True,
+LABEL_POLICY = Policy(part="ask", contained="ask", written="ask", cut=CLOSE_NAME_MIN, one_letter=True,
                       kind_words=CASE_KINDS, siblings=True)
 
 
@@ -62,10 +62,10 @@ class NameCase:
     the ones in ``apart``: alike as they are, a number, a short word or a word like none of theirs makes
     them ANOTHER thing, and no policy offers them as a look-alike. ``doubt``: what was typed differs by a
     number, a lone letter or an emoji, or leaves one out, or is ONE word of a longer name: enough to ask and
-    never to act. ``coded``: found
-    by its id, or by a name it is not shown under, with the words typed in the name of somebody else, who
-    is in ``part``: always asked about, and beside ``part`` when the policy reads parts. ``siblings``: the entries
-    with the same words and other numbers, for when nothing is found."""
+    never to act. ``coded``: found by its id, or by a name it is not shown under, with the words typed in
+    the name of somebody else, who is in ``part``: always asked about, and beside ``part`` when the policy
+    reads parts. ``siblings``: the entries with the same words and other numbers, for when nothing is
+    found."""
 
     name: str
     family: str
@@ -302,6 +302,8 @@ NAME_CASES: "tuple[NameCase, ...]" = (
              said="a de pintura em tela", written=("p3",)),
     NameCase("a name only cited", "written", "Zenilda Karpone", _STAFF,
              said="avise a Zenilda Karpone que a Serena Dorvelo faltou"),
+    NameCase("a name cited beside one nobody registered", "written", "Zenild Karpon", _STAFF,
+             said="avise a Zenilda Karpone que a Serena Dorvelo faltou", written=("p1",)),
     NameCase("a name of another length", "written", "cleaning", _STAFF,
              said="chame a limpeza, a Serena Dorvelo pediu"),
     NameCase("the query is a slip for somebody else", "written", "Serina Dorvelo", _STAFF,
@@ -426,6 +428,10 @@ LABEL_CASES: "tuple[NameCase, ...]" = (
     NameCase("a roman numeral", "tracks and tags", "data track iii", _TRACKS, exact=("p2",)),
     NameCase("another roman numeral", "tracks and tags", "Data Track IV", _TRACKS, apart=("p1", "p2"),
              siblings=("p1", "p2")),
+    NameCase("a number for a roman numeral", "tracks and tags", "Data Track 2", _TRACKS,
+             siblings=("p1", "p2")),
+    NameCase("a roman numeral for a number", "tracks and tags", "Class II", _people("Class 2"),
+             siblings=("p1",)),
     NameCase("a tag without its sign", "tracks and tags", "Promo", _TRACKS, exact=("p5",)),
     NameCase("a slip in a tag", "tracks and tags", "#pronto", _TRACKS, near=(Near("p5", 0.727),)),
     NameCase("a slip in a track", "tracks and tags", "Web Trak", _TRACKS, near=(Near("p3", 0.944),)),

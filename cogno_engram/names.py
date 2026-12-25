@@ -521,6 +521,9 @@ MAX_NEAR_WORK = 4_000_000
 #: and is not Jonas.
 _PARTICLES = frozenset("a o as os e y da das de do dos del la las los the of and".split())
 
+#: The kinds whose entries are people, or are named after one.
+_KINDS_OF_PEOPLE = frozenset({Kind.PERSON, Kind.PROFESSIONAL, Kind.CLIENT})
+
 
 @dataclass(frozen=True)
 class Entry:
@@ -551,8 +554,9 @@ class Policy:
     * ``contained``: a registered name of two words or more is inside a LONGER one typed. ``"sure"``
       is unsafe for the same reason: the extra surname may be another person's.
     * ``written``: nothing matched, and the asker's own message (``said``) wrote ONE registered name
-      where the query, which came through a translation, has another. ``"sure"`` is unsafe where a
-      message names people it is not about.
+      where the query, which came through a translation, has another. A message also names people it is
+      not for, so for entries that are ``people``, or of a ``kind`` that is, ``"sure"`` does not build: show
+      the registered name and ask. For any other it is unsafe where a message names a thing it is not about.
     * ``cut``: offer what is as close as this (:func:`token_ratio`; ``CLOSE_NAME_MIN`` is the
       measured one). ``one_letter`` / ``same_sound``: offer them for a name typed as ONE word
       (:func:`one_letter_apart`, :func:`same_sound`). There is no value that ACTS on any of the
@@ -611,6 +615,8 @@ class Policy:
             raise ValueError("Policy.titles and Policy.same_sound are for entries that are people")
         if self.kind is not None:
             object.__setattr__(self, "kind", Kind(self.kind))
+        if self.written == "sure" and (self.people or self.kind in _KINDS_OF_PEOPLE):
+            raise ValueError("Policy.written is never «sure» for entries that are people")
 
 
 @dataclass(frozen=True)

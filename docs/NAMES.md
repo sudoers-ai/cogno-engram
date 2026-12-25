@@ -50,7 +50,7 @@ The first rung that finds anything decides, and two entries on the same rung are
 | `words` | the same words in any order, accents and case aside | on | `titles`: words dropped from the front of both names; only with `people=True` |
 | `part` | some of the words of one name | off | `part="ask"` or `"sure"` |
 | `contained` | a name of two words or more inside a longer one typed | off | `contained="ask"` or `"sure"` |
-| `written` | the name the asker's own message (`said`) wrote, where a translated query has another | off | `written="ask"` or `"sure"` |
+| `written` | the name the asker's own message (`said`) wrote, where a translated query has another | off | `written="ask"`; or `"sure"`, never for people |
 | `one_letter` | one word typed, one letter away from a word of a name | off | `one_letter=True`; only ever asked |
 | `same_sound` | one word typed that sounds like a word of a name | off | `same_sound=True`; only with `people=True`, and only ever asked |
 | `close` | the letters of all the words, on average (`token_ratio`), and each word typed like one of the name's (`MIN_NEAR_WORD`, 0.75) | off | `cut=0.85`; only ever asked |
@@ -59,7 +59,7 @@ The first rung that finds anything decides, and two entries on the same rung are
 
 - `part="sure"` takes «Lia Noronte Corbane» for «Lia Corbane». If the asker means a Lia Corbane who is not in the list, it is the wrong one. ONE word of a name, a number alone («2» for «Dalmo Fidral 2»), and a part that leaves out a number or a lone letter are asked about whatever the policy says.
 - `contained="sure"` reads «Serena Lobrigo Dorvelo» as «Serena Dorvelo». They may be mother and daughter.
-- `written="sure"` takes the one registered name in the message. The query must have the same number of words (with or without «de» and its like) and no other number, and no word that the asker typed and that name lacks; if the query is also close to somebody else, both are asked about. A message can still name a person it is not for. A generic word («the teacher») is not a name: do not search for it.
+- `written="sure"` takes the one registered name in the message, and does not build for entries that are people (`people=True`, or a `kind` of person): «tell Zenilda that Serena is late», with no Zenilda in the list, would write to Serena. Ask, by the registered name. For any label, the query must have the same number of words (with or without «de» and its like) and no other number, and no word that the asker typed and that name lacks; if the query is also close to somebody else, both are asked about. A generic word («the teacher») is not a name: do not search for it.
 
 A plural is a look-alike like any other: «Marcos» is not the plural of «Marco».
 
@@ -69,7 +69,7 @@ Two steps are about people's names: `titles` and `same_sound`. They build only i
 
 ## Two things are never made one
 
-- **A number that differs is another thing.** «Class 2» is not a slip for «Class 3», nor «v2» for «v3», nor «300 ml» for «500 ml», nor «II» for «III», nor «XL» for «XXL». What was typed with a number the label has not is never offered as a look-alike of it. «01» is «1». The order of the numbers is part of the name: a date typed the other way round is asked about, never taken.
+- **A number that differs is another thing.** «Class 2» is not a slip for «Class 3», nor «v2» for «v3», nor «300 ml» for «500 ml», nor «II» for «III», nor «XL» for «XXL». «2» and «II» are not read as one number either. What was typed with a number the label has not is never offered as a look-alike of it. «01» is «1». The order of the numbers is part of the name: a date typed the other way round is asked about, never taken.
 - **An ordinal is its number**: «1ª turma», «1.º» and «1°» are «1». The mark is not the letter it looks like, and a letter after a number is another thing: «Turma 1A» is not «Turma 1». When only «Turma 1A» exists, «Turma 1» can only be asked about.
 - **So is a lone letter, or a word of two.** «Team A» and «Team B», «300 ml» and «300 mg», «HR» and «HQ». A label typed whole with one more number or letter («Class 3 B» for «Class 3») can only be asked about.
 - **So is a word that is like none of the label's**, however many of the others are equal: «Rice Cake without Nuts» for «Rice Cake with Nuts», «May 2026» for «March 2026», «Outdoor Use» for «Indoor Use». The average of the letters hides the word that changed, so each word typed is also compared by itself. Two words that ARE alike still make a question: «Bakery Vuqo» for «Bakery Vuqa».

@@ -15,7 +15,8 @@ changes. The rule is in `docs/NAMES.md`.
 - **`names.Policy`**: what a caller's lookup may do with a part of a name, a longer name, the name the
   asker's own message wrote, and the names that only look alike. The default is the strictest: the id or
   the whole name, and nothing offered. One word of a name, or a number alone, is a question for every
-  policy. A value outside the table is a `ValueError`.
+  policy, and so is the name of a PERSON that the message wrote: `written="sure"` does not build for
+  people. A value outside the table is a `ValueError`.
 - **Two rules for a name typed as one word**, `one_letter_apart` and `same_sound` (with `sound_key`):
   «Serina» for «Serena», «Raphael» for «Rafael». With `cut` they are look-alikes, and a look-alike is only
   ever offered: `Chosen`, the type of what a caller may act on, does not build from one. They need four

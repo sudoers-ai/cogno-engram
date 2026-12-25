@@ -36,6 +36,11 @@ count.
 KEY, because the day the fold improves, every key re-derives. This library's key fold is
 :func:`cogno_engram.folding.fold_label`, deliberately distinct: it must agree with Postgres
 ``unaccent`` (it transliterates, ``ø`` → ``o``, and uses NFD), and it does not follow this one.
+
+**Two normalisations that are not a fold** live here too, because they strip the same marks and
+would otherwise be written again beside whoever needs them: :func:`nfkc`, for text that is SHOWN and
+whose form is checked, and :func:`ascii_keep_case`, for a wire format that carries ASCII only. Both
+keep the case; neither is for comparing.
 """
 
 from __future__ import annotations
@@ -77,3 +82,26 @@ def fold(text: "str | None", *, punctuation: bool = False, apostrophes: bool = F
     if strip:
         folded = folded.strip()
     return folded
+
+
+def nfkc(text: "str | None") -> str:
+    """``text`` in Unicode NFKC form: compatibility characters become their canonical shape, and the
+    LETTERS, the accents and the CASE stay. ``None`` is ``""``.
+
+    For a text that is shown and whose FORM is checked first, such as a display name: a fullwidth
+    ``＠`` becomes ``@``, so a lookalike cannot pass a later test of the shape, while «José» stays
+    «José». To compare two texts, use :func:`fold`."""
+    return unicodedata.normalize("NFKC", text or "")
+
+
+def ascii_keep_case(text: "str | None") -> str:
+    """``text`` as printable ASCII with the CASE KEPT: accents stripped, anything else outside ASCII
+    dropped, the ends trimmed. ``None`` is ``""``.
+
+    For a WIRE FORMAT that carries ASCII only, whose reader sees the text: «São Paulo» goes out as
+    «Sao Paulo», not «sao paulo», and the length in characters is the length in bytes. It loses
+    what has no ASCII letter (``ß``, ``ø``, another script), so it is never a comparison: use
+    :func:`fold`."""
+    folded = unicodedata.normalize("NFKD", text or "")
+    folded = "".join(c for c in folded if not unicodedata.combining(c))
+    return "".join(c for c in folded if 32 <= ord(c) < 127).strip()

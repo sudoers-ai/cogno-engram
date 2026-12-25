@@ -16,6 +16,9 @@ path (`from cogno_engram import names`).
   (`resolve_close`, `close_matches`: proposed, never `Resolved`), and which names a text wrote
   (`names_written_in`, `written_span`, `single_written`, `said_spelling`). `name_tokens` is the one
   split of a name into words.
+- **`textfold.nfkc`** and **`textfold.ascii_keep_case`**: the two normalisations that keep the case,
+  for a display name whose form is checked and for a wire format that carries ASCII only. `fold` is
+  unchanged.
 
 ## Unreleased — two indexes no query needs are gone
 

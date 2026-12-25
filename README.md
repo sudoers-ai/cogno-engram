@@ -369,6 +369,10 @@ keyword it has to SAY. Use it rather than a private copy — a copy that drifts 
 no red anywhere. It is NOT a key fold: the graph's node identity is `folding.fold_label`, which
 must agree with Postgres `unaccent` and deliberately differs.
 
+Beside it, two normalisations that keep the case and are not for comparing: `nfkc(text)` (a display
+name before its form is checked: «＠» becomes «@», «José» stays «José») and `ascii_keep_case(text)`
+(a wire format that carries ASCII only: «São Paulo» goes out as «Sao Paulo»).
+
 ## Names — `cogno_engram.names`
 
 A name is not an identity. `names` is one rule for turning what somebody typed into one of the

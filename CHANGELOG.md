@@ -26,6 +26,12 @@ path (`from cogno_engram import names`).
 - **`graph_cited`**: which stored nodes a message NAMES (`named_in`, `cited_labels`), so a graph
   block can start from them instead of from the nodes nearest the message's embedding, and
   `in_reading_order`, the order their relations are read in.
+- **`schema_probe`**: whether this database can answer the reads a conversation makes, asked by
+  making them against an empty scope, under one hard deadline (`probe_graph_schema`,
+  `probe_store_schema`, `probe_documents_schema`), asked again while the answer is bad
+  (`refresh_schema`), and a refusal to start on a stale store (`enforce_store_schema`). No
+  connection string reaches a verdict, a log line or an error: `redact` and `redact_dsn` are the
+  caller's functions, and without them the text is left out. A stale schema is logged at ERROR.
 
 ## Unreleased — two indexes no query needs are gone
 

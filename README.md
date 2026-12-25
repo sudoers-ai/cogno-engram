@@ -291,6 +291,30 @@ await maintenance.reembed_memories(store, embedder, scope)      # after an embed
 await maintenance.prune_orphan_nodes(kg, scope)                 # drop edgeless graph nodes
 ```
 
+### Can this database answer? — `cogno_engram.schema_probe`
+
+A library that begins to read a new column needs a migration, and nothing forces it to have run.
+The probe makes the reads a conversation makes, against a scope that holds nothing: empty is
+healthy, an error is what a real turn would have met. It never writes and it never migrates.
+
+```python
+from cogno_engram import schema_probe
+
+graph = await schema_probe.probe_graph_schema(kg, embedding_dim=1024, redact=hide_secrets)
+schema_probe.report_graph_schema(graph)                       # one line, at the level it deserves
+
+store = await schema_probe.probe_store_schema(memory, embedding_dim=1024, redact=hide_secrets)
+schema_probe.report_store_schema(store)
+schema_probe.enforce_store_schema(store, dsn=dsn, redact_dsn=hide_secrets,     # raises when stale
+                                  migrate_command='python -m yourapp.migrate "$DSN"')
+```
+
+`ok`, `stale` (it answered and refused: migrate), `unverified` (nothing is known: no refusal) and
+`absent`. `verdict.public` is a closed vocabulary, fit for an open health endpoint;
+`verdict.detail` is for the log. **No connection string is in either.** An error raised before the
+server answered may quote one, so without `redact` it is reported by its class.
+`refresh_graph_schema(app.state)` asks again while the answer is bad, less and less often.
+
 ## Reranking
 
 `load_memories` returns relevance-ordered candidates; `rerank` refines them with a two-pass pipeline before you inject the top-k:

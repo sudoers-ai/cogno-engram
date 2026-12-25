@@ -392,6 +392,29 @@ text = chunking.join_passages(served.chunks)   # one passage per section, the ov
   re-indexed, searches are lexical and marked. `stale_documents(embed_model=new)` lists the work
   and `reindex()` rebuilds one document from its stored original.
 
+## Health: probe the schema at start, and again while it is bad
+
+`schema_probe` keeps one verdict per key on an object of yours. Arm it once; the health endpoint
+then calls the refresh, which costs nothing while the verdict is `ok`:
+
+```python
+from cogno_engram import schema_probe as sp
+
+state.graph_schema = await sp.probe_graph_schema(kg, embedding_dim=dim, redact=hide_secrets)
+state.graph_schema_probed_at = time.monotonic()
+state.graph_schema_reprobe_interval = sp.REPROBE_INTERVAL_S
+state.graph_schema_lock = asyncio.Lock()
+state.graph_schema_reprobe = lambda: sp.probe_graph_schema(
+    kg, embedding_dim=dim, timeout=sp.REPROBE_TIMEOUT_S, redact=hide_secrets)
+sp.report_graph_schema(state.graph_schema, note="The health endpoint serves this state too.")
+
+verdict = await sp.refresh_graph_schema(state)       # /health: show verdict.status, verdict.public
+```
+
+Yours: the switch that skips the refusal (`skip=`, and its name in `skip_switch=`), the migration
+command, and `hide_secrets`, which takes a text and returns it without the password. Whether a stale
+GRAPH stops the process is also yours; `enforce_store_schema` is for the store.
+
 ## Feedback-driven quality
 
 The host captures reactions and writes the signal; engram honours it:

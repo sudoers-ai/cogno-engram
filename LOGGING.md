@@ -36,6 +36,13 @@ veja `cogno/core/logging.py` no host como referência.
 - **WARNING** when `ensure_schema` could not drop an index the schema no longer has
   (`event=retired_index_kept`, with the class of the error): the lock did not come in time, or the
   database refused the drop for another reason. The start went on, and the next one tries again.
+- **Schema probe** (`schema_probe`): `graph_schema_ok|absent|unverified|stale`, and the same four for
+  `documents_schema_*` and `store_schema_*`, with `stage=` and, when a re-ask changed the answer,
+  `previous=`. `schema_check_skipped` (WARNING) when a stale store was started anyway. **`stale` is
+  the ERROR of this library**, an exception to rule 3: the process goes on, and every turn is worse
+  until somebody migrates. `reason=` quotes the SERVER, about this library's own statements over a
+  scope that holds nothing. An error raised before the server answered may quote the connection
+  string, so it is named by its class unless the caller passes `redact`.
 - **INFO** nos marcos caros e raros: consolidação Tier-2/Tier-3 concluída,
   pruning/re-embedding/poda de órfãos (contagens), and `event=retired_index_dropped`, once per
   index and database.

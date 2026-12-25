@@ -82,7 +82,7 @@ def test_the_confidence_of_a_line_is_its_strongest_edge():
         assert group.others[0].confidence == 0.9
 
 
-@pytest.mark.parametrize("bad", ["high", object(), None])
+@pytest.mark.parametrize("bad", ["high", object(), None], ids=["text", "bare-object", "none"])
 def test_a_confidence_that_is_no_number_counts_as_none_at_all(bad):
     assert group_edges([_row(confidence=bad)])[0].others[0].confidence == 0.0
 

@@ -488,7 +488,8 @@ def test_the_way_out_starts_the_process_and_leaves_a_trail(caplog):
     assert SECRET not in caplog.text
 
 
-@pytest.mark.parametrize("skip", ["0", "false", "", "1", 1, None, object()])
+@pytest.mark.parametrize("skip", ["0", "false", "", "1", 1, None, object()],
+                         ids=["text-0", "text-false", "empty", "text-1", "int-1", "none", "bare-object"])
 def test_only_the_literal_true_starts_on_a_stale_store(skip, caplog):
     with pytest.raises(StaleSchemaError):
         enforce_store_schema(ProbeVerdict("stale", public="recent_turns: unmigrated"), skip=skip)

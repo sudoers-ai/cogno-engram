@@ -40,7 +40,7 @@ hits = await store.load_memories(
 
 ## `hypnos` — sleep-time consolidation (3-tier)
 
-Named for the god of sleep: consolidation runs while a session "sleeps". As everywhere in Cogno, **engram provides the steps, the host runs the loop** — there is no daemon here: a loop this library ships (`retention.sweep_forever`) is a coroutine the host starts, or does not.
+Named for the god of sleep: consolidation runs while a session "sleeps". As everywhere in Cogno, **engram provides the steps, the host runs the loop** — there is no daemon here: a loop this library ships (`retention.sweep_forever`, `tombstones.sweep_forever`) is a coroutine the host starts, or does not.
 
 - **Tier 1 — `micro_consolidate`** — synchronous, per-turn, **LLM-free** (goal transitions, sentiment spikes, PII leaks, new-domain interest).
 - **Tier 2 — `periodic_consolidate`** — async, every N turns, LLM extraction (+ KG relations).
@@ -311,6 +311,26 @@ memories that saved, and `max_per_pass` stops a wrong clock from taking the whol
 your own that follow the same rule go in as `companions=[retention.Companion("receipts", run)]`,
 where `await run(dry_run=...)` answers how many went.
 
+### A purge that a late writer cannot undo — `cogno_engram.tombstones`
+
+`purge_scope` is instantaneous and the writers are not: a turn's record commits after its reply, and
+an idle session is consolidated half an hour later. A row that lands after the purge belongs to
+somebody who asked to be forgotten. So the purge leaves a mark, and a writer asks before it commits:
+
+```python
+from cogno_engram import tombstones
+
+await marks.mark(scope, purged_at=time.time())              # the purge, before it deletes
+
+if await tombstones.purged_since(marks, scope, since=turn_started_at):
+    return                                                  # this work began before the erasure
+```
+
+`since` is when the WRITER's work began, so somebody who comes back is remembered from the next
+message on. A mark speaks for `ttl_s` (seven days). Marks that cannot be read do not stop a write,
+and say so. `marks` is your store of them (`ScopeTombstones`: `mark`, `get`, `expired`, `forget`);
+`tombstones.InMemoryScopeTombstones()` is the one for tests.
+
 ### Can this database answer? — `cogno_engram.schema_probe`
 
 A library that begins to read a new column needs a migration, and nothing forces it to have run.
@@ -557,7 +577,7 @@ ENGRAM_TEST_REDIS_URL=redis://localhost:56379/0 \
 
 ## What lives in the host (not here)
 
-Business identity (`tenants`/`identities`), billing/token ledgers, persona/domain schemas, feedback *capture* (emoji → ±1), persona switching, OTP/rate-limiting, and the consolidation **worker loop**. `cogno-engram` only knows `scope`, sessions/turns/memories, the graph, and the buffer — and, for documents, an opaque `owner_key`, opaque reader `profiles`, and the usage an ingestion spent (who pays for it, which profiles exist and which upload limits a plan has are the host's).
+Business identity (`tenants`/`identities`), billing/token ledgers, persona/domain schemas, feedback *capture* (emoji → ±1), persona switching, OTP/rate-limiting, the store of the purge marks, and the consolidation **worker loop**. `cogno-engram` only knows `scope`, sessions/turns/memories, the graph, and the buffer — and, for documents, an opaque `owner_key`, opaque reader `profiles`, and the usage an ingestion spent (who pays for it, which profiles exist and which upload limits a plan has are the host's).
 
 ## License
 

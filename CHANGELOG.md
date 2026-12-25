@@ -37,6 +37,11 @@ path (`from cogno_engram import names`).
   many the ceiling protected; `sweep_forever` is the coroutine a host starts, which says its rule and
   its mode when it starts; `retention_scopes` lists every scope that holds a memory, accounts that
   are gone included. A `Companion` is a table of the caller's that leaves on the same tick.
+- **`tombstones`**: the mark a purge leaves, so a writer that finishes after it writes nothing.
+  `purged_since(marks, scope, since=...)` is the question every writer asks before it commits, and
+  `turn_began` / `purged_during_turn` ask it for a writer too deep to be handed the instant. A mark
+  speaks for a limited time and is deleted by name (`sweep_forever`). The port, `ScopeTombstones`,
+  is implemented by the caller; the in-memory one is here.
 
 ## Unreleased — two indexes no query needs are gone
 

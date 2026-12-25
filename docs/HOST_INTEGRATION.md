@@ -27,6 +27,8 @@ remember**.
 | The consolidation **worker loop**, cadence, billing | **host** |
 | Retention: the pass and its loop (`retention`) | **cogno-engram** |
 | Starting that loop, its window, and **arming** it | **host** |
+| What a purge mark refuses, and the sweep of old marks (`tombstones`) | **cogno-engram** |
+| The table of the marks, and asking before each write | **host** |
 | Business identity (`tenant`/`user`), composing `scope` | **host** |
 | Atomicity (when to commit / `session_lock`) | **host** |
 | Feedback *capture* (emoji → ±1) | **host** (engram only honours it) |
@@ -408,6 +410,29 @@ task = asyncio.create_task(retention.sweep_forever(
 `event=memory_retention_swept` comes on every pass, at zero too: a rule of months removes nothing for
 months. `ARMED` is yours, and one for all the tables. Do not hang the task on the consolidation loop:
 a promise to delete that runs only when something else is switched on is not kept.
+
+## Erasure: leave a mark, and ask before every late write
+
+Implement `tombstones.ScopeTombstones` over a table with `scope` as its primary key. Two rules are
+easy to lose in SQL: `mark` keeps the LATER instant (`GREATEST(...)` in the upsert), and `forget`
+deletes by the list AND the cut (`WHERE scope = ANY(%s) AND purged_at < %s`), because a new purge may
+rewrite a mark between the finding and the deleting.
+
+```python
+from cogno_engram import tombstones as tb
+
+with tb.turn_began(time.time()):                    # around the whole turn
+    ...
+    if await tb.purged_during_turn(marks, scope, path="registration", paths=MY_WRITERS,
+                                   tenant_of=my_tenant_of):
+        return                                      # logged: the path and the digest of the scope
+
+task = asyncio.create_task(tb.sweep_forever(marks, ttl_s=tb.ttl_seconds(settings.mark_days)))
+```
+
+Mark BEFORE you delete. Work that a turn starts and does not wait for asks again, with the turn's own
+`since`. Yours: the closed set of paths, how a tenant is read out of a scope, another digest if your
+logs use one (`scope_sha=`), and `on_unavailable=` if you count degradations.
 
 ## Health: probe the schema at start, and again while it is bad
 

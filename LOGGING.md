@@ -50,6 +50,12 @@ veja `cogno/core/logging.py` no host como referência.
   third failed pass in a row**: the loop goes on, and nothing is being deleted). Scopes are counted,
   never listed. The caller's `error_class` names the exception, and a companion's `name` and `rule`
   are the caller's words: a class and constants, never text somebody wrote.
+- **Purge marks** (`tombstones`): `purge_guard_unarmed` (WARNING, once per process and path: a writer
+  asked with no instant to ask from), `write_withheld_after_purge` (WARNING: the path, `scope_sha`, and
+  the tenant when the caller's `tenant_of` names one), `purge_mark_read_failed` (WARNING, unless the
+  caller's `on_unavailable` took it), `purge_tombstone_sweep_started` and `purge_tombstones_swept`
+  (INFO), `purge_tombstone_sweep_failed` and `housekeeping_rider_failed` (WARNING),
+  `housekeeping_rider_swept` (INFO). A path outside the caller's closed set is written as `unknown`.
 - **INFO** nos marcos caros e raros: consolidação Tier-2/Tier-3 concluída,
   pruning/re-embedding/poda de órfãos (contagens), and `event=retired_index_dropped`, once per
   index and database.

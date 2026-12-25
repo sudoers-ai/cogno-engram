@@ -39,10 +39,17 @@ veja `cogno/core/logging.py` no host como referência.
 - **Schema probe** (`schema_probe`): `graph_schema_ok|absent|unverified|stale`, and the same four for
   `documents_schema_*` and `store_schema_*`, with `stage=` and, when a re-ask changed the answer,
   `previous=`. `schema_check_skipped` (WARNING) when a stale store was started anyway. **`stale` is
-  the ERROR of this library**, an exception to rule 3: the process goes on, and every turn is worse
-  until somebody migrates. `reason=` quotes the SERVER, about this library's own statements over a
+  an ERROR**, an exception to rule 3: the process goes on, and every turn is worse until somebody
+  migrates. `reason=` quotes the SERVER, about this library's own statements over a
   scope that holds nothing. An error raised before the server answered may quote the connection
   string, so it is named by its class unless the caller passes `redact`.
+- **Retention** (`retention`): `memory_retention_started` (INFO: mode, window, ceiling),
+  `memory_retention_scopes` and `memory_retention_swept` (INFO, on every pass and at zero too, which is
+  the exception to rule 3's INFO: a rule of months that is silent cannot be told from one that never
+  ran), `memory_retention_capped` (WARNING), `memory_retention_failed` (WARNING, and **ERROR from the
+  third failed pass in a row**: the loop goes on, and nothing is being deleted). Scopes are counted,
+  never listed. The caller's `error_class` names the exception, and a companion's `name` and `rule`
+  are the caller's words: a class and constants, never text somebody wrote.
 - **INFO** nos marcos caros e raros: consolidação Tier-2/Tier-3 concluída,
   pruning/re-embedding/poda de órfãos (contagens), and `event=retired_index_dropped`, once per
   index and database.

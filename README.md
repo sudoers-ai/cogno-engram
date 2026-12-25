@@ -40,7 +40,7 @@ hits = await store.load_memories(
 
 ## `hypnos` — sleep-time consolidation (3-tier)
 
-Named for the god of sleep: consolidation runs while a session "sleeps". As everywhere in Cogno, **engram provides the steps, the host runs the loop** — there is no daemon here.
+Named for the god of sleep: consolidation runs while a session "sleeps". As everywhere in Cogno, **engram provides the steps, the host runs the loop** — there is no daemon here: a loop this library ships (`retention.sweep_forever`) is a coroutine the host starts, or does not.
 
 - **Tier 1 — `micro_consolidate`** — synchronous, per-turn, **LLM-free** (goal transitions, sentiment spikes, PII leaks, new-domain interest).
 - **Tier 2 — `periodic_consolidate`** — async, every N turns, LLM extraction (+ KG relations).
@@ -290,6 +290,26 @@ await maintenance.prune_memories(store, scope, older_than=timedelta(days=180), m
 await maintenance.reembed_memories(store, embedder, scope)      # after an embedding-model change
 await maintenance.prune_orphan_nodes(kg, scope)                 # drop edgeless graph nodes
 ```
+
+### Memories that leave by age — `cogno_engram.retention`
+
+`prune_memories` deletes in one scope; this decides which scopes, how much in one pass, and says
+what it is about to do. It is **dry unless you say otherwise**: approve the number first.
+
+```python
+from cogno_engram import retention
+
+would_remove, protected = await retention.sweep_once(store, scopes=["t1/u1"])     # deletes nothing
+
+await retention.sweep_forever(store, list_scopes=lambda: retention.retention_scopes(store),
+                              dry_run=False, days=180)         # armed, once a day, until cancelled
+```
+
+A pass visits the scopes it is given and no other: an empty list deletes nothing and a blank scope is
+refused. Only what is held at or below `max_confidence` may leave, `protected` is how many old
+memories that saved, and `max_per_pass` stops a wrong clock from taking the whole store. Rows of
+your own that follow the same rule go in as `companions=[retention.Companion("receipts", run)]`,
+where `await run(dry_run=...)` answers how many went.
 
 ### Can this database answer? — `cogno_engram.schema_probe`
 

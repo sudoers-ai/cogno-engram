@@ -32,6 +32,11 @@ path (`from cogno_engram import names`).
   (`refresh_schema`), and a refusal to start on a stale store (`enforce_store_schema`). No
   connection string reaches a verdict, a log line or an error: `redact` and `redact_dsn` are the
   caller's functions, and without them the text is left out. A stale schema is logged at ERROR.
+- **`retention`**: what calls `maintenance.prune_memories`. `sweep_once` makes one pass over the
+  scopes it is given, dry unless told, with a confidence ceiling and a cap per pass, and answers how
+  many the ceiling protected; `sweep_forever` is the coroutine a host starts, which says its rule and
+  its mode when it starts; `retention_scopes` lists every scope that holds a memory, accounts that
+  are gone included. A `Companion` is a table of the caller's that leaves on the same tick.
 
 ## Unreleased — two indexes no query needs are gone
 

@@ -55,6 +55,10 @@ ALLOWED: "dict[tuple[str, str, str], str]" = {
     ("ingest.py", "kb_extract_failed", "exception exc.detail"):
         "ExtractionError's documented field for the log; every value this library puts in it is a "
         "media type, a count or a class name",
+    ("retention.py", "memory_retention_scopes", "key scopes"):
+        "a count (%d of len): how many scopes hold a memory, never which",
+    ("retention.py", "memory_retention_swept", "key scopes"):
+        "a count (%d of len): how many scopes the pass visited, never which",
 }
 
 

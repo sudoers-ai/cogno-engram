@@ -25,6 +25,8 @@ remember**.
 | Sessions, turns, memories, knowledge graph, short-term buffer | **cogno-engram** |
 | Sleep-time consolidation (the *steps*) | **cogno-engram** (`hypnos`) |
 | The consolidation **worker loop**, cadence, billing | **host** |
+| Retention: the pass and its loop (`retention`) | **cogno-engram** |
+| Starting that loop, its window, and **arming** it | **host** |
 | Business identity (`tenant`/`user`), composing `scope` | **host** |
 | Atomicity (when to commit / `session_lock`) | **host** |
 | Feedback *capture* (emoji → ±1) | **host** (engram only honours it) |
@@ -391,6 +393,21 @@ text = chunking.join_passages(served.chunks)   # one passage per section, the ov
 - **Model swap.** A global embedder change leaves every version on the old label; until it is
   re-indexed, searches are lexical and marked. `stale_documents(embed_model=new)` lists the work
   and `reindex()` rebuilds one document from its stored original.
+
+## Retention: start it dry, read the number, then arm it
+
+```python
+from cogno_engram import retention
+
+task = asyncio.create_task(retention.sweep_forever(
+    store, list_scopes=lambda: retention.retention_scopes(store), dry_run=not ARMED,
+    companions=[retention.Companion("receipts", prune_receipts, rule="receipt_hours=24")]))
+```
+
+`event=memory_retention_started` says the mode, the window and every companion's own rule, and
+`event=memory_retention_swept` comes on every pass, at zero too: a rule of months removes nothing for
+months. `ARMED` is yours, and one for all the tables. Do not hang the task on the consolidation loop:
+a promise to delete that runs only when something else is switched on is not kept.
 
 ## Health: probe the schema at start, and again while it is bad
 

@@ -21,6 +21,7 @@ from cogno_engram.types import (
 )
 from cogno_engram.ports import KnowledgeGraph, MemoryStore
 from cogno_engram.types import MemoryRecord
+from cogno_engram.write_loss import scope_digest
 
 logger = logging.getLogger("cogno_engram.maintenance")
 
@@ -89,8 +90,8 @@ async def prune_memories(
     cutoff = now - older_than
     deleted = await store.delete_memories(scope, older_than=cutoff, category=category,
                                           max_confidence=max_confidence, dry_run=dry_run)
-    logger.info("stage=maintenance event=prune_memories scope=%s %s=%d category=%s",
-                scope, "would_remove" if dry_run else "removed", deleted, category or "*")
+    logger.info("stage=maintenance event=prune_memories scope_sha=%s %s=%d category=%s",
+                scope_digest(scope), "would_remove" if dry_run else "removed", deleted, category or "*")
     return deleted
 
 async def reembed_memories(
@@ -127,8 +128,8 @@ async def reembed_memories(
             # blank the stored embedding (``save_memory`` treats None as "clear"), turning a
             # transient provider hiccup into permanent data loss — leave the old vector alone.
             if not vec:
-                logger.warning("stage=maintenance event=reembed_skip_empty scope=%s id=%s",
-                               scope, m.id)
+                logger.warning("stage=maintenance event=reembed_skip_empty scope_sha=%s id=%s",
+                               scope_digest(scope), m.id)
                 continue
             await store.save_memory(MemoryRecord(scope, m.category, m.content,
                                                  confidence=m.confidence, embedding=vec))
@@ -136,7 +137,8 @@ async def reembed_memories(
         cursor = mems[-1].id
         if cursor is None or len(mems) < batch:
             break
-    logger.info("stage=maintenance event=reembed scope=%s reprocessed=%d", scope, count)
+    logger.info("stage=maintenance event=reembed scope_sha=%s reprocessed=%d",
+                scope_digest(scope), count)
     return count
 
 async def reembed_knowledge_nodes(
@@ -172,8 +174,8 @@ async def reembed_knowledge_nodes(
         vectors = await _embed_all(embedder, [n.label for n in nodes])
         for node, vec in zip(nodes, vectors):
             if not vec:      # never blank a stored vector over a transient embedder failure
-                logger.warning("stage=maintenance event=reembed_nodes_skip_empty scope=%s id=%s",
-                               scope, node.id)
+                logger.warning("stage=maintenance event=reembed_nodes_skip_empty scope_sha=%s id=%s",
+                               scope_digest(scope), node.id)
                 continue
             node.embedding = vec
             await kg.upsert_node(node)
@@ -181,7 +183,8 @@ async def reembed_knowledge_nodes(
         cursor = nodes[-1].id
         if cursor is None or len(nodes) < batch:
             break
-    logger.info("stage=maintenance event=reembed_nodes scope=%s reprocessed=%d", scope, count)
+    logger.info("stage=maintenance event=reembed_nodes scope_sha=%s reprocessed=%d",
+                scope_digest(scope), count)
     return count
 
 async def _embed_all(embedder: Any, texts: "list[str]") -> "list[list[float]]":
@@ -213,7 +216,8 @@ async def prune_orphan_nodes(kg: KnowledgeGraph, scope: str, *, limit: int = 100
         if not await kg.has_edges(scope, node.label):
             if await kg.delete_node(scope, node.label):
                 deleted += 1
-    logger.info("stage=maintenance event=prune_orphan_nodes scope=%s removed=%d", scope, deleted)
+    logger.info("stage=maintenance event=prune_orphan_nodes scope_sha=%s removed=%d",
+                scope_digest(scope), deleted)
     return deleted
 
 async def classify_edge_audience(
@@ -271,6 +275,6 @@ async def classify_edge_audience(
             # this function takes. The explicit setter is also what makes the migration
             # REVERSIBLE, which is the property the deploy note rests on.
             await kg.set_edge_audience(scope, e.source, e.target, e.relation, want)
-    logger.info("stage=maintenance event=classify_audience scope=%s dry_run=%s %s",
-                scope, dry_run, counts)
+    logger.info("stage=maintenance event=classify_audience scope_sha=%s dry_run=%s %s",
+                scope_digest(scope), dry_run, counts)
     return counts

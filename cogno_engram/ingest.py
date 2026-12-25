@@ -361,9 +361,9 @@ async def commit(store: Any, owner_key: str, document_id: str, version: int, *, 
         if gate is not None:
             try:
                 approved = bool(await gate(estimated))
-            except Exception:                            # noqa: BLE001 — a gate that cannot
-                logger.warning("event=kb_gate_failed document=%s version=%d",  # answer did not
-                               document_id, number, exc_info=True)              # approve
+            except Exception as exc:   # noqa: BLE001 — a gate that cannot answer did not approve
+                logger.warning("event=kb_gate_failed document=%s version=%d error=%s",
+                               document_id, number, type(exc).__name__)
                 approved = False
             if not approved:
                 return await _fail(store, owner_key, document_id, number, REASON_GATE_REFUSED,
@@ -375,9 +375,9 @@ async def commit(store: Any, owner_key: str, document_id: str, version: int, *, 
                 await pace(math.ceil(len(chunk.content) / CHARS_PER_TOKEN))
             try:
                 vector, used, has_usage = await _embed(embedder, chunk.content)
-            except Exception:                            # noqa: BLE001 — recorded as a reason
-                logger.warning("event=kb_embed_failed document=%s version=%d",
-                               document_id, number, exc_info=True)
+            except Exception as exc:                     # noqa: BLE001 — recorded as a reason
+                logger.warning("event=kb_embed_failed document=%s version=%d error=%s",
+                               document_id, number, type(exc).__name__)
                 return await _fail(store, owner_key, document_id, number, REASON_EMBED_FAILED,
                                    pages=pages, estimated_tokens=estimated,
                                    embedding_tokens=tokens, embedding_calls=calls + 1,

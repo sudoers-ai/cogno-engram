@@ -65,6 +65,12 @@ changes, and of what existed one method gains an option: `delete_memories(limit=
   environment. What does not certainly end there is refused at collection, and no message shows the
   connection string's password, wherever in the string it travels. Nothing in the package changes.
 
+### Fixed
+
+- **`examples/host_min.py`** takes the model backends from `cogno_synapse`, where they live, and
+  `tests/test_examples_import.py` imports every example, skipping one whose sibling library is not
+  installed.
+
 ## Unreleased — two indexes no query needs are gone
 
 ### Removed

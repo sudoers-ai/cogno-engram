@@ -10,7 +10,8 @@ opaque ``scope``, recall-before-cognition, persist-after, and the consolidation.
 Uses the zero-dependency in-memory engram adapters, so it runs with just Ollama —
 swap three constructors for Postgres/Redis in production (see the docs).
 
-Prereqs:  pip install -e ../cogno-core        # cogno-anima (sibling), editable
+Prereqs:  pip install -e ../cogno-core        # cogno-anima (sibling), editable; it brings
+                                              # cogno-synapse, the model transport
           a local Ollama at http://localhost:11434  (ollama pull mistral:latest)
 Run:      python3 examples/host_min.py
 """
@@ -21,13 +22,13 @@ import asyncio
 
 import httpx
 
-from cogno_anima.llm import CachingEmbedder, OllamaBackend, OllamaEmbedder
 from cogno_anima.stages.ego import EgoStage
 from cogno_anima.stages.id import IDStage
 from cogno_anima.stages.ner import IntentAnalyzer
 from cogno_anima.stages.noumeno import Noumeno
 from cogno_anima.stages.superego import SuperegoStage
 from cogno_anima.types import PipelineContext, ToolResult
+from cogno_synapse import CachingEmbedder, OllamaBackend, OllamaEmbedder
 
 from cogno_engram import hypnos, rerank
 from cogno_engram.adapters.in_memory import InMemoryBuffer, InMemoryGraph, InMemoryStore

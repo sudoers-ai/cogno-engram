@@ -528,7 +528,8 @@ found.outcome, found.options[0].label                  # ("ask", "Serena Dorvelo
 that has a name: `"sure"` with the entry, `"ask"` with what it may be, or `"none"`. The caller's
 `Policy` says how much a door accepts, and its default is the strictest. A look-alike (one wrong
 letter, the same sound, close letters) can only be asked about: no policy chooses one. A number or a
-lone letter that differs is another thing: «Class 2» is never offered for «Class 3». The rungs, the policy, the score, the record for a trace and the corpus every door runs
+lone letter that differs is another thing: «Class 2» is never offered for «Class 3», and a policy may
+ask for such neighbours apart (`siblings`). The rungs, the policy, the score, the record for a trace and the corpus every door runs
 (`cogno_engram.testing.name_cases`) are in [docs/NAMES.md](docs/NAMES.md).
 
 The parts it is built from can be used alone:

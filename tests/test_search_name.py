@@ -25,11 +25,11 @@ import pytest
 from cogno_engram import names
 from cogno_engram.names import (
     CLOSE_NAME_MIN, LOWEST_CUT, MAX_NAME_WORDS, MAX_NEAR_WORK, MAX_SAID_WORDS, MIN_NEAR_LETTERS,
-    NEAR_TIERS, NOT_FOUND, SURE_TIERS, Ambiguous, Candidate, Chosen, Entry, Kind, NameSearch, Option,
-    Policy, close_matches, name_tokens, one_letter_apart, resolve, same_sound, search_name, sound_key,
-    token_ratio)
+    MIN_NEAR_WORD, NEAR_TIERS, NOT_FOUND, SURE_TIERS, Ambiguous, Candidate, Chosen, Entry, Kind,
+    NameSearch, Option, Policy, Sibling, close_matches, name_tokens, one_letter_apart, resolve,
+    same_sound, search_name, sound_key, token_ratio)
 from cogno_engram.testing.name_cases import (
-    ALL_CASES, CASE_POLICY, CASE_TITLES, LABEL_CASES, LABEL_POLICY, failures)
+    ALL_CASES, CASE_KINDS, CASE_POLICY, CASE_TITLES, LABEL_CASES, LABEL_POLICY, failures)
 from cogno_engram.write_loss import scope_digest
 
 #: Everything a policy can loosen, loosened: what must not happen here happens nowhere.
@@ -47,9 +47,11 @@ def policies():
     combinations = itertools.product(
         ("no", "ask", "sure"), ("no", "ask", "sure"), ("no", "ask", "sure"),
         (None, 0.75, 0.8, CLOSE_NAME_MIN), (False, True), (False, True))
-    for part, contained, written, cut, letter, sound in itertools.islice(combinations, 0, None, 11):
+    for at, (part, contained, written, cut, letter, sound) in enumerate(
+            itertools.islice(combinations, 0, None, 11)):
         yield Policy(part=part, contained=contained, written=written, cut=cut, one_letter=letter,
-                     people=True, same_sound=sound, titles=CASE_TITLES, max_options=3)
+                     people=True, same_sound=sound, titles=CASE_TITLES, max_options=3,
+                     kind_words=CASE_KINDS if at % 2 else (), siblings=at % 4 < 2)
 
 
 # ── the corpus ───────────────────────────────────────────────────────────────────────────
@@ -65,9 +67,11 @@ def test_a_door_differs_from_another_only_where_its_policy_does():
         assert failures(partial(search_name, policy=policy), policy) == [], policy
 
 
-def test_without_titles_only_the_cases_that_type_one_are_not_asked():
-    skipped = [c for c in ALL_CASES if c.expected(Policy()) is None]
-    assert skipped and all(c.titled for c in skipped)
+def test_without_its_words_a_policy_is_asked_every_case_but_the_ones_that_type_them():
+    for policy, asks in [(Policy(), lambda c: c.titled or c.kinded), (CASE_POLICY, lambda c: c.kinded),
+                         (Policy(kind_words=CASE_KINDS), lambda c: c.titled)]:
+        skipped = [c.name for c in ALL_CASES if c.expected(policy) is None]
+        assert skipped == [c.name for c in ALL_CASES if asks(c)] != []
     assert failures(search_name, Policy()) == []
 
 
@@ -81,7 +85,7 @@ def test_the_corpus_lists_every_entry_whose_letters_come_near():
         typed = compared(case.typed)
         while case.titled and typed and typed[0] in CASE_TITLES:
             typed.pop(0)
-        if case.exact or not typed or not case.typed.isascii() or case.typed == "da":
+        if case.exact or case.kinded or not typed or not case.typed.isascii() or case.typed == "da":
             continue
         scores = {e.id: max(token_ratio(typed, compared(n)) for n in e.names) for e in case.entries}
         near = {i: round(s, 3) for i, s in scores.items() if s >= LOWEST_CUT}
@@ -167,7 +171,7 @@ DIFFERENT = [
     ("Night Course of Web Design - Team A", "Night Course of Web Design - Team B"),
     ("Night Course of Web Design 1", "Night Course of Web Design 2"), ("Data Track II", "Data Track III"),
     ("Data Track V", "Data Track X"), ("Chapter XVII", "Chapter XVIII"), ("Shirt XL", "Shirt XXL"),
-    ("Room 1 1", "Room 1"), ("Room B3", "Room B4"), ("Room 3B", "Room 3C"),
+    ("Room B3", "Room B4"), ("Room 3B", "Room 3C"),
     ("HR", "HQ"), ("CRM", "CRN"), ("C++", "C#"), ("C++", "C"), ("🚀", "🎉"), ("🚀", "🚀🚀"), ("!!!", "!!"),
     ("Команда 7", "Команда 8"), ("東京 1", "東京 2"), ("فريق 1", "فريق 2"),
     ("Turma A - Manhã", "Turma E - Manhã"),
@@ -176,15 +180,14 @@ DIFFERENT = [
 
 @pytest.mark.parametrize("one, other", DIFFERENT)
 def test_two_things_a_mark_apart_are_two_things(one, other):
-    """Neither is ever taken for the other, by any policy there is, nor offered in its place. The one
-    question left is about MORE than was typed, or less: «Room 1» may be short for «Room 1 1»."""
+    """Neither is ever taken for the other, by any policy there is, nor offered in its place."""
     both = [("a", one), ("b", other)]
     for typed, mine, theirs in ((one, "a", other), (other, "b", one)):
         assert search_name(typed, both).chosen.id == mine
         assert search_name(typed, both, policy=LOOSEST).chosen.id == mine
         missing = search_name(typed, [("x", theirs)], policy=LOOSEST)
         assert missing.chosen is None
-        assert not [o for o in missing.options if o.tier in NEAR_TIERS] or typed in theirs
+        assert not [o for o in missing.options if o.tier in NEAR_TIERS]
 
 
 def test_a_number_that_changed_is_never_offered_wherever_it_is():
@@ -214,15 +217,164 @@ def test_more_than_a_label_is_asked_about_when_the_rest_is_a_number_or_a_letter(
     assert ids(search_name("Night Class 3 Online", longer, policy=LOOSEST)) == ["q", "p"]
 
 
-def test_more_short_words_than_a_label_has_words_are_another_label():
-    policy = Policy(cut=LOWEST_CUT)
-    assert search_name("ab cd ef gh", [("p", "Ab Cd Ef")], policy=policy).outcome == "none"
-    assert ids(search_name("ab cd ef night", [("p", "Ab Cd Ef")], policy=policy)) == ["p"]
+def test_each_word_typed_is_like_a_word_of_the_label_and_not_only_the_average():
+    policy = Policy(cut=CLOSE_NAME_MIN)
+    long, near = "night course of web design for the first year", 0
+    for word in ("summer", "winter", "indoor", "support"):
+        for other in ("winter", "summer", "outdoor", "report", "wintre", "sumer", "indor", "suport"):
+            like = token_ratio([word], [other])
+            if word == other:
+                continue
+            found = search_name(f"{long} {word}", [("p", f"{long} {other}")], policy=policy)
+            assert token_ratio([*long.split(), word], [*long.split(), other]) >= CLOSE_NAME_MIN
+            assert ids(found) == (["p"] if like >= MIN_NEAR_WORD else []), (word, other, like)
+            near += like >= MIN_NEAR_WORD
+    assert near == 4
+    # a joining word is not one of them, and one word typed alone has the cut and nothing else
+    joined = search_name("the desing night yard", [("p", "Design Night Yard")], policy=Policy(cut=LOWEST_CUT))
+    assert ids(joined) == ["p"]
+    assert ids(search_name("Serola", [("p", "Serena")], policy=Policy(cut=LOWEST_CUT))) == []
+    assert ids(search_name("Sirina", [("p", "Serina")], policy=Policy(cut=LOWEST_CUT))) == ["p"]
+    assert ids(search_name("Mirela", [("p", "Mirna")], policy=Policy(cut=LOWEST_CUT))) == ["p"]    # 0.727
+
+
+def test_a_label_typed_as_it_is_registered_wins_over_its_twin():
+    twins = [("a", "Sales - North"), ("b", "Sales/North"), ("c", "Night - Team A"), ("d", "Team A - Night"),
+             ("e", "Staff (Day)"), ("f", "Staff Day"), ("g", "Launch"), ("h", "Launch 🚀"),
+             ("i", "Launch 🎉"), ("j", "Dorvelo, Serena"), ("k", "Serena Dorvelo")]
+    for policy in (Policy(), LOOSEST):
+        for id_, label in twins:
+            assert search_name(label, twins, policy=policy).chosen.id == id_
+            assert search_name(f"  {label.upper()} ", twins, policy=policy).chosen.id == id_
+        assert ids(search_name("north sales", twins, policy=policy)) == ["a", "b"]
+        assert ids(search_name("Sales - North", [*twins, ("z", "sales  -  north")], policy=policy)) == \
+            ["a", "b", "z"]
+    # an entry with no id is found and never chosen
+    assert search_name("Sales - North", [("", "Sales - North")]).outcome == "ask"
+    assert search_name("\u200b", [("p", "\u200b"), ("q", "")], policy=LOOSEST).outcome == "none"
+
+
+def test_another_emoji_than_the_label_has_is_asked_about():
+    for typed, label, outcome in [
+            ("Launch 🎉", "Launch 🚀", "ask"), ("Launch 🚀🎉", "Launch 🚀", "ask"), ("Launch", "Launch 🚀", "sure"),
+            ("Launch 🚀", "Launch", "sure"), ("🚀 launch 🚀", "Launch 🚀", "sure"),
+            ("*Launch* !!", "Launch ?", "sure")]:
+        found = search_name(typed, [("p", label)])
+        assert found.outcome == outcome, (typed, label)
+    both = [Entry("p", ("Launch 🚀", "Launch 🎉"))]
+    assert search_name("the launch 🎉", [Entry("p", ("Launch the 🚀", "Launch the 🎉"))]).chosen.id == "p"
+    assert search_name("launch 🎈", both).outcome == "ask"
+
+
+def test_a_zero_in_front_of_a_number_is_not_another_number():
+    for one, other in [("Lesson 01", "Lesson 1"), ("Room 007", "Room 7"), ("Report 03/04", "Report 3/4"),
+                       ("T04", "T4"), ("Floor 0", "Floor 00")]:
+        assert search_name(one, [("p", other)]).chosen.id == "p"
+        assert search_name(other, [("p", one)]).chosen.id == "p"
+    for one, other in [("Lesson 10", "Lesson 1"), ("Lesson 100", "Lesson 10"), ("Room 1.05", "Room 1.5"),
+                       ("Floor 0", "Floor 1")]:
+        assert search_name(one, [("p", other)], policy=LOOSEST).outcome == "none"
+    assert ids(search_name("lesson 001", [("p", "Lesson 01"), ("q", "Lesson 1")])) == ["p", "q"]
+
+
+KINDS = dataclasses.replace(LABEL_POLICY, kind_words={"group", "team", "class"}, siblings=False)
+
+
+@pytest.mark.parametrize("typed, labels, answer", [
+    ("group Sales", ["Sales", "Support"], "Sales"), ("Sales group", ["Sales"], "Sales"),
+    ("the group of the Sales", ["Sales"], "Sales"), ("sales of the group", ["Sales"], "Sales"),
+    ("GROUP: Sales", ["Sales"], "Sales"),
+    ("the group of the class Night", ["Class Night", "Night"], "Class Night"),
+    ("Night Sales of group", ["Night", "Night Sales"], "Night Sales"),
+    ("group class Night", ["Night"], "Night"), ("group A", ["A", "B"], "A"), ("the team B", ["B"], "B"),
+    ("Study Group", ["Study Group", "Study"], "Study Group"),
+    ("the study group", ["Study Group", "Study"], "Study Group"),
+    ("A Night group", ["A Night", "Night"], "A Night"), ("a group Night", ["A Night", "Night"], "Night"),
+    ("group", ["Group", "Sales"], "Group"), ("group 2", ["2", "3"], "2"),
+    # the word is not at an end, or nothing else was typed
+    ("Night group Yard", ["Night Yard"], ["Night Yard"]), ("group", ["Study Group"], []),
+    ("the group", ["Group Sales"], []), ("team group", ["Study Group", "Sales"], []),
+    # it may be the group, or short for a longer label
+    ("group Study", ["Study", "Study Group of Finance"], ["Study", "Study Group of Finance"]),
+    ("group Study", ["Study Group of Finance", "Sales"], ["Study Group of Finance"]),
+    ("group Sales", ["Group Night", "Sales"], "Sales"),
+    ("group Study", ["Study Group of Finance", "Study Hall"], ["Study Group of Finance"]),
+    ("team class Night", ["Class Night Shift", "Night Desk"], ["Class Night Shift"]),
+    # a number alone is asked about, unless some label uses that kind word
+    ("group 2", ["Class 2 - SQL", "Class 3"], ["Class 2 - SQL"]), ("class 2", ["Room 2"], ["Room 2"]),
+    ("class 4", ["Class 2", "Room 4"], []), ("class 4", ["Class 2", "4"], []),
+    ("group Salez", ["Sales"], ["Sales"]), ("groop Sales", ["Group Sales"], ["Group Sales"]),
+])
+def test_the_word_that_says_what_is_named_is_not_part_of_the_name(typed, labels, answer):
+    found = search_name(typed, [(label, label) for label in labels], policy=KINDS)
+    if isinstance(answer, str):
+        assert found.chosen.id == answer
+    else:
+        assert found.chosen is None and ids(found) == answer
+
+
+def test_a_text_too_long_to_be_a_name_contains_none():
+    typed = ["Serena", "Dorvelo", *["bla"] * (MAX_NAME_WORDS - 2)]
+    entries = [("p", "Serena Dorvelo"), ("q", "Joana Talverne")]
+    assert search_name(" ".join(typed), entries, policy=LOOSEST).chosen.tier == "contained"
+    assert search_name(" ".join([*typed, "bla"]), entries, policy=LOOSEST).outcome == "none"
+
+
+def test_a_kind_word_never_makes_a_part_enough_to_act():
+    acts = dataclasses.replace(KINDS, part="sure")
+    assert search_name("group Night", [("p", "Night Shift")], policy=acts).chosen.id == "p"
+    assert search_name("class 2", [("p", "Room 2")], policy=acts).outcome == "ask"
+    assert search_name("2", [("p", "Room 2")], policy=acts).chosen.id == "p"
+    assert search_name("group HR", [("p", "HR Office")], policy=acts).outcome == "ask"
+    assert search_name("group Ops", [("p", "Ops Office")], policy=acts).chosen.id == "p"
+    rivals = [("p", "Study"), ("q", "Study Group of Finance")]
+    assert ids(search_name("group study", rivals, policy=acts)) == ["p", "q"]
+    # the longer label is what keeps it from acting, and is not shown by a policy without parts
+    assert ids(search_name("group study", rivals, policy=Policy(kind_words={"group"}))) == ["p"]
+    one = [Entry("p", ("Study", "Study Group of Finance"))]
+    assert search_name("group study", one, policy=acts).chosen.id == "p"
+    alone = dataclasses.replace(acts, kind_words={"group"})
+    assert search_name("the group", [("p", "Study Group")], policy=alone).outcome == "none"
+    # without the words in the policy nothing is dropped
+    assert search_name("group Sales", [("p", "Sales")], policy=LABEL_POLICY).chosen.id == "p"
+    assert search_name("group Sales", [("p", "Sales")], policy=CASE_POLICY).outcome == "none"
+    assert Policy(kind_words=["Grupo", "CLASSE"]).kind_words == {"grupo", "classe"}
+    assert search_name("group Sales", [("p", "Sales")], "", KINDS).record["words"] == 2
+
+
+def test_the_neighbours_of_a_number_come_apart_and_never_as_options():
+    entries = [("a", "Class 2"), ("b", "Class 3"), ("c", "Room 4"), ("d", "Class"),
+               ("e", "Team of A"), ("f", "11")]
+    policy = dataclasses.replace(LOOSEST, siblings=True, max_options=2)
+    found = search_name("Class 4", entries, policy=policy)
+    assert (found.outcome, found.chosen, found.options) == ("none", None, ())
+    assert found.siblings == (Sibling("a", "Class 2"), Sibling("b", "Class 3"))
+    assert found.record["siblings"] == 3 and found.record["found"] == 0
+    strict = search_name("Class 4", entries, policy=Policy(siblings=True))
+    assert [s.id for s in strict.siblings] == ["a", "b", "d"]
+    assert [s.id for s in search_name("team B", entries, policy=policy).siblings] == ["e"]
+    assert search_name("Class 4", entries, policy=LOOSEST).siblings == ()
+    assert search_name("Class 4", entries, policy=LOOSEST).record["siblings"] == 0
+    for typed in ("Class 2", "Clas 2", "Night", "12", "Classy 4", ""):      # found, asked, or no words shared
+        answer = search_name(typed, entries, policy=policy)
+        assert answer.siblings == () and answer.record["siblings"] == 0, typed
+    assert "Class" not in repr(found) and repr(found.siblings[0]) == "Sibling()"
+    assert not isinstance(found.siblings[0], (Option, Chosen))
+
+
+def test_a_number_a_label_has_twice_is_a_part_of_it_and_never_the_other_way():
+    parts = Policy(part="ask")
+    assert ids(search_name("Report 8", [("p", "Report 8/8")], policy=parts)) == ["p"]
+    assert ids(search_name("Report 8/8", [("p", "Report 8/8/2026")], policy=parts)) == ["p"]
+    for typed, label in [("Report 8/8", "Report 8"), ("Room 1 1", "Room 1"), ("Report 8/8", "Report 8 2026")]:
+        assert search_name(typed, [("p", label)], policy=LOOSEST).outcome == "none"
+    assert search_name("Report 8", [("p", "Report 8/8")]).outcome == "none"
 
 
 def test_the_order_of_the_numbers_is_part_of_the_name():
     entries = [("p", "Minutes 03/04"), ("q", "Minutes 04/03/2026")]
-    assert search_name("minutes 3/4", entries, policy=LOOSEST).outcome == "none"
+    assert search_name("minutes 3/4", entries, policy=LOOSEST).chosen.id == "p"
+    assert search_name("minutes 4/3", entries[:1]).outcome == "none"
     assert search_name("04-03 minutes", [entries[1]], policy=LOOSEST).chosen.id == "q"
     assert search_name("03-04 minutes", [entries[1]], policy=Policy(part="sure")).outcome == "none"
     assert search_name("04/03 minutes", [entries[0]]).outcome == "none"
@@ -240,7 +392,8 @@ def test_an_emoji_and_a_sign_are_no_letters_of_the_score():
     assert search_name("🚀🚀🚀🚀", [("p", "🚀🚀🚀🎉")], policy=LOOSEST).record["top"] is None
 
 
-@pytest.mark.parametrize("sign", ["🚀", "👨\u200d👩\u200d👧", "❤\ufe0f", "👍🏽", "???", "-", "...", "🇧🇷", "3\ufe0f\u20e3"])
+@pytest.mark.parametrize("sign", [
+    "🚀", "👨\u200d👩\u200d👧", "❤\ufe0f", "👍🏽", "???", "-", "...", "🇧🇷", "3\ufe0f\u20e3"])
 def test_a_label_with_no_word_is_itself_and_nothing_else(sign):
     entries = [("a", "Launch 🚀"), ("b", sign), ("c", "🎈"), ("d", "?")]
     assert search_name(f" {sign} ", entries, policy=LOOSEST).chosen.id == "b"
@@ -251,7 +404,8 @@ def test_a_label_with_no_word_is_itself_and_nothing_else(sign):
 def test_a_number_and_the_letters_glued_to_it_are_two_words():
     for one, other in [("Shampoo 300ml", "shampoo 300 ML"), ("Room3B", "room 3 b"),
                        ("Juice 1,5L", "Juice 1.5 l"),
-                       ("Keycap 3\ufe0f\u20e3", "keycap 3"), ("Área 20m²", "area 20 m2"), ("Brand™ X", "brand x")]:
+                       ("Keycap 3\ufe0f\u20e3", "keycap 3"), ("Área 20m²", "area 20 m2"),
+                       ("Brand™ X", "brand x")]:
         assert search_name(one, [("p", other)]).chosen.id == "p"
         assert search_name(other, [("p", one)]).chosen.id == "p"
     assert search_name("Room 3B", [("p", "Room B3")]).outcome == "none"
@@ -289,6 +443,20 @@ def test_an_answer_that_says_two_things_does_not_build():
             ("maybe", None, ()), (None, None, ())]:
         with pytest.raises(ValueError):
             NameSearch(outcome, who, options)
+    sibling = (Sibling("p1", "Class 2"),)
+    assert NameSearch("none", None, (), siblings=sibling).siblings == sibling
+    for outcome, who, options in [("sure", chosen, ()), ("ask", None, (option,))]:
+        with pytest.raises(ValueError):
+            NameSearch(outcome, who, options, siblings=sibling)
+
+
+def test_what_was_built_does_not_change():
+    chosen = Chosen("p1", "Serena", 1.0, "words")
+    for value, name in [(chosen, "id"), (chosen, "tier"), (Option("p1", "Serena", 0.9, "close"), "tier"),
+                        (NameSearch("sure", chosen, ()), "chosen"), (Policy(), "cut"),
+                        (Entry("p1", ("Serena",)), "id"), (Sibling("p1", "Serena"), "id")]:
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(value, name, "p2")
     assert NameSearch("sure", chosen, ()) == NameSearch("sure", chosen, (), {"door": "x"})
 
 
@@ -389,8 +557,8 @@ def test_with_no_policy_only_the_id_or_the_whole_name_is_an_answer():
     assert search_name("fidral DÁLMO", entries).chosen == Chosen("p2", "Dalmo Fidral", 1.0, "words")
 
 
-def test_with_no_policy_it_answers_what_resolve_does():
-    outcomes = set()
+def test_with_no_policy_it_answers_what_resolve_does_and_a_text_typed_whole_wins_a_tie():
+    outcomes, won = set(), 0
     for typed, entries in _directories(800, seed=9):
         entries += entries[:1] if len(typed) % 3 == 0 else [("twin", typed)] if len(typed) % 3 == 1 else []
         known = resolve("group", typed, [Candidate(*e) for e in entries])
@@ -399,27 +567,37 @@ def test_with_no_policy_it_answers_what_resolve_does():
         if known is NOT_FOUND:
             assert found.outcome == "none"
         elif isinstance(known, Ambiguous):
-            assert ids(found) == [c.stable_id for c in known.candidates]
+            tied = [c.stable_id for c in known.candidates]
+            same_text = [i for i in tied if " ".join(dict(entries)[i].split()) == " ".join(typed.split())]
+            assert ids(found) == (tied if len(same_text) != 1 else [])
+            if len(same_text) == 1:
+                assert found.chosen.id == same_text[0]
+                won += 1
         else:
             assert (found.chosen.id, found.chosen.label) == (known.stable_id, known.label)
-    assert outcomes == {"sure", "ask", "none"}
+    assert outcomes == {"sure", "ask", "none"} and won > 3
 
 
-def test_by_the_cut_alone_it_offers_what_close_matches_does():
+def test_by_the_cut_alone_it_offers_what_close_matches_does_but_for_a_word_like_no_other():
     """The same entries, in the same order and with the same scores: the bound skips work, never an
-    entry, and the metric is the one :func:`token_ratio` already was."""
-    policy, offered = Policy(cut=CLOSE_NAME_MIN, max_options=99), 0
+    entry, and the metric is the one :func:`token_ratio` already was. What is left out has a word typed
+    that no word of the label is like."""
+    policy, offered, left_out = Policy(cut=CLOSE_NAME_MIN, max_options=99), 0, 0
     for typed, entries in _directories(1_000, seed=3):
         found = search_name(typed, entries, policy=policy)
         if found.chosen or (found.options and found.options[0].tier == "words"):
             continue
-        close = close_matches(name_tokens(typed), entries, lambda e: (e[1],))
-        assert [(o.score, o.id) for o in found.options] == [(s, e[0]) for s, e in close]
-        offered += len(close)
+        words = name_tokens(typed)
+        close = close_matches(words, entries, lambda e: (e[1],))
+        alike = [(s, e[0]) for s, e in close if len(words) == 1 or all(
+            token_ratio([w], e[1].split()) >= MIN_NEAR_WORD for w in words if w not in ("de", "da"))]
+        assert [(o.score, o.id) for o in found.options] == alike
+        offered += len(alike)
+        left_out += len(close) - len(alike)
         scores = sorted((token_ratio(name_tokens(typed), e[1].split()) for e in entries), reverse=True)
         assert found.record["top"] == round(scores[0], 3)
         assert found.record["second"] == (round(scores[1], 3) if scores[1:] else None)
-    assert offered > 250
+    assert offered > 200 and left_out > 5
 
 
 @pytest.mark.parametrize("wrong", [
@@ -431,7 +609,8 @@ def test_by_the_cut_alone_it_offers_what_close_matches_does():
     {"max_options": 3.0}, {"max_options": None}, {"door": "Serena Dorvelo"}, {"door": "a" * 33},
     {"door": None}, {"door": "ask me"}, {"titles": "dr", "people": True},
     {"titles": {"dona maria"}, "people": True}, {"titles": {""}, "people": True},
-    {"kind": "persom"},
+    {"kind": "persom"}, {"siblings": 1}, {"siblings": None}, {"kind_words": "group"},
+    {"kind_words": {"the group"}}, {"kind_words": {"!"}},
 ], ids=str)
 def test_a_policy_outside_its_table_is_refused(wrong):
     with pytest.raises(ValueError):
@@ -507,7 +686,24 @@ def test_two_names_and_the_qualifiers_of_one_entry_are_joined():
     assert search_name("Rosa Vuel, turma azul (tarde)", entries).chosen.id == "p1"
     assert search_name("Rosa Vuel tarde", entries).outcome == "ask"
     assert search_name("Rosa Vuel manhã", entries).outcome == "none"
+    numbered = [Entry("p1", ("Class 3",), frozenset({"tarde"})), Entry("p2", ("Class 5",), frozenset({"7"}))]
+    assert search_name("Class 3 tarde", numbered).chosen.id == "p1"
+    assert search_name("Class 3 tarde tarde", numbered).outcome == "none"
+    assert search_name("Class 5 7", numbered).chosen.id == "p2"
     assert search_name("tarde", entries, policy=LOOSEST).outcome == "none"
+
+
+def test_an_entry_answers_with_the_most_alike_of_its_names_and_the_words_in_any_order():
+    for listed in (("Serena Dorvel", "Serena Dorvelo"), ("Serena Dorvelo", "Serena Dorvel"),
+                   ("Serena Dorvelo", "Pintura")):
+        found = search_name("Serina Dorvelo", [Entry("p1", listed), ("p2", "Dalmo Fidral")], policy=LOOSEST)
+        assert ids(found) == ["p1"] and round(found.options[0].score, 3) == found.record["top"] == 0.917
+    assert search_name("Bo Al", [("p1", "Al Bo")]).chosen.id == "p1"
+    # a joining word tells nobody apart
+    assert ids(search_name("Serina de Dorvelo", [("p1", "Serena da Dorvelo")], policy=LOOSEST)) == ["p1"]
+    numbered = [Entry("p1", ("Class 2", "Yard"))]
+    policy = dataclasses.replace(LOOSEST, siblings=True)
+    assert [s.id for s in search_name("Class 4", numbered, policy=policy).siblings] == ["p1"]
 
 
 # ── the name the asker wrote ─────────────────────────────────────────────────────────────
@@ -530,6 +726,7 @@ def test_what_the_asker_wrote_counts_only_when_the_query_is_not_theirs():
 
 @pytest.mark.parametrize("typed, label", [
     ("dra", "Dora Orvane"), ("Dra.", "Clínica Dra Orvane"), ("prof dr", "Casa Prof Dr Dalmo"),
+    ("Dr.", "Dra."), ("prof", "Dra"), ("hr rs", "HRS"),
     ("da", "Dal Dorvelo"), ("de la", "Casa de la Orvane"), ("the", "Theo Orvane")])
 def test_a_title_or_a_joining_word_alone_is_neither_a_part_nor_a_slip_of_a_name(typed, label):
     assert search_name(typed, [("p", label)], policy=LOOSEST).outcome == "none"
@@ -543,6 +740,16 @@ def test_a_query_that_is_somebody_elses_slip_is_asked_about_and_the_written_come
     assert found.record["from"] == "said"
     exact = dataclasses.replace(LOOSEST, cut=None, one_letter=False, same_sound=False)
     assert search_name("Serina Dorvelo", entries, "o Dalmo Fidral chegou", exact).chosen.id == "p2"
+
+
+def test_a_message_that_wrote_two_names_or_another_name_of_the_same_entry_is_not_an_answer():
+    entries = [("p1", "Pintura"), ("p2", "Serena Dorvelo")]
+    found = search_name("painting", entries, "a pintura da Serena Dorvelo", LOOSEST)
+    assert found.chosen is None and ids(found) == ["p1"]                # only one can be it, and it is asked
+    # the name with as many words as the query is not the one that was written
+    other = [Entry("p1", ("Pintura", "Quadra Norte"))]
+    assert search_name("north yard", other, "a pintura", LOOSEST).outcome == "none"
+    assert search_name("north yard", other, "a quadra norte", LOOSEST).chosen.id == "p1"
 
 
 def test_a_message_past_the_limit_is_not_read_at_all():
@@ -658,6 +865,8 @@ def test_what_is_not_seen_is_not_typed():
 def test_an_address_stays_whole_and_the_words_around_it_do_not():
     entries = [("p1", "serena.m@example.com"), ("p2", "Dalmo Fidral")]
     assert search_name("serena.m@example.com", entries).chosen.id == "p1"
+    for typed, listed in (("0ana@example.com", "ana@example.com"), ("ana@example.com", "0ana@example.com")):
+        assert search_name(typed, [("p1", listed)], policy=LOOSEST).chosen is None      # a zero is «01» only
     assert search_name("serena", entries, policy=LOOSEST).outcome == "none"
     assert search_name("painting", [("p1", "Pintura")], "mande a serena.m@example.com: pintura!", LOOSEST
                        ).chosen.id == "p1"
@@ -681,7 +890,7 @@ def _baited(**more):
 
 def test_the_record_holds_numbers_and_closed_labels_and_nobody():
     keys = {"door", "kind", "from", "words", "pool", "outcome", "tier", "found", "shown", "top", "second",
-            "cut", "options", "chosen", "capped"}
+            "cut", "options", "chosen", "siblings", "capped"}
     outcomes = set()
     for found in _baited():
         record = found.record
@@ -718,6 +927,7 @@ def test_the_record_of_a_none_says_how_near_the_best_came_and_none_is_not_measur
     assert (alone["top"], alone["second"]) == (0.667, None)
     longer = search_name("Serena da Orvane Vuel", [("p1", "Serena Vuel")], policy=LOOSEST)
     assert longer.chosen.score == longer.record["top"] == 0.5
+    assert (longer.record["tier"], longer.record["from"], missed["tier"]) == ("contained", "argument", None)
 
 
 def test_nothing_is_logged_and_no_value_shows_who_it_is_about(caplog):
@@ -798,6 +1008,10 @@ def test_a_message_typed_as_a_name_and_a_message_said_cost_one_pass(cost):
     entries = list(_crowd(300)) + [("p", "Serena Dorvelo")]
     found = search_name(page, entries, page, LOOSEST)
     assert ids(found) == ["p"] and found.record["capped"] is True and found.record["words"] == 40_000
+    assert cost.cost < 600_000
+    kinds = dataclasses.replace(LOOSEST, kind_words={"group"}, siblings=True)
+    cost.cost = 0
+    assert search_name("group " * 20_000 + "Dalmo", entries, policy=kinds).outcome == "none"
     assert cost.cost < 600_000
     numbers = "7 " * 20_000                                  # a mark each, for every entry to weigh
     assert search_name(numbers, [*entries, ("q", "Room 7")], numbers, LOOSEST).outcome == "none"

@@ -25,19 +25,23 @@ from typing import Any, Callable, Iterable, Optional
 
 from cogno_engram.names import CLOSE_NAME_MIN, Entry, Policy
 
-__all__ = ["CASE_TITLES", "CASE_POLICY", "LABEL_POLICY", "Near", "NameCase", "NAME_CASES",
+__all__ = ["CASE_TITLES", "CASE_KINDS", "CASE_POLICY", "LABEL_POLICY", "Near", "NameCase", "NAME_CASES",
            "LABEL_CASES", "ALL_CASES", "failures"]
 
 #: The titles the corpus types, folded. A door whose policy leaves one of them out is not asked the
 #: cases that need it (:attr:`NameCase.titled`).
 CASE_TITLES = frozenset({"dr", "dra", "prof", "professora"})
 
+#: The words of the corpus that say what kind of thing is named (:attr:`NameCase.kinded`).
+CASE_KINDS = frozenset({"group", "document"})
+
 #: A policy with every rung on: whole words act, a longer name asks, a look-alike asks.
 CASE_POLICY = Policy(part="sure", contained="ask", written="sure", cut=CLOSE_NAME_MIN,
                      one_letter=True, people=True, same_sound=True, titles=CASE_TITLES)
 
 #: A policy for things that are not people, which most often share words: a part of a label asks.
-LABEL_POLICY = Policy(part="ask", contained="ask", written="sure", cut=CLOSE_NAME_MIN, one_letter=True)
+LABEL_POLICY = Policy(part="ask", contained="ask", written="sure", cut=CLOSE_NAME_MIN, one_letter=True,
+                      kind_words=CASE_KINDS, siblings=True)
 
 
 @dataclass(frozen=True)
@@ -55,9 +59,10 @@ class Near:
 class NameCase:
     """One typing and who it is. Each rung holds the ids it finds, and is read only when the ones
     before it are empty or off. ``near`` lists every entry whose letters score 0.70 or more, except
-    the ones in ``apart``: alike as they are, a number or a short word makes them ANOTHER thing, and no
-    policy offers them as a look-alike. ``doubt``: the whole name was typed AND a number or a lone letter
-    more, which is enough to ask and never to act."""
+    the ones in ``apart``: alike as they are, a number, a short word or a word like none of theirs makes
+    them ANOTHER thing, and no policy offers them as a look-alike. ``doubt``: what was typed differs by a
+    number, a lone letter or an emoji, which is enough to ask and never to act. ``siblings``: the entries
+    with the same words and other numbers, for when nothing is found."""
 
     name: str
     family: str
@@ -65,6 +70,7 @@ class NameCase:
     entries: "tuple[Entry, ...]"
     said: str = ""
     titled: bool = False
+    kinded: bool = False
     doubt: bool = False
     exact: "tuple[str, ...]" = ()
     part: "tuple[str, ...]" = ()
@@ -72,11 +78,13 @@ class NameCase:
     written: "tuple[str, ...]" = ()
     near: "tuple[Near, ...]" = ()
     apart: "tuple[str, ...]" = ()
+    siblings: "tuple[str, ...]" = ()
 
     def expected(self, policy: Policy) -> "Optional[tuple[str, frozenset[str]]]":
-        """``(outcome, ids)`` under ``policy``, or ``None`` when it does not have the titles this
-        case types."""
-        if self.titled and not CASE_TITLES <= policy.titles:
+        """``(outcome, ids)`` under ``policy``, or ``None`` when it does not have the titles, or the
+        kind words, that this case types."""
+        if (self.titled and not CASE_TITLES <= policy.titles) or \
+                (self.kinded and not CASE_KINDS <= policy.kind_words):
             return None
         near = {n.id for n in self.near
                 if (policy.cut is not None and n.score >= policy.cut)
@@ -157,7 +165,7 @@ NAME_CASES: "tuple[NameCase, ...]" = (
              near=(Near("p2", 0.875),)),
     NameCase("nor is one short word", "short names", "Ane", _ANDRE, near=(Near("p2", 0.75),)),
     NameCase("San is not Sandra", "short names", "San Talverne", _people("Sandra Talverne"),
-             near=(Near("p1", 0.833),)),
+             apart=("p1",)),
     NameCase("Aiana is not Adriana", "short names", "Aiana", _people("Adriana Zolvuk"),
              near=(Near("p1", 0.833),)),
     # ── ids ──
@@ -179,10 +187,10 @@ NAME_CASES: "tuple[NameCase, ...]" = (
     NameCase("the word that joins a name", "part", "da", _people("Jonas da Dorvelo")),
     # ── more than the name ──
     NameCase("a surname more than registered", "contained", "Dalmo Quilante Fidral", _STAFF,
-             contained=("p2",), near=(Near("p2", 0.762),)),
+             contained=("p2",), apart=("p2",)),
     NameCase("two names inside a longer one", "contained", "Lia Noronte Corbane Vuel",
              _people("Lia Corbane", "Lia Noronte Corbane"), contained=("p1", "p2"),
-             near=(Near("p1", 0.714), Near("p2", 0.821))),
+             apart=("p1", "p2")),
     NameCase("one registered word inside", "contained", "Pintura Moderna", _people("Pintura")),
     # ── registered qualifiers ──
     NameCase("two people of one name, told apart", "qualifiers", "Rosa Zolvuk (Morning)", _TWINS,
@@ -301,6 +309,12 @@ _TRACKS = _people("Data Track II", "Data Track III", "Web Track", "Level 1A", "#
 _SIGNS = _people("🚀", "🎉", "!!!", "Launch 🚀")
 _SCRIPTS = _people("Équipe Örvane 1", "Команда 7", "東京 Team 1", "فريق الشمال 2")
 
+_MENU = _people("Rice Cake with Nuts", "Rice Cake Large", "Blue Pencil Case M", "Lemon Soda 1 L")
+_PAGES = _people("Price Table March 2026", "Field Guide for Indoor Use")
+_TWIN_LABELS = _people("Sales - North", "Sales/North", "Launch 🚀", "Launch 🎉")
+_LESSONS = _people("Lesson 1", "Lesson 02", "Lesson 10", "Report 03/04")
+_TEAMS = _people("Sales", "Night Shift", "Study Group", "Study", "Group B")
+
 LABEL_CASES: "tuple[NameCase, ...]" = (
     # ── groups: years, numbers, emoji, separators ──
     NameCase("a group as registered", "groups", "Sales 2026 🚀", _GROUPS, exact=("p1",)),
@@ -323,38 +337,47 @@ LABEL_CASES: "tuple[NameCase, ...]" = (
     NameCase("a slip alone, two years", "groups", "Salez", _GROUPS,
              near=(Near("p1", 0.8, "one_letter same_sound"), Near("p2", 0.8, "one_letter same_sound"))),
     NameCase("a group and more", "groups", "Finance Team A Reports", _GROUPS, contained=("p5",),
-             near=(Near("p5", 0.795),)),
+             apart=("p5",)),
     NameCase("a group and another number", "groups", "Finance Team A 2026", _GROUPS, contained=("p5",),
-             doubt=True, apart=("p5",)),
+             doubt=True, apart=("p5",), siblings=("p5", "p6")),
     # ── a number or a lone letter is another thing ──
-    NameCase("another year", "another thing", "Sales 2027", _GROUPS, apart=("p1", "p2")),
-    NameCase("another class", "another thing", "Class 4 - SQL", _GROUPS),
-    NameCase("another team", "another thing", "Finance Team C", _GROUPS, apart=("p5", "p6")),
+    NameCase("another year", "another thing", "Sales 2027", _GROUPS, apart=("p1", "p2"),
+             siblings=("p1", "p2")),
+    NameCase("another class", "another thing", "Class 4 - SQL", _GROUPS, siblings=("p3", "p4")),
+    NameCase("another team", "another thing", "Finance Team C", _GROUPS, apart=("p5", "p6"),
+             siblings=("p5", "p6")),
     NameCase("another team of a long name", "another thing", "Night Course of Web Design - Team B",
-             _GROUPS, apart=("p7",)),
-    NameCase("class two for class three", "another thing", "Class 2", _people("Class 3")),
-    NameCase("team A for team B", "another thing", "Team A", _people("Team B"), apart=("p1",)),
-    NameCase("the number twice", "another thing", "Room 1 1", _people("Room 1"), apart=("p1",)),
+             _GROUPS, apart=("p7",), siblings=("p7",)),
+    NameCase("class two for class three", "another thing", "Class 2", _people("Class 3"),
+             siblings=("p1",)),
+    NameCase("team A for team B", "another thing", "Team A", _people("Team B"), apart=("p1",),
+             siblings=("p1",)),
+    NameCase("the number twice", "another thing", "Room 1 1", _people("Room 1"), apart=("p1",),
+             siblings=("p1",)),
     NameCase("the letter before the number", "another thing", "Level A1", _people("Level 1A"),
-             near=(Near("p1", 1.0),)),
+             near=(Near("p1", 1.0),), siblings=("p1",)),
     NameCase("letter and number as registered", "another thing", "level 1 a", _TRACKS, exact=("p4",)),
     # ── documents: versions and dates ──
     NameCase("a document and its version", "documents", "student handbook v3", _DOCUMENTS, exact=("p2",)),
     NameCase("a document without its version", "documents", "Student Handbook", _DOCUMENTS,
              part=("p1", "p2"), near=(Near("p1", 1.0), Near("p2", 1.0))),
-    NameCase("a version nobody has", "documents", "Student Handbook v4", _DOCUMENTS, apart=("p1", "p2")),
+    NameCase("a version nobody has", "documents", "Student Handbook v4", _DOCUMENTS, apart=("p1", "p2"),
+             siblings=("p1", "p2")),
     NameCase("a slip beside the right version", "documents", "Student Handbok V2", _DOCUMENTS,
              near=(Near("p1", 0.983),), apart=("p2",)),
     NameCase("a date", "documents", "minutes 2026/03/04", _DOCUMENTS, exact=("p3",)),
     NameCase("a date written the other way round", "documents", "Minutes 04/03/2026", _DOCUMENTS,
-             near=(Near("p3", 1.0), Near("p4", 1.0))),
-    NameCase("a date nobody has", "documents", "Minutes 2026-03-05", _DOCUMENTS, apart=("p3", "p4")),
+             near=(Near("p3", 1.0), Near("p4", 1.0)), siblings=("p3", "p4")),
+    NameCase("a date nobody has", "documents", "Minutes 2026-03-05", _DOCUMENTS, apart=("p3", "p4"),
+             siblings=("p3", "p4")),
     NameCase("a title and its file extension", "documents", "price list march 2026 pdf", _DOCUMENTS,
              exact=("p5",)),
     # ── products: units ──
     NameCase("the unit glued to the number", "products", "shampoo 300ml", _PRODUCTS, exact=("p1",)),
-    NameCase("another size", "products", "Shampoo 400 ml", _PRODUCTS, apart=("p1", "p2")),
-    NameCase("another unit", "products", "Shampoo 500 g", _PRODUCTS, apart=("p3",)),
+    NameCase("another size", "products", "Shampoo 400 ml", _PRODUCTS, apart=("p1", "p2"),
+             siblings=("p1", "p2", "p3")),
+    NameCase("another unit", "products", "Shampoo 500 g", _PRODUCTS, apart=("p3",),
+             siblings=("p1", "p2", "p3")),
     NameCase("a product without its size", "products", "shampoo", _PRODUCTS, part=("p1", "p2", "p3"),
              near=(_word("p1"), _word("p2"), _word("p3"))),
     NameCase("a slip and no size", "products", "Shanpoo", _PRODUCTS,
@@ -373,7 +396,8 @@ LABEL_CASES: "tuple[NameCase, ...]" = (
     NameCase("the letter without its sign", "acronyms", "C", _SHORT, apart=("p5", "p6")),
     # ── courses, tracks, tags ──
     NameCase("a roman numeral", "tracks and tags", "data track iii", _TRACKS, exact=("p2",)),
-    NameCase("another roman numeral", "tracks and tags", "Data Track IV", _TRACKS, apart=("p1", "p2")),
+    NameCase("another roman numeral", "tracks and tags", "Data Track IV", _TRACKS, apart=("p1", "p2"),
+             siblings=("p1", "p2")),
     NameCase("a tag without its sign", "tracks and tags", "Promo", _TRACKS, exact=("p5",)),
     NameCase("a slip in a tag", "tracks and tags", "#pronto", _TRACKS, near=(Near("p5", 0.727),)),
     NameCase("a slip in a track", "tracks and tags", "Web Trak", _TRACKS, near=(Near("p3", 0.944),)),
@@ -387,6 +411,56 @@ LABEL_CASES: "tuple[NameCase, ...]" = (
              _people("Turma 3", "Turma 5"), said="a turma 3 abriu?"),
     NameCase("a label of another length", "written labels", "painting", _people("Team A", "Suporte"),
              said="o Team A pediu a pintura"),
+    # ── one word that differs, among words that are the same ──
+    NameCase("without for with", "one word", "Rice Cake without Nuts", _MENU, apart=("p1",)),
+    NameCase("another size in words", "one word", "Rice Cake Small", _MENU, apart=("p1", "p2")),
+    NameCase("another flavour", "one word", "Mango Soda 1 L", _MENU, apart=("p4",)),
+    NameCase("a thing named like the start of another", "one word", "Blue Pen", _MENU, apart=("p3",)),
+    NameCase("another month", "one word", "Price Table May 2026", _PAGES, apart=("p1",)),
+    NameCase("another use", "one word", "Field Guide for Outdoor Use", _PAGES, apart=("p2",)),
+    NameCase("two slips, each near its word", "one word", "Feild Guide for Indor Use", _PAGES,
+             near=(Near("p2", 0.942),)),
+    NameCase("a word much like the other", "one word", "Bakery Vuqo", _people("Bakery Vuqa"),
+             near=(Near("p1", 0.875),)),
+    # ── two labels of the same words ──
+    NameCase("a twin as registered", "twins", "Sales/North", _TWIN_LABELS, exact=("p2",)),
+    NameCase("its twin as registered", "twins", "Sales - North", _TWIN_LABELS, exact=("p1",)),
+    NameCase("a twin in capitals", "twins", "SALES/NORTH", _TWIN_LABELS, exact=("p2",)),
+    NameCase("the words of two twins", "twins", "north sales", _TWIN_LABELS, exact=("p1", "p2")),
+    NameCase("the emoji that tells two apart", "twins", "launch 🎉", _TWIN_LABELS, exact=("p4",)),
+    NameCase("the label with no emoji", "twins", "Launch", _TWIN_LABELS, exact=("p3", "p4")),
+    NameCase("another emoji than the label's", "twins", "Launch 🎈", _TWIN_LABELS[2:3], exact=("p3",),
+             doubt=True),
+    # ── one number, two ways to write it ──
+    NameCase("a zero in front", "zeros", "Lesson 01", _LESSONS, exact=("p1",)),
+    NameCase("a zero nobody typed", "zeros", "lesson 2", _LESSONS, exact=("p2",)),
+    NameCase("a zero that is part of the number", "zeros", "Lesson 100", _LESSONS, apart=("p1", "p3"),
+             siblings=("p1", "p2", "p3")),
+    NameCase("a number the label has twice", "zeros", "Lesson 8", _people("Lesson 8/8"), part=("p1",),
+             near=(Near("p1", 1.0),), siblings=("p1",)),
+    NameCase("a date with no zeros", "zeros", "Report 3/4", _LESSONS, exact=("p4",)),
+    # ── the word that says what is named ──
+    NameCase("the kind in front", "kind words", "group Sales", _TEAMS, kinded=True, exact=("p1",)),
+    NameCase("the kind behind", "kind words", "Night Shift group", _TEAMS, kinded=True, exact=("p2",)),
+    NameCase("the kind and what joins it", "kind words", "the group of Sales", _TEAMS, kinded=True,
+             exact=("p1",)),
+    NameCase("the kind twice", "kind words", "document group Sales", _TEAMS, kinded=True, exact=("p1",)),
+    NameCase("the kind is part of the name", "kind words", "study group", _TEAMS, kinded=True,
+             exact=("p3",)),
+    NameCase("the name without its kind", "kind words", "Study", _TEAMS, kinded=True, exact=("p4",)),
+    NameCase("the kind and a lone letter", "kind words", "group B", _TEAMS, kinded=True, exact=("p5",)),
+    NameCase("the kind and a slip", "kind words", "group Salez", _TEAMS, kinded=True,
+             near=(Near("p1", 0.8, "one_letter same_sound"),)),
+    NameCase("the kind alone", "kind words", "the group", _TEAMS, kinded=True),
+    NameCase("the kind and a part", "kind words", "group Night", _TEAMS, kinded=True, part=("p2",),
+             near=(_word("p2"),)),
+    NameCase("the kind and a number", "kind words", "group 4", _people("Class 4 - SQL"), kinded=True,
+             part=("p1",), doubt=True, near=(_word("p1"),)),
+    NameCase("a number of that kind", "kind words", "document 4", _people("Document 2", "Invoice 4"),
+             kinded=True, siblings=("p1",)),
+    NameCase("a translated group and its kind", "kind words", "Night Class Group",
+             _people("Turma da Noite", "Suporte"), said="avise o grupo turma da noite", kinded=True,
+             written=("p1",)),
     # ── labels that are only signs ──
     NameCase("only an emoji", "only signs", "🚀", _SIGNS, exact=("p1",)),
     NameCase("an emoji nobody registered", "only signs", "🎈", _SIGNS),
@@ -396,11 +470,13 @@ LABEL_CASES: "tuple[NameCase, ...]" = (
     NameCase("a word beside an emoji", "only signs", "launch", _SIGNS, exact=("p4",)),
     # ── labels in other scripts ──
     NameCase("a label without its accents", "label scripts", "Equipe Orvane 1", _SCRIPTS, exact=("p1",)),
-    NameCase("an accented label, another number", "label scripts", "Équipe Örvane 2", _SCRIPTS),
+    NameCase("an accented label, another number", "label scripts", "Équipe Örvane 2", _SCRIPTS,
+             siblings=("p1",)),
     NameCase("a Cyrillic label", "label scripts", "команда 7", _SCRIPTS, exact=("p2",)),
-    NameCase("a Cyrillic label, another number", "label scripts", "Команда 8", _SCRIPTS),
+    NameCase("a Cyrillic label, another number", "label scripts", "Команда 8", _SCRIPTS, siblings=("p2",)),
     NameCase("a label in two scripts", "label scripts", "東京 team 1", _SCRIPTS, exact=("p3",)),
-    NameCase("a label in two scripts, another number", "label scripts", "東京 Team 2", _SCRIPTS),
+    NameCase("a label in two scripts, another number", "label scripts", "東京 Team 2", _SCRIPTS,
+             siblings=("p3",)),
     NameCase("an Arabic label", "label scripts", "فريق الشمال 2", _SCRIPTS, exact=("p4",)),
 )
 
@@ -430,4 +506,8 @@ def failures(door: "Callable[..., Any]", policy: Policy = CASE_POLICY,
             wrong.append(f"{case.name}: offered {len(options)} of {len(ids)}, or the wrong ones")
         elif outcome != "ask" and options:
             wrong.append(f"{case.name}: offered somebody with nothing to ask")
+        elif outcome == "none" and policy.siblings:
+            others = [e.id for e in getattr(found, "siblings", ())]
+            if others != list(case.siblings[:policy.max_options]):
+                wrong.append(f"{case.name}: {len(others)} siblings of {len(case.siblings)}, or the wrong ones")
     return wrong

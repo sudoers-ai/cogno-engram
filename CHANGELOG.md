@@ -22,7 +22,14 @@ changes. The rule is in `docs/NAMES.md`.
   the titles dropped from the front of a name are about people: they need `Policy(people=True)`.
 - **Two labels a mark apart are two things**: a number or a word of one or two letters that differs («Class 2»
   and «Class 3», «Team A» and «Team B», «300 ml» and «500 ml») is never offered as a look-alike. An emoji
-  and a separator are no letters of the score, and a label made only of them matches itself alone.
+  and a separator are no letters of the score, and a label made only of them matches itself alone. «01» is
+  «1». `Policy(siblings=True)` brings the neighbours of a number that does not exist in `siblings`, apart
+  from the options.
+- **A look-alike is like the name word by word** (`MIN_NEAR_WORD`), and not only on average: «Rice Cake without
+  Nuts» is not offered for «Rice Cake with Nuts».
+- **A label typed as it is registered wins** over another of the same words («Sales - North», «Sales/North»).
+- **`Policy(kind_words={"group"})`** drops the word that says what is named from both ends of what was typed
+  («the group Sales»), unless it is part of a label («Study Group»).
 - **A record of each lookup** (`NameSearch.record`), for the caller's trace: the outcome, the rung, counts
   and scores, with no query, name, message or id. `Policy(record_ids=True)` adds a short digest of the id.
 - **`cogno_engram.testing.name_cases`**: a corpus of typed names and labels with their answers, written by

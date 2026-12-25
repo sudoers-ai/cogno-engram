@@ -11,7 +11,8 @@ find_person = partial(search_name, policy=Policy(
     people=True, same_sound=True, titles={"dr", "dra", "prof"},
     door="message_recipient", kind="person"))
 find_group = partial(search_name, policy=Policy(
-    part="ask", contained="ask", cut=CLOSE_NAME_MIN, one_letter=True, kind="group"))
+    part="ask", contained="ask", cut=CLOSE_NAME_MIN, one_letter=True,
+    kind_words={"group"}, siblings=True, kind="group"))
 
 found = find_person("Serina", [("p1", "Serena Dorvelo"), ("p2", "Dalmo Fidral")])
 found.outcome            # "ask"
@@ -19,9 +20,12 @@ found.chosen             # None
 found.options[0].label   # "Serena Dorvelo": «did you mean …?»
 
 groups = [("g1", "Sales 2026 🚀"), ("g2", "Sales 2025")]
-find_group("sales 2026", groups).chosen.id    # "g1"
-find_group("Salez 2026", groups).options      # one Option, "g1"
-find_group("sales 2027", groups).outcome      # "none"
+find_group("the group sales 2025", groups).chosen.id  # "g2"
+find_group("sales 2026", groups).chosen.id            # "g1"
+find_group("Salez 2026", groups).options              # one Option, "g1"
+missing = find_group("sales 2027", groups)
+missing.outcome                                       # "none"
+[s.label for s in missing.siblings]                   # ["Sales 2026 🚀", "Sales 2025"]
 ```
 
 `entries` are `(id, name)` pairs, `Candidate`s, or `Entry(id, names, quals)` when a thing has several names or is told apart by something people type beside it (a class, a channel). The answer is read by attribute, so a library that takes the search as a parameter needs neither this package nor its types.
@@ -32,7 +36,7 @@ find_group("sales 2027", groups).outcome      # "none"
 | --- | --- | --- | --- |
 | `"sure"` | the entry | empty | acts, or reads |
 | `"ask"` | `None` | what it may be, the most alike first | asks, by the registered `label`, even when there is only one |
-| `"none"` | `None` | empty | says it was not found; it does not list the directory |
+| `"none"` | `None` | empty | says it was not found; it does not list the directory, but may name the `siblings` |
 
 **A look-alike is never chosen.** `chosen` is a `Chosen`, and a `Chosen` with the tier of a look-alike does not build: it is a `ValueError` at run time and an error for a type checker. `Policy` has no value that turns a look-alike into an answer. What a caller acts on takes a `Chosen`, and an `Option` is not one.
 
@@ -43,13 +47,13 @@ The first rung that finds anything decides, and two entries on the same rung are
 | Rung (`tier`) | It finds | Without a policy | The policy may say |
 | --- | --- | --- | --- |
 | `id` | the query is an id, by equality | on | |
-| `words` | the same words, in any order, accents and case aside | on | `titles`: words dropped from the front of both names; only with `people=True` |
+| `words` | the same text; if no ONE entry has it, the same words in any order. Accents and case aside | on | `titles`: words dropped from the front of both names; only with `people=True` |
 | `part` | some of the words of one name | off | `part="ask"` or `"sure"` |
 | `contained` | a name of two words or more inside a longer one typed | off | `contained="ask"` or `"sure"` |
 | `written` | the name the asker's own message (`said`) wrote, where a translated query has another | off | `written="ask"` or `"sure"` |
 | `one_letter` | one word typed, one letter away from a word of a name | off | `one_letter=True`; only ever asked |
 | `same_sound` | one word typed that sounds like a word of a name | off | `same_sound=True`; only with `people=True`, and only ever asked |
-| `close` | the letters of all the words, on average (`token_ratio`) | off | `cut=0.85`; only ever asked |
+| `close` | the letters of all the words, on average (`token_ratio`), and each word typed like one of the name's (`MIN_NEAR_WORD`, 0.75) | off | `cut=0.85`; only ever asked |
 
 **The default is the strictest**: the id or the whole name, and nothing offered. Three values act on less than a whole name, and each has a case it gets wrong:
 
@@ -65,9 +69,11 @@ Two steps are about people's names: `titles` and `same_sound`. They build only i
 
 ## Two things are never made one
 
-- **A number that differs is another thing.** «Class 2» is not a slip for «Class 3», nor «v2» for «v3», nor «300 ml» for «500 ml», nor «II» for «III», nor «XL» for «XXL». What was typed with a number the label has not is never offered as a look-alike of it. The order of the numbers is part of the name: a date typed the other way round is asked about, never taken.
+- **A number that differs is another thing.** «Class 2» is not a slip for «Class 3», nor «v2» for «v3», nor «300 ml» for «500 ml», nor «II» for «III», nor «XL» for «XXL». What was typed with a number the label has not is never offered as a look-alike of it. «01» is «1». The order of the numbers is part of the name: a date typed the other way round is asked about, never taken.
 - **So is a lone letter, or a word of two.** «Team A» and «Team B», «300 ml» and «300 mg», «HR» and «HQ». A label typed whole with one more number or letter («Class 3 B» for «Class 3») can only be asked about.
-- **A longer word that differs makes a look-alike**, and so a question: «Night Course of Web Design - Summer» may be offered for «Night Course of Web Design - Winter». The registered `label` is what tells the asker they are two.
+- **So is a word that is like none of the label's**, however many of the others are equal: «Rice Cake without Nuts» for «Rice Cake with Nuts», «May 2026» for «March 2026», «Outdoor Use» for «Indoor Use». The average of the letters hides the word that changed, so each word typed is also compared by itself. Two words that ARE alike still make a question: «Bakery Vuqo» for «Bakery Vuqa».
+- **Two labels of the same words can both be named.** «Sales - North» typed as it is registered is that one, and not «Sales/North». Typed any other way («north sales»), both are listed.
+- **Another emoji is asked about.** «Launch 🎉» may be a slip for «Launch 🚀». With no emoji on one of the sides, the words decide.
 - **Signs are not letters.** An emoji, a separator and what frames a name are no word and add nothing to a score. A sign that belongs to a word stays with it: «C++» is not «C#». A label with no word at all («🚀», «!!!») matches the same label and nothing else.
 - **A number and the letters glued to it are two words**: «300ml» is «300 ml», and «3B» is not «B3».
 - **Short names.** One letter of three is another name: «Ana»/«Ane» and «Eli»/«Ely» are not offered for each other. The two rules about one word need four letters on both sides.
@@ -76,9 +82,21 @@ Two steps are about people's names: `titles` and `same_sound`. They build only i
 - **An id listed twice is one entry**, with both names. Entries with no id stay apart and are never chosen.
 - **An entry that cannot be read is a `TypeError`**, named by its position. Skipping it could leave one candidate where there were two.
 
+## The word that says what is named
+
+People type «the group Sales», or «Sales group», for a group called «Sales». `Policy(kind_words={"group"})` drops such words, and the joining words beside them, from both ends of what was typed.
+
+- They stay when they are part of a name: «study group» is «Study Group» and not «Study». When it may be both (a group «Study», and a «Study Group of Finance»), both are asked about.
+- A number left alone is only asked about: «group 2» may be short for «Class 2». When some label uses that kind word it is not even that: «class 4», among classes, is a class or nothing.
+- The labels keep their words. Give the words your own users type, in their language, for this ONE kind of thing.
+
+## The neighbours of a number
+
+«There is no Class 4; there are Class 2 and Class 3» is a better answer than «not found», and «did you mean Class 3?» is a wrong one. With `Policy(siblings=True)`, a `"none"` brings the entries that have the same words and other numbers in `found.siblings`, apart from `options`. A `Sibling` is no `Option`: it was not named, and there is nothing to confirm. The record counts them.
+
 ## It knows only what it is given
 
-`search_name` compares the entries of one call. It reads no store and knows no company, scope or permission, so a near name cannot come from somewhere the caller did not list. The other side of that: an option is shown to whoever asked. List only what that person may be told exists.
+`search_name` compares the entries of one call. It reads no store and knows no company, scope or permission, so a near name cannot come from somewhere the caller did not list. The other side of that: an option, or a sibling, is shown to whoever asked. List only what that person may be told exists.
 
 ## The score is not a probability
 
@@ -101,7 +119,8 @@ Whole words read every entry, in one pass. Proximity reads the first 16 words of
 ```python
 {"door": "message_recipient", "kind": "person", "from": "argument", "words": 1, "pool": 2,
  "outcome": "ask", "tier": "one_letter", "found": 1, "shown": 1, "top": 0.833, "second": 0.333,
- "cut": 0.85, "options": [{"score": 0.833, "tier": "one_letter"}], "chosen": None, "capped": False}
+ "cut": 0.85, "options": [{"score": 0.833, "tier": "one_letter"}], "chosen": None, "siblings": 0,
+ "capped": False}
 ```
 
 It never holds the query, a name, the message or an id. `door` and `kind` are constants of the policy. `top` and `second` are the two best scores compared, offered or not, which is what explains a «none»; `None` means not measured. `Policy(record_ids=True)` adds to each entry twelve characters of the SHA-256 of its id: a pseudonym, since whoever can guess the id can compute it. Keep it where you would keep the id.

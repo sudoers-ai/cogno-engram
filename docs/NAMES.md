@@ -38,7 +38,7 @@ missing.outcome                                       # "none"
 | `"ask"` | `None` | what it may be, the most alike first | asks, by the registered `label`, even when there is only one |
 | `"none"` | `None` | empty | says it was not found; it does not list the directory, but may name the `siblings` |
 
-**A look-alike is never chosen.** `chosen` is a `Chosen`, and a `Chosen` with the tier of a look-alike does not build: it is a `ValueError` at run time and an error for a type checker. `Policy` has no value that turns a look-alike into an answer. What a caller acts on takes a `Chosen`, and an `Option` is not one.
+**A look-alike is never chosen.** `chosen` is a `Chosen`, and only `search_name` makes one: the constructor, `dataclasses.replace` and a subclass raise a `TypeError`, whatever tier is written, and the constructor and the subclass are errors for a type checker too. A test that needs one searches a list of one entry. `Policy` has no value that turns a look-alike into an answer. What a caller acts on takes a `Chosen`, and an `Option` is not one.
 
 ## The rungs
 

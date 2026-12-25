@@ -46,7 +46,8 @@ import re
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Literal, Optional, TypeVar, Union, cast, get_args
+from typing import (
+    Any, Callable, Iterable, Literal, NoReturn, Optional, TypeVar, Union, final, get_args)
 
 from cogno_engram.textfold import fold
 from cogno_engram.write_loss import scope_digest
@@ -619,21 +620,25 @@ class Policy:
             raise ValueError("Policy.written is never «sure» for entries that are people")
 
 
-@dataclass(frozen=True)
+@final
+@dataclass(frozen=True, init=False)
 class Chosen:
-    """The ONE entry that was named: what a caller may act on. Its ``tier`` is one of
-    :data:`SURE_TIERS`; building one from a look-alike, or with no id to act on, raises."""
+    """The ONE entry that was named: what a caller may act on. Its ``tier`` is one of :data:`SURE_TIERS`.
+
+    Only :func:`search_name` makes one. The constructor, ``dataclasses.replace`` and a subclass raise a
+    ``TypeError`` whatever the ``tier`` written, because a tier written by hand is how a look-alike
+    would come to be acted on. Code that needs one (a test double) searches a list of one entry."""
 
     id: str = field(repr=False)
     label: str = field(repr=False)
     score: float
     tier: SureTier
 
-    def __post_init__(self) -> None:
-        if self.tier not in SURE_TIERS:
-            raise ValueError("a look-alike is never chosen: offer it as an Option")
-        if not self.id:
-            raise ValueError("an entry with no id is never chosen")
+    def __init__(self, *_args: NoReturn, **_fields: NoReturn) -> None:
+        raise TypeError("a Chosen comes from search_name alone: offer a look-alike as an Option")
+
+    def __init_subclass__(cls, **_kwargs: Any) -> None:
+        raise TypeError("Chosen has no subclasses")
 
 
 @dataclass(frozen=True)
@@ -882,6 +887,18 @@ class _Hit:
     tier: "Union[SureTier, NearTier]"
     entry: _Listed
     firm: bool = True                                       # False: found, and never enough to act
+
+
+def _choose(hit: _Hit) -> Chosen:
+    """The one place where a :class:`Chosen` is made. It reads the hit again: a look-alike, one that was
+    found and is not enough to act on, or an entry with no id to act on raises."""
+    if hit.tier not in SURE_TIERS or not hit.firm or not hit.entry.id:
+        raise ValueError("this entry is not chosen: offer it as an Option")
+    one = object.__new__(Chosen)
+    for name, value in (("id", hit.entry.id), ("label", hit.entry.label), ("score", hit.score),
+                        ("tier", hit.tier)):
+        object.__setattr__(one, name, value)
+    return one
 
 
 def _untitled(words: "list[str]", titles: "frozenset[str]") -> "list[str]":
@@ -1137,7 +1154,7 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
     the name of another: the code «lia» of one person is not chosen in silence over somebody called Lia.
 
     1. the query IS an id; 2. the same words in any order, without titles and registered qualifiers; 3. a part of one name; 4. one name inside what was typed; 5. the name the asker
-    wrote; 6. the look-alikes, which are ONLY offered: a :class:`Chosen` does not build from one.
+    wrote; 6. the look-alikes, which are ONLY offered: no :class:`Chosen` is made from one.
 
     A number or a lone letter that differs is another thing on every rung: «Class 2» is never taken
     for «Class 3», nor offered in its place.
@@ -1159,12 +1176,11 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
     near = _Near()
 
     def answer(hits: "Iterable[_Hit]" = (), take: Reading = "ask", capped: bool = False) -> NameSearch:
-        """The answer of one rung. This is the only place that builds a :class:`Chosen`."""
+        """The answer of one rung. This is the only place that chooses (:func:`_choose`)."""
         ranked = sorted(hits, key=lambda hit: -hit.score)    # stable: a tie keeps the order given
         chosen: Optional[Chosen] = None
         if take == "sure" and len(ranked) == 1 and ranked[0].firm and ranked[0].entry.id:
-            one = ranked[0]
-            chosen = Chosen(one.entry.id, one.entry.label, one.score, cast(SureTier, one.tier))
+            chosen = _choose(ranked[0])
         options = () if chosen else tuple(Option(h.entry.id, h.entry.label, h.score, h.tier)
                                           for h in ranked[:policy.max_options])
         outcome: Outcome = "sure" if chosen else "ask" if options else "none"

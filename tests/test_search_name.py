@@ -8,12 +8,14 @@ lookup costs and what its record holds.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import difflib
 import itertools
 import json
 import logging
 import math
+import pickle
 import random
 import unicodedata
 from functools import partial
@@ -37,6 +39,10 @@ LOOSEST = Policy(part="sure", contained="sure", written="ask", cut=LOWEST_CUT, o
                  people=True, same_sound=True, titles=CASE_TITLES, max_options=99)
 #: And for things that are not people, where the name the asker wrote may be taken too.
 LOOSEST_LABELS = dataclasses.replace(LOOSEST, written="sure", people=False, same_sound=False, titles=())
+
+
+def chosen(found: NameSearch) -> tuple:
+    return dataclasses.astuple(found.chosen)
 
 
 def ids(found: NameSearch) -> "list[str]":
@@ -518,18 +524,47 @@ def test_a_translated_query_keeps_its_numbers():
 def test_the_type_a_caller_acts_on_does_not_build_from_a_look_alike():
     assert SURE_TIERS and NEAR_TIERS and not SURE_TIERS & NEAR_TIERS
     assert set(get_args(names.SureTier)) == SURE_TIERS and set(get_args(names.NearTier)) == NEAR_TIERS
-    for tier in [*NEAR_TIERS, "", "plural", None]:
-        with pytest.raises(ValueError):
+    offered = search_name("Serina", [("p1", "Serena Dorvelo")], policy=LOOSEST).options[0]
+    fields = dataclasses.asdict(offered)
+    assert offered.tier in NEAR_TIERS
+    # not by the constructor, by name or by position, nor with the tier of a whole name written by hand
+    for tier in [*NEAR_TIERS, *SURE_TIERS, "", "plural", None]:
+        with pytest.raises(TypeError):
             Chosen("p1", "Serena Dorvelo", 1.0, tier)
-    good = Chosen("p1", "Serena Dorvelo", 1.0, "words")
-    with pytest.raises(ValueError):
-        dataclasses.replace(good, tier="close")
-    with pytest.raises(ValueError):
-        Chosen("", "Serena Dorvelo", 1.0, "words")
+        with pytest.raises(TypeError):
+            Chosen(**{**fields, "tier": tier})
+    for wrong in ((), ("p1",), (offered,)):
+        with pytest.raises(TypeError):
+            Chosen(*wrong)
+    # nor by a copy of a good one with something changed
+    good = search_name("Serena Dorvelo", [("p1", "Serena Dorvelo")]).chosen
+    for change in ({"tier": "close"}, {"tier": "words"}, {"id": "p2"}, {}):
+        with pytest.raises(TypeError):
+            dataclasses.replace(good, **change)
+    # nor by a subclass, whatever it overrides
+    with pytest.raises(TypeError):
+        class Mine(Chosen):
+            def __init__(self, *args):
+                pass
+    with pytest.raises(TypeError):
+        dataclasses.make_dataclass("Mine", [], bases=(Chosen,), frozen=True, init=False)
+    # a copy that changes nothing is the same choice
+    for same in (copy.copy(good), copy.deepcopy(good), pickle.loads(pickle.dumps(good))):
+        assert same == good and hash(same) == hash(good) and same.tier == "words"
+
+
+def test_the_one_place_that_chooses_reads_what_it_is_given():
+    entry, nobody = names._Listed("p1", "Serena Dorvelo"), names._Listed("", "Serena Dorvelo")
+    assert dataclasses.astuple(names._choose(names._Hit(1.0, "words", entry))) == \
+        ("p1", "Serena Dorvelo", 1.0, "words")
+    for hit in [*(names._Hit(1.0, tier, entry) for tier in (*sorted(NEAR_TIERS), "")),
+                names._Hit(1.0, "words", entry, firm=False), names._Hit(1.0, "words", nobody)]:
+        with pytest.raises(ValueError):
+            names._choose(hit)
 
 
 def test_an_answer_that_says_two_things_does_not_build():
-    chosen, option = Chosen("p1", "Serena", 1.0, "words"), Option("p1", "Serena", 0.9, "close")
+    chosen, option = search_name("Serena", [("p1", "Serena")]).chosen, Option("p1", "Serena", 0.9, "close")
     for outcome, who, options in [
             ("sure", None, ()), ("sure", option, ()), ("sure", chosen, (option,)),
             ("ask", None, ()), ("ask", chosen, (option,)), ("ask", option, (option,)),
@@ -545,7 +580,7 @@ def test_an_answer_that_says_two_things_does_not_build():
 
 
 def test_what_was_built_does_not_change():
-    chosen = Chosen("p1", "Serena", 1.0, "words")
+    chosen = search_name("Serena", [("p1", "Serena")]).chosen
     for value, name in [(chosen, "id"), (chosen, "tier"), (Option("p1", "Serena", 0.9, "close"), "tier"),
                         (NameSearch("sure", chosen, ()), "chosen"), (Policy(), "cut"),
                         (Entry("p1", ("Serena",)), "id"), (Sibling("p1", "Serena"), "id")]:
@@ -649,8 +684,8 @@ def test_with_no_policy_only_the_id_or_the_whole_name_is_an_answer():
     entries = [("p1", "Serena Dorvelo"), ("p2", "Dalmo Fidral")]
     for typed in ("Serena", "Serina Dorvelo", "Serena Dorvelo Vuel", "Dra. Serena Dorvelo", "Dalmoo"):
         assert search_name(typed, entries, said="a Serena Dorvelo") == NameSearch("none", None, ())
-    assert search_name("p2", entries).chosen == Chosen("p2", "Dalmo Fidral", 1.0, "id")
-    assert search_name("fidral DÁLMO", entries).chosen == Chosen("p2", "Dalmo Fidral", 1.0, "words")
+    assert chosen(search_name("p2", entries)) == ("p2", "Dalmo Fidral", 1.0, "id")
+    assert chosen(search_name("fidral DÁLMO", entries)) == ("p2", "Dalmo Fidral", 1.0, "words")
 
 
 def test_with_no_policy_it_answers_what_resolve_does():
@@ -802,7 +837,7 @@ def test_an_id_is_read_by_equality_alone():
 
 def test_two_names_and_the_qualifiers_of_one_entry_are_joined():
     twice = [("p1", "Jonas Zolvuk"), ("p1", "Tito"), ("p2", "Serena")]
-    assert search_name("tito", twice).chosen == Chosen("p1", "Jonas Zolvuk", 1.0, "words")
+    assert chosen(search_name("tito", twice)) == ("p1", "Jonas Zolvuk", 1.0, "words")
     entries = [Entry("p1", ("Rosa Vuel",), frozenset({"Turma Azul"})),
                Entry("p1", ("Rosa Vuel",), frozenset({"tarde"})),
                Entry("p2", ("Rosa Vuel",), frozenset({"tarde"}))]
@@ -833,7 +868,7 @@ def test_an_entry_answers_with_the_most_alike_of_its_names_and_the_words_in_any_
 
 def test_what_the_asker_wrote_counts_only_when_the_query_is_not_theirs():
     ask = partial(search_name, entries=[("p1", "Pintura"), ("p2", "Serena Dorvelo")], policy=LOOSEST_LABELS)
-    assert ask("painting", said="a pintura, por favor").chosen == Chosen("p1", "Pintura", 1.0, "written")
+    assert chosen(ask("painting", said="a pintura, por favor")) == ("p1", "Pintura", 1.0, "written")
     assert ask("painting", said="não quero painting, quero pintura").outcome == "none"
     assert ask("Zeno Karpone", said="diga ao Zeno que a Serena Dorvelo faltou").outcome == "none"
     assert ask("Zeno Orvane Karpone", said="diga que a mãe da Serena Dorvelo faltou").outcome == "none"

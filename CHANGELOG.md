@@ -19,7 +19,7 @@ changes. The rule is in `docs/NAMES.md`.
   people. A value outside the table is a `ValueError`.
 - **Two rules for a name typed as one word**, `one_letter_apart` and `same_sound` (with `sound_key`):
   «Serina» for «Serena», «Raphael» for «Rafael». With `cut` they are look-alikes, and a look-alike is only
-  ever offered: `Chosen`, the type of what a caller may act on, does not build from one. They need four
+  ever offered: `Chosen`, the type of what a caller may act on, is made by `search_name` alone. They need four
   letters, because one letter of three is another name, and they read Latin letters only. `same_sound` and
   the titles dropped from the front of a name are about people: they need `Policy(people=True)`.
 - **Two labels a mark apart are two things**: a number or a word of one or two letters that differs («Class 2»

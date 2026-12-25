@@ -102,7 +102,7 @@ People type «the group Sales», or «Sales group», for a group called «Sales�
 - **The caller MUST list only the entries the asker may see.** An option and a sibling are shown to whoever asked.
 - **The caller MUST cut the list BEFORE the call, not the answer after it.** With the whole list, a hidden entry is offered by name; and even with its name removed, a choice that became a question says that somebody else is there. With the list cut before, the answer is the same as if the hidden entries did not exist.
 - **What comes back is an entry of the list**: its `id` and its registered `label`, as they were given. Never a position in the list, and never a name that the caller did not pass.
-- **An `id` that a person sees MUST be an opaque code.** A telephone number, an e-mail address or a name used as an `id` tells what the label was not supposed to. The caller resolves the code again in the list of whoever answers, and not in the whole directory.
+- **An `id` that a person sees MUST be an opaque code.** A telephone number, an e-mail address or a name used as an `id` tells what the label was not supposed to, and the position of an entry says how many are before it and is another entry's tomorrow. The caller resolves the code again in the list of whoever answers, and not in the whole directory.
 
 ## The score is not a probability
 

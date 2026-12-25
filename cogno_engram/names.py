@@ -731,10 +731,12 @@ _ROMAN = re.compile("(?=..)m{0,4}(?:cm|cd|d?c{0,4})(?:xc|xl|l?x{0,4})(?:ix|iv|v?
 #: other languages are read without. The first word of a row stands for its number. «dos» is not here,
 #: because it joins the words of a name.
 _SPELLED_ROWS = """
-um uma un uno one primeiro primero primer first; dois duas two segundo second; tres three terceiro tercero third;
-quatro cuatro four quarto cuarto fourth; cinco five quinto fifth; seis six sexto sixth;
+um uma un uno one primeiro primero primer first; dois duas two segundo second;
+tres three terceiro tercero third; quatro cuatro four quarto cuarto fourth; cinco five quinto fifth;
+seis six sexto sixth;
 sete siete seven setimo septimo seventh; oito ocho eight oitavo octavo eighth; nove nueve nine nono ninth;
-dez diez ten decimo tenth; onze once eleven eleventh; doze doce twelve twelfth; treze trece thirteen thirteenth;
+dez diez ten decimo tenth; onze once eleven eleventh; doze doce twelve twelfth;
+treze trece thirteen thirteenth;
 quatorze catorze catorce fourteen fourteenth; quinze quince fifteen fifteenth;
 dezesseis dezasseis dieciseis sixteen sixteenth; dezessete dezassete diecisiete seventeen seventeenth;
 dezoito dieciocho eighteen eighteenth; dezenove dezanove diecinueve nineteen nineteenth;
@@ -783,9 +785,9 @@ def _name_words(text: Any) -> "list[str]":
     """The words of a label for :func:`search_name`: :func:`name_tokens` for text a person TYPED. On
     ordinary names the two are the same words. Here what is invisible is dropped first, ``’`` is
     ``'``, an emoji and what frames a name in a message («*Serena*?») separate, a number and the
-    letters glued to it are two words, «01» is «1», «1ª» is «1», a word with no letter and no digit is no word, and
-    a mark that spells a letter stays (:func:`_is_accent`). A sign that belongs to a word stays too:
-    «C++» is not «C»."""
+    letters glued to it are two words, «01» is «1», «1ª» is «1», a word with no letter and no digit is
+    no word, and a mark that spells a letter stays (:func:`_is_accent`). A sign that belongs to a word
+    stays too: «C++» is not «C»."""
     plain = _visible(text)
     if not plain.isascii():
         plain = plain.replace("’", "'").replace("ʼ", "'")
@@ -1205,8 +1207,9 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
     entry found by its id, or by a name other than the one it is shown under, when the words typed are in
     the name of another: the code «lia» of one person is not chosen in silence over somebody called Lia.
 
-    1. the query IS an id; 2. the same words in any order, without titles and registered qualifiers; 3. a part of one name; 4. one name inside what was typed; 5. the name the asker
-    wrote; 6. the look-alikes, which are ONLY offered: no :class:`Chosen` is made from one.
+    1. the query IS an id; 2. the same words in any order, without titles and registered qualifiers;
+    3. a part of one name; 4. one name inside what was typed; 5. the name the asker wrote; 6. the
+    look-alikes, which are ONLY offered: no :class:`Chosen` is made from one.
 
     A number or a lone letter that differs is another thing on every rung: «Class 2» is never taken
     for «Class 3», nor offered in its place.
@@ -1216,7 +1219,8 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
     the answer is too late: an option or a sibling is shown, and a choice that became a question already
     says that somebody else is there. What comes back is always an entry of the list, by the ``id`` and
     the registered label it was given with, never by its position and never by a name the caller did not
-    pass. An ``id`` that a person sees MUST be an opaque code, which says nothing about whom it is.
+    pass. An ``id`` that a person sees MUST be an opaque code: no position, no name, nothing about whom
+    it is.
 
     ``record`` is the lookup in numbers and closed labels, for a trace: no query, name, message or
     id, whatever they were. With ``policy.record_ids`` each entry also carries twelve characters of

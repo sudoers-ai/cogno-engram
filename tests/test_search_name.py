@@ -222,7 +222,8 @@ DIFFERENT = [
     ("Turma A - Manhã", "Turma E - Manhã"),
     ("Chapter LVII", "Chapter LVIII"), ("Track MCMXC", "Track MCMXCI"), ("Track III", "Track IIII"),
     ("Aula Sessenta", "Aula Setenta"), ("Sala Dezesseis", "Sala Dezessete"), ("Turma Seis", "Turma Três"),
-    ("Turma Seiscentos", "Turma Setecentos"), ("Class Seventy", "Class Seventeen"), ("Sixteenth Yard", "Sixtieth Yard"),
+    ("Turma Seiscentos", "Turma Setecentos"), ("Class Seventy", "Class Seventeen"),
+    ("Sixteenth Yard", "Sixtieth Yard"),
     ("Night Course of Web Design Sixty", "Night Course of Web Design Sixty Six"),
     ("Aula Vinte e Seis", "Aula Vinte e Sete"), ("Aula Veintiséis", "Aula Veintisiete"),
     ("Sétima Turma", "Sexta Turma"),
@@ -410,7 +411,8 @@ def test_an_ordinal_is_its_number_and_never_the_letter_its_mark_looks_like(typed
 
 def test_an_ordinal_mark_is_one_only_after_a_number():
     for one, other in [("IIª Turma", "Turma II"), ("X.º Yard", "yard x"), ("LVIIIº Yard", "Yard LVIII"),
-                       ("Lª Turma", "Turma L"), ("Mª Dorvelo", "Ma Dorvelo"), ("Sofiª", "Sofia"), ("20 °C", "20C"), ("1º A", "1a"), ("Nº 7", "no 7"), ("Sala ª", "sala a"),
+                       ("Lª Turma", "Turma L"), ("Mª Dorvelo", "Ma Dorvelo"), ("Sofiª", "Sofia"),
+                       ("20 °C", "20C"), ("1º A", "1a"), ("Nº 7", "no 7"), ("Sala ª", "sala a"),
                        ("2ª e 3ª", "2 e 3")]:
         assert search_name(one, [("p", other)]).chosen.id == "p", one
     assert search_name("1ª", [("p", "1A")]).outcome == "none"

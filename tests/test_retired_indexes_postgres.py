@@ -11,6 +11,8 @@ DDL is copied below as it was), once with plain tables and once with ``memories`
   index of the edges answers a lookup by ``source_id``, which is what the plain one was for;
 * a reader that holds the table does not fail the start or hold it up: the index stays, the
   log says so, and the next start drops it;
+* the same refusal inside a caller's transaction leaves that transaction usable;
+* an index of the same name on another table is not touched;
 * the caller's ``lock_timeout`` is what it was.
 
 Gated like the rest of the Postgres suite: it aims at ``engram_test`` by itself and skips when
@@ -280,6 +282,50 @@ async def test_a_reader_that_holds_the_table_does_not_fail_the_start(old, index,
         assert index not in await _indexes(conn)
     finally:
         await reader.close()
+
+
+@pytest.mark.parametrize("index,table", [("idx_memories_embedding", "memories"),
+                                         ("idx_edges_source", "knowledge_edges")])
+async def test_a_refused_drop_leaves_the_CALLERS_transaction_usable(old, index, table, caplog,
+                                                                    monkeypatch):
+    """The refusal undoes the step's savepoint and nothing else: what the caller wrote before it is
+    still there, what it writes after it is accepted, and both are committed."""
+    conn, partitioned = old
+    monkeypatch.setattr(pg, "RETIRED_INDEX_LOCK_TIMEOUT", "200ms")
+    write = "INSERT INTO sessions (id, scope, summary) VALUES (gen_random_uuid(), %s, %s)"
+    reader, caller = await _connect(), await _connect(autocommit=False)
+    try:
+        async with reader.transaction():
+            await reader.execute(f"SELECT count(*) FROM {table}")
+            await caller.execute(write, (SCOPE, "before"))
+            with caplog.at_level(logging.INFO, logger="cogno_engram"):
+                await _start(caller, partitioned)                            # does not raise
+            assert caller.info.transaction_status == psycopg.pq.TransactionStatus.INTRANS
+            await caller.execute(write, (SCOPE, "after"))
+            await caller.commit()
+        kept = [r.getMessage() for r in caplog.records if "retired_index_kept" in r.getMessage()]
+        assert len(kept) == 1 and f"index={index} " in kept[0] and "LockNotAvailable" in kept[0]
+        cur = await conn.execute("SELECT summary FROM sessions WHERE scope = %s", (SCOPE,))
+        assert {r["summary"] for r in await cur.fetchall()} == {"before", "after"}
+        assert set(OLD_DDL) & set(await _indexes(conn)) == {index}
+    finally:
+        await caller.close()
+        await reader.close()
+
+
+@pytest.mark.parametrize("index", OLD_DDL)
+async def test_an_index_of_the_same_name_on_ANOTHER_table_is_not_touched(old, index, caplog):
+    conn, partitioned = old
+    await conn.execute(f"DROP INDEX {index}")
+    await conn.execute(f"CREATE INDEX {index} ON sessions (scope)")
+    ddl = (await _indexes(conn))[index]
+    assert " ON " in ddl and "sessions" in ddl, "fixture: the name is on the other table"
+    with caplog.at_level(logging.INFO, logger="cogno_engram"):
+        await _start(conn, partitioned)
+    after = await _indexes(conn)
+    assert after[index] == ddl
+    assert set(OLD_DDL) & set(after) == {index}, "CONTROL: the other one was dropped"
+    assert not [r for r in caplog.records if f"index={index} " in r.getMessage()]
 
 
 @pytest.mark.parametrize("autocommit", [True, False])

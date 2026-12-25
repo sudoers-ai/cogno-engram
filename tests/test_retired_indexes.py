@@ -180,16 +180,29 @@ async def test_otherwise_it_goes_inside_a_transaction_of_its_own(index, partitio
     ]
 
 
+@pytest.mark.parametrize("index", RETIRED)
+@pytest.mark.parametrize("partitioned", [False, True])
+async def test_the_drop_waits_THREE_SECONDS_for_each_lock_and_never_without_a_limit(index,
+                                                                                    partitioned):
+    """The value itself, spelled out: ``"0"`` means "wait for ever" to Postgres, and whoever comes
+    after a waiting ``ACCESS EXCLUSIVE`` waits behind it."""
+    ran = (await _schema(_Conn({index: partitioned}))).after(index)
+    drop = next(i for i, (sql, _) in enumerate(ran) if sql.startswith("DROP INDEX"))
+    assert ran[drop - 1] == ("SELECT set_config('lock_timeout', %s, %s)", ("3s", partitioned))
+
+
 async def test_the_drops_are_the_LAST_step_of_the_schema():
     conn = await _schema(_Conn({index: False for index in RETIRED}))
     first = next(i for i, sql in enumerate(conn.sql) if "FROM pg_index" in sql)
     assert not [sql for sql in conn.sql[first:] if sql.startswith(("CREATE", "ALTER"))]
 
 
-@pytest.mark.parametrize("error", ["LockNotAvailable", "QueryCanceled", "DeadlockDetected"])
+@pytest.mark.parametrize("error", [
+    "LockNotAvailable", "QueryCanceled", "DeadlockDetected",          # the lock did not come
+    "DiskFull", "DependentObjectsStillExist", "InsufficientPrivilege", "InternalError_"])
 @pytest.mark.parametrize("partitioned", [False, True])
 @pytest.mark.parametrize("index,table", RETIRED.items())
-async def test_a_drop_that_cannot_get_its_lock_is_LOGGED_and_the_next_start_tries_again(
+async def test_a_drop_the_database_REFUSES_is_LOGGED_and_the_next_start_tries_again(
         index, table, partitioned, error, caplog):
     conn = _Conn({i: partitioned for i in RETIRED}, {index: getattr(psycopg.errors, error)})
     with caplog.at_level(logging.INFO, logger="cogno_engram"):
@@ -211,10 +224,10 @@ async def test_a_drop_that_cannot_get_its_lock_is_LOGGED_and_the_next_start_trie
     assert [sql for sql in conn.sql if sql.startswith("DROP INDEX") and sql.endswith(index)]
 
 
-async def test_any_OTHER_error_still_stops_the_start():
+async def test_CONTROL_an_error_that_is_NOT_the_databases_still_stops_the_start():
     index = next(iter(RETIRED))
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        await _schema(_Conn({index: False}, {index: psycopg.errors.InsufficientPrivilege}))
+    with pytest.raises(TypeError):
+        await _schema(_Conn({index: False}, {index: TypeError}))
 
 
 # ── why the vector index could go: what `load_memories` orders by ───────────────────────────────

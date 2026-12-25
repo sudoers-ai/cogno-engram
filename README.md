@@ -100,11 +100,16 @@ has no vector index.
 library needs: `idx_memories_embedding`, and `idx_edges_source`, a copy of the first column of the
 unique index on `knowledge_edges (source_id, target_id, relation)`. A plain index goes with
 `DROP INDEX CONCURRENTLY` when the connection is in autocommit and outside a transaction. A
-partitioned one, or a call made inside a transaction, takes an `ACCESS EXCLUSIVE` lock for a moment
-(until your commit, if the transaction is yours). Each wait for a lock ends after
-`adapters.postgres.RETIRED_INDEX_LOCK_TIMEOUT` (3 s): the index then stays, the log says
-`event=retired_index_kept`, and the next call tries again. If your own SQL orders `memories` by the
-bare distance, create an index for it under another name.
+partitioned one, or a call made inside a transaction, takes an `ACCESS EXCLUSIVE` lock (until your
+commit, if the transaction is yours), and a partitioned table stays locked while each partition is
+waited for. Each wait for a lock ends after `adapters.postgres.RETIRED_INDEX_LOCK_TIMEOUT` (3 s). If
+the database refuses the drop, for want of a lock or for any other reason, the index stays, the log
+says `event=retired_index_kept`, and the next call tries again. If your own SQL orders `memories` by
+the bare distance, create an index for it under another name.
+
+This step needs a direct connection to Postgres. Behind a pooler in transaction mode the
+`lock_timeout` set for the step can outlive it: the statement that puts the old value back may reach
+another server session.
 
 For scale, opt the high-volume tables into HASH(scope) partitioning (the generic
 equivalent of the parent's LIST(tenant), with zero DDL per new scope):

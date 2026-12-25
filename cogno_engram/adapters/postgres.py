@@ -309,13 +309,16 @@ async def _drop_retired_index(conn, index: str, table: str) -> None:
     ``CONCURRENTLY`` where Postgres allows it, which is a plain index outside a transaction: it
     blocks neither readers nor writers. A partitioned index (declared on the parent, one child per
     partition, all dropped with it) refuses it, and so does a caller that opened a transaction.
-    Those take ``ACCESS EXCLUSIVE`` on the table and its partitions, for the time of a catalogue
-    change, and inside a caller's transaction until the caller commits.
+    Those take ``ACCESS EXCLUSIVE`` on the table and then on each partition, and hold what they
+    have while they wait for the next; inside a caller's transaction, until the caller commits.
 
     Either way each wait for a lock ends at :data:`RETIRED_INDEX_LOCK_TIMEOUT`. An index still
-    there costs writes and nothing else, so a drop that could not get its lock is logged and tried
-    again at the next start. A ``CONCURRENTLY`` that stops half way leaves the index marked
-    invalid, which no query reads and the next attempt drops."""
+    there costs writes and nothing else, so a drop the database refuses, for want of a lock or for
+    any other reason, is logged and tried again at the next start. A ``CONCURRENTLY`` that stops
+    half way leaves the index marked invalid, which no query reads and the next attempt drops.
+
+    The timeout is a setting of the session, so the connection must be a direct one: a pooler in
+    transaction mode may send the statement that puts it back to another session."""
     row = await (await conn.execute(
         "SELECT c.relkind = 'I' AS partitioned, current_setting('lock_timeout') AS lock_timeout "
         "FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
@@ -343,10 +346,10 @@ async def _drop_retired_index(conn, index: str, table: str) -> None:
                 await conn.execute(set_timeout, (RETIRED_INDEX_LOCK_TIMEOUT, True))
                 await conn.execute(f"DROP INDEX IF EXISTS {index}")
                 await conn.execute(set_timeout, (callers_timeout, True))
-    except (psycopg.errors.LockNotAvailable,      # our own lock_timeout
-            psycopg.errors.QueryCanceled,         # a statement_timeout of the caller, shorter
-            psycopg.errors.DeadlockDetected,      # two starts at once, each in a transaction
-            ) as exc:
+    except psycopg.DatabaseError as exc:
+        # Whatever the database answered: our own lock_timeout, a shorter statement_timeout of the
+        # caller, a deadlock between two starts, a full disk, an object that depends on the index.
+        # Only the class goes to the log, because the message can quote what it was raised on.
         logger.warning("stage=schema event=retired_index_kept index=%s table=%s error=%s "
                        "remedy=retried_at_the_next_start", index, table, type(exc).__name__)
         return
@@ -373,8 +376,9 @@ async def ensure_schema(conn, *, embedding_dim: int = DEFAULT_EMBEDDING_DIM,
     per new scope. Every query carries ``scope`` so partition pruning applies.
 
     Its last step drops the indexes an older version created and no query reads
-    (:data:`_RETIRED_INDEXES`). That step waits a bounded time for its locks and never raises for
-    not getting them.
+    (:data:`_RETIRED_INDEXES`). That step waits a bounded time for each of its locks, and a drop
+    the database refuses is logged, never raised. It needs a direct connection, not a pooler in
+    transaction mode.
     """
     ts_config = _validate_ts_config(ts_config)  # interpolated into the tsvector DDL
     await conn.execute("CREATE EXTENSION IF NOT EXISTS vector")

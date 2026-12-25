@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional, Sequence, TYPE_CHECKING
+from typing import Any, Optional, Sequence, TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from cogno_anima.types import IntentResult, IdResult, StageMetrics
@@ -336,6 +336,15 @@ def audience_can_read(audience: str, row_audience: str) -> bool:
     return bool(row) and row == sanitize_audience(audience)
 
 
+def rendered_attributes(attributes: Any) -> dict:
+    """The part of an edge's ``attributes`` that may become text: everything except the keys that
+    begin with ``_``, which are provenance a host keeps for itself (who asserted it, on which
+    turn). Every place that writes an edge as text reads it through here."""
+    if not isinstance(attributes, dict):
+        return {}
+    return {k: v for k, v in attributes.items() if not str(k).startswith("_")}
+
+
 @dataclass
 class GraphEdge:
     scope: str
@@ -347,7 +356,8 @@ class GraphEdge:
     source_session: str = ""
     # Free-form detail the relation alone cannot carry: "Pedro" is a CHILD_OF edge, but
     # ``{"age": 8, "note": "joga futebol no sábado"}`` is what makes the agent sound like it
-    # remembers rather than like it queried a database.
+    # remembers rather than like it queried a database. A key that begins with ``_`` is stored
+    # and never rendered: see ``rendered_attributes``.
     attributes: dict = field(default_factory=dict)
     # Curation state. ``accepted`` edges are the only ones a walk returns — see the port.
     status: str = EDGE_ACCEPTED

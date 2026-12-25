@@ -16,7 +16,8 @@ from __future__ import annotations
 from typing import Any, Iterable, Optional, Union
 
 from cogno_engram.ports import KnowledgeGraph
-from cogno_engram.types import EDGE_ACCEPTED, VALID_NODE_TYPES, GraphEdge, GraphNode
+from cogno_engram.types import (EDGE_ACCEPTED, VALID_NODE_TYPES, GraphEdge, GraphNode,
+                                rendered_attributes)
 
 # An entity is either a bare label or a (label, node_type) pair.
 Entity = Union[str, tuple[str, str]]
@@ -70,12 +71,13 @@ def _detail(edge: GraphEdge) -> str:
     Sorted for a stable render, bounded per edge so one verbose note cannot eat the whole block,
     and newlines are flattened: a value arrives from a person typing into an admin field, and a
     line break inside a bullet turns one fact into what reads as two.
+
+    A key that begins with ``_`` is provenance and is not rendered (``rendered_attributes``).
     """
-    if not isinstance(edge.attributes, dict) or not edge.attributes:
-        return ""
+    attributes = rendered_attributes(edge.attributes)
     parts = []
-    for key in sorted(edge.attributes):
-        value = " ".join(str(edge.attributes[key]).split())
+    for key in sorted(attributes):
+        value = " ".join(str(attributes[key]).split())
         if value:
             parts.append(f"{key}: {value}")
     if not parts:

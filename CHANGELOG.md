@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased — a closed vocabulary of relations for the extraction (opt-in)
+
+### Added
+
+- **`relations.RelationVocabulary`** (with `RelationType`): the closed list of relations a graph
+  accepts, the node types each one links, the free names that translate into one of them and the
+  ones that also swap the ends (`EMPLOYS` → `WORKS_AT`). What fits nowhere does not enter, unless
+  the caller names a `fallback` relation. `resolve(...)` says why: `unknown_relation`,
+  `untyped_end` or `wrong_types`. The library ships no list: the list is the caller's.
+- **`edge_rule`** on `hypnos.periodic_consolidate`: `EdgeCandidate -> EdgeDecision | None`, asked
+  about each edge `edge_filter` let through. It decides the relation, the direction, the status,
+  the confidence and the attributes. A `RelationVocabulary` is one. An exception or any other
+  answer means "not written" (`event=edge_rule_failed`, with the error's type only). With a rule
+  given, a node is written only when a surviving edge touches it. `None` (the default) changes no
+  write.
+- **`relation_goal`** on `hypnos.periodic_consolidate`: text appended verbatim to the relation
+  system prompt, never put through `str.format`. Empty (the default) leaves both prompts byte for
+  byte as they were; a digest taken on the previous version holds it.
+
+### Changed
+
+- **An edge attribute whose key begins with `_` is provenance and is never rendered**
+  (`types.rendered_attributes`, read by `format_graph_context` and by `lexical.edge_text`). It is
+  stored, merged and read back as before. Attributes without the underscore render as they did.
+
 ## Unreleased — one graph node per label, any-term memory search (both opt-in)
 
 ### Added

@@ -54,6 +54,7 @@ from functools import lru_cache
 from typing import Any, Iterable, Optional, Sequence
 
 from cogno_engram.textfold import fold
+from cogno_engram.types import rendered_attributes
 
 # ── words ────────────────────────────────────────────────────────────────────────────
 #
@@ -285,8 +286,7 @@ def edge_end(label: Any) -> str:
 
 
 def _detail(attributes: Any) -> str:
-    if not isinstance(attributes, dict) or not attributes:
-        return ""
+    attributes = rendered_attributes(attributes)
     parts = [f"{k}: {' '.join(str(attributes[k]).split())}" for k in sorted(attributes)
              if str(attributes[k]).strip()]
     detail = "; ".join(parts)[:160]

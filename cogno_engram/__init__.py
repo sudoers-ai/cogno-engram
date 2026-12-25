@@ -33,6 +33,12 @@ from cogno_engram.documents import (
 )
 from cogno_engram.ingest import IngestOutcome, documents_probe
 from cogno_engram.ingest import ingest as ingest_document
+from cogno_engram.relations import (
+    EdgeCandidate,
+    EdgeDecision,
+    RelationType,
+    RelationVocabulary,
+)
 from cogno_engram.types import (
     DEFAULT_CONFIDENCE,
     AUDIENCE_STAFF,
@@ -56,6 +62,7 @@ from cogno_engram.types import (
     VALID_EDGE_STATUS,
     VALID_NODE_TYPES,
     VALID_PROXIMITY_RELATIONS,
+    rendered_attributes,
     require_edge_status,
     reuse_stored_node,
     audience_can_read,
@@ -93,6 +100,8 @@ __all__ = [
     "DEFAULT_CONFIDENCE", "VALID_NODE_TYPES",
     # one node per label (see types.reuse_stored_node)
     "NODE_TYPES_KEPT_APART", "reuse_stored_node",
+    # a closed vocabulary of relations for the extraction (see relations.py)
+    "RelationType", "RelationVocabulary", "EdgeCandidate", "EdgeDecision", "rendered_attributes",
     # reference adapters
     "InMemoryStore", "InMemoryBuffer", "InMemoryGraph", "InMemoryDocumentStore",
     # consolidation + maintenance + reranking + graph helpers

@@ -854,7 +854,8 @@ class _Text:
 
     «1a» is the NUMBER of what comes after it («1a turma») and a CODE at the end («turma 1a»), and the other
     way round it is only another reading. In the middle of what somebody typed, in capitals at its start or
-    alone it may be either, and it is not ``certain``. A capital at the end is a code («Turma 1A»), and so is
+    alone it may be either, and it is not ``certain``; nor is a text of more than :data:`MAX_SAID_WORDS`
+    words that has another reading, which is read once. A capital at the end is a code («Turma 1A»), and so is
     any capital in a ``label``."""
 
     __slots__ = ("readings", "signs", "certain")
@@ -866,11 +867,14 @@ class _Text:
             plain = "".join(" " if unicodedata.category(ch) in ("So", "Sk") else ch for ch in plain)
         plain = _PERCENT.sub("", plain)
         texts, self.certain = _ordinals(plain, label)
-        self.signs = _split(texts[0])[1]
+        words, self.signs = _split(texts[0])
+        self.readings = [words]
         signs, minus = (False, True) if _SIGN.search(plain) else (False,), \
             (False, True) if _LOOSE_MINUS.search(plain) else (False,)
-        self.readings: "list[list[str]]" = []
-        for ways in itertools.product(signs, minus, texts):
+        others = [*itertools.product(signs, minus, texts)][1:]
+        if others and len(words) > MAX_SAID_WORDS:          # too long to be read twice: nobody is sure
+            self.certain, others = False, []
+        for ways in others:
             words = _split(ways[2], *ways[:2])[0]
             if words not in self.readings:
                 self.readings.append(words)

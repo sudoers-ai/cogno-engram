@@ -519,6 +519,14 @@ def test_a_sign_the_message_wrote_apart_is_read_both_ways():
     assert search_name("Golden Offer", labels, "quero o plano premium agora", LOOSEST_LABELS).chosen.id == "a"
 
 
+def test_a_text_too_long_to_be_read_twice_is_chosen_only_as_it_is_registered():
+    words = " ".join(["Yard"] * MAX_SAID_WORDS)
+    for sign, outcome in [("- Night", "sure"), ("+ Night", "ask"), ("- 2", "ask")]:
+        typed, label = f"{words} {sign}", f"{words} {sign}".replace(" ", "  ")
+        assert search_name(typed.upper(), [("p", label)]).outcome == "sure"
+        assert search_name(typed + " " + words, [("p", f"{words} {words} {sign}")]).outcome == outcome
+
+
 def test_another_accent_in_the_message_is_a_question():
     for said, outcome in [("a cocada da vovó", "ask"), ("a cocada da vovô", "sure"), ("a cocada da vovo", "sure")]:
         found = search_name("Grandma Sweets", [("a", "Cocada da Vovô"), ("b", "Pintura")], said, LOOSEST_LABELS)

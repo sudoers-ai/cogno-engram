@@ -83,9 +83,11 @@ def test_the_overlap_never_crosses_a_section():
     a = " ".join(["alfa"] * 60)
     b = " ".join(["beta"] * 60)
     chunks = chunk_markdown("T", f"# A\n\n{a}\n\n# B\n\n{b}\n", SMALL)
-    for c in chunks:
-        if c.heading_path == ("T", "B"):
-            assert "alfa" not in c.content
+    sections = {name: [c.content for c in chunks if c.heading_path == ("T", name)] for name in "AB"}
+    assert all(len(found) > 1 for found in sections.values()), "a section is missing, or was not cut"
+    assert sum(map(len, sections.values())) == len(chunks), "a chunk belongs to neither section"
+    assert not [c for c in sections["B"] if "alfa" in c]
+    assert not [c for c in sections["A"] if "beta" in c]
 
 
 def test_paragraphs_are_packed_up_to_the_target():

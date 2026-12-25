@@ -36,8 +36,9 @@ CASE_TITLES = frozenset({"dr", "dra", "prof", "professora"})
 #: The words of the corpus that say what kind of thing is named (:attr:`NameCase.kinded`).
 CASE_KINDS = frozenset({"group", "document"})
 
-#: A policy with every rung on: whole words act, two of them at least, a longer name asks, a look-alike asks.
-CASE_POLICY = Policy(part="sure", contained="ask", written="ask", cut=CLOSE_NAME_MIN,
+#: A policy with every rung on, and what :func:`failures` expects of a door that names none: the whole name
+#: is chosen, and all the rest is asked about. A door that acts on less says so by passing its own.
+CASE_POLICY = Policy(part="ask", contained="ask", written="ask", cut=CLOSE_NAME_MIN,
                      one_letter=True, people=True, same_sound=True, titles=CASE_TITLES)
 
 #: A policy for things that are not people, which most often share words: a part of a label asks.
@@ -665,7 +666,8 @@ ALL_CASES = NAME_CASES + LABEL_CASES
 def failures(door: "Callable[..., Any]", policy: Policy = CASE_POLICY,
              cases: "Iterable[NameCase]" = ALL_CASES) -> "list[str]":
     """What ``door`` answers against the corpus under ``policy``: one line per case that differs, and
-    ``[]`` when none does. The entry is right and its ``label`` too: a door shows the name an entry is
+    ``[]`` when none does. Pass the policy of the door: without one it is held to :data:`CASE_POLICY`, which
+    asks about every part of a name. The entry is right and its ``label`` too: a door shows the name an entry is
     registered under, the first of :attr:`Entry.names`. One that repeats what was typed asks somebody to
     confirm a name that nobody has. A door that cannot hold what a family needs (``aliases``, ``qualifiers``,
     ``ids``, ``no id``, ``written``) passes the cases without it, and says why there."""

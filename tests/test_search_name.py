@@ -105,6 +105,24 @@ def test_the_corpus_lists_every_entry_whose_letters_come_near():
         assert all(near[n.id] == n.score for n in case.near), case.name
 
 
+def test_a_door_that_names_no_policy_is_held_to_one_that_acts_on_the_whole_name_alone():
+    assert (CASE_POLICY.part, CASE_POLICY.contained, CASE_POLICY.written) == ("ask", "ask", "ask")
+    assert failures(partial(search_name, policy=CASE_POLICY)) == []
+    for looser in ({"part": "sure"}, {"contained": "sure"}):
+        door = partial(search_name, policy=dataclasses.replace(CASE_POLICY, **looser))
+        assert any(line.endswith("answered sure, expected ask") for line in failures(door)), looser
+
+
+def test_every_option_of_a_policy_is_the_strictest_one_until_it_is_asked_for():
+    assert Policy() == Policy(part="no", contained="no", written="no", cut=None, one_letter=False, people=False,
+                              same_sound=False, titles=frozenset(), kind_words=frozenset(), siblings=False,
+                              max_options=5, door="", kind=None, record_ids=False)
+    for typed, label in [("Lia Corbane", "Lia Noronte Corbane"), ("Lia Noronte Corbane", "Lia Corbane"),
+                         ("Serina Dorvelo", "Serena Dorvelo"), ("Class 2", "Class 3")]:
+        found = search_name(typed, [("p", label)], f"chame {label}")
+        assert (found.outcome, found.options, found.siblings) == ("none", (), ())
+
+
 def _answer(outcome, chosen=None, options=()):
     return SimpleNamespace(outcome=outcome, chosen=chosen, options=tuple(options))
 

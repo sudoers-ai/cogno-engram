@@ -55,7 +55,9 @@ The first rung that finds anything decides, and two entries on the same rung are
 | `same_sound` | one word typed that sounds like a word of a name | off | `same_sound=True`; only with `people=True`, and only ever asked |
 | `close` | the letters of all the words, on average (`token_ratio`), and each word typed like one of the name's (`MIN_NEAR_WORD`, 0.75) | off | `cut=0.85`; only ever asked |
 
-**The default is the strictest**: the id or the whole name, and nothing offered. Three values act on less than a whole name, and each has a case it gets wrong:
+**The default of every option is the strictest**: the id or the whole name is chosen, and nothing else is chosen or offered.
+
+**`part="sure"` and `contained="sure"` CHOOSE WITHOUT ASKING.** The entry comes back in `chosen` and nobody confirms it. Write `"ask"` unless a wrong choice costs nothing. They, and `written="sure"`, are the three values that act on less than a whole name, and each has a case it gets wrong:
 
 - `part="sure"` takes «Lia Noronte Corbane» for «Lia Corbane». If the asker means a Lia Corbane who is not in the list, it is the wrong one. ONE word of a name, a number alone («2» for «Dalmo Fidral 2»), and a part that leaves out a number or a lone letter are asked about whatever the policy says.
 - `contained="sure"` reads «Serena Lobrigo Dorvelo» as «Serena Dorvelo». They may be mother and daughter.
@@ -142,5 +144,7 @@ from cogno_engram.testing.name_cases import failures
 
 assert failures(find_person, find_person.keywords["policy"]) == []
 ```
+
+Pass the door's own policy. Without one, `failures` holds the door to `CASE_POLICY`, which chooses the whole name and asks about everything else.
 
 A door may differ from another only where its policy says so. One that wraps the search passes its own callable, called as `door(typed, entries, said=...)`. `failures` also reads the `label` a door shows: it is the registered name, the first of `Entry.names`, and a door that repeats what was typed fails. A door that cannot hold a family of cases (several names, qualifiers, no message) leaves that family out by name.

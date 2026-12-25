@@ -550,11 +550,11 @@ class Policy:
     ``ValueError``: a switch is armed by the literal ``True`` alone.
 
     * ``part``: the words typed are SOME of a registered name's («Dalmo» for «Dalmo Fidral»).
-      ``"sure"`` takes the one entry that has them, but only for two words or more and with no number of
+      ``"sure"`` CHOOSES WITHOUT ASKING the one entry that has them, but only for two words or more and with no number of
       the name left out: ONE word, or a number alone, is a question for every policy. It is unsafe where
       a stranger may share those words with somebody who is not listed.
     * ``contained``: a registered name of two words or more is inside a LONGER one typed. ``"sure"``
-      is unsafe for the same reason: the extra surname may be another person's.
+      CHOOSES WITHOUT ASKING too, and is unsafe for the same reason: the extra surname may be another person's.
     * ``written``: nothing matched, and the asker's own message (``said``) wrote ONE registered name
       where the query, which came through a translation, has another. A message also names people it is
       not for, so for entries that are ``people``, or of a ``kind`` that is, ``"sure"`` does not build: show

@@ -119,6 +119,21 @@ may have written somebody's name in it. The order is `node_filter`, `edge_filter
 `propose_relations`: the last one is asked about the decided relation. A rule sees the node type the
 model DECLARED in the same answer, which may differ from the one already stored.
 
+## What is perishable is yours to say
+
+Pass `edge_filter=` to keep a booking or a payment from becoming a lasting fact. The core of the
+filter is here; what is perishable in one of your domains is a function you register:
+
+```python
+from cogno_engram.graph_durability import make_edge_filter, make_ingestion_edge_filter
+
+VETOES = {"calendar": is_perishable_in_a_calendar, "ledger": is_perishable_in_a_ledger}
+
+await hypnos.periodic_consolidate(store, backend, scope=scope, session_id=sid, kg=kg,
+                                  edge_filter=make_ingestion_edge_filter(turn_modules, VETOES))
+readable = make_edge_filter(tuple(VETOES), VETOES)     # on a read: the union of all of them
+```
+
 ## Edge curation — the host owns the verdict
 
 A graph edge becomes a sentence the agent states about a person **as if it knew**. So the host

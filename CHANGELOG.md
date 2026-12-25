@@ -19,6 +19,10 @@ path (`from cogno_engram import names`).
 - **`textfold.nfkc`** and **`textfold.ascii_keep_case`**: the two normalisations that keep the case,
   for a display name whose form is checked and for a wire format that carries ASCII only. `fold` is
   unchanged.
+- **`graph_durability`**: `make_edge_filter(modules, registry)` builds the `edge_filter` that
+  `hypnos.periodic_consolidate` takes: a core that holds in any domain (a state, a date, a bare
+  generic word) plus the vetoes the caller registers per module. `make_ingestion_edge_filter` also
+  refuses an end that is a value and not a thing (`is_non_entity`), for the write side only.
 
 ## Unreleased — two indexes no query needs are gone
 

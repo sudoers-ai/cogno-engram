@@ -413,6 +413,26 @@ Two spellings are one name by `label_key`: the key the store itself is unique on
 (`folding.fold_label`), plus whitespace. The relation is compared exactly, and the spelling shown is
 one the graph holds. It is a read: nothing is merged or renamed.
 
+### What is worth an edge — `cogno_engram.graph_durability`
+
+A graph is for who is who, not for what is true this afternoon, and an extraction writes both. This
+builds the `edge_filter` of `hypnos.periodic_consolidate`: a core that holds in any domain (a
+relation that names a state, an end that is a date, an hour or a bare generic word) plus one veto per
+module, which is yours, because what is perishable in a calendar is not what is perishable in a
+ledger:
+
+```python
+from cogno_engram.graph_durability import make_edge_filter, make_ingestion_edge_filter
+
+vetoes = {"calendar": lambda source, target, relation: "APPOINTMENT" in relation.upper()}
+write = make_ingestion_edge_filter(("calendar",), vetoes)   # also refuses «R$ 50», «14/12», «client»
+read = make_edge_filter(tuple(vetoes), vetoes)              # the module is not known yet: all of them
+```
+
+The registry is required: a filter composed without the vetoes looks like one that found nothing to
+refuse. `is_non_entity(label)` is for writing only, and a caller that knows a label is a person must
+not ask it («Domingo» is a name and a day).
+
 ## EngramBench
 
 A self-contained quality harness (no DB, no model — deterministic) over the in-memory adapter, scoring the substrate's three jobs:

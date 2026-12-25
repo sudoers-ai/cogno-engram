@@ -369,6 +369,27 @@ keyword it has to SAY. Use it rather than a private copy — a copy that drifts 
 no red anywhere. It is NOT a key fold: the graph's node identity is `folding.fold_label`, which
 must agree with Postgres `unaccent` and deliberately differs.
 
+## Names — `cogno_engram.names`
+
+A name is not an identity. `names` is one rule for turning what somebody typed into one of the
+candidates you hand it, and it reads no store:
+
+```python
+from cogno_engram import names
+
+rooms = [names.Candidate("r1", "North Sales"), names.Candidate("r2", "South Sales")]
+names.resolve_close("group", "north-sales", rooms)     # Resolved("r1", …): the same words
+names.resolve_close("group", "nort sales", rooms)      # Close(…): propose the label, then ask
+```
+
+* **`resolve`**: a stable id wins; then a name by the EQUALITY of its set of words, never a subset,
+  so «Ana» does not reach «Ana Beatriz Prado». Several matches are `Ambiguous`: ask which.
+* **`resolve_close` / `close_matches`**: when nothing is equal, what is close, best first. It never
+  answers `Resolved`: «Luis» and «Luisa» are close, and two people.
+* **`names_written_in` / `written_span` / `single_written`**: which of these names a text wrote, as
+  whole words, the longest winning.
+* **`said_spelling`**: the accents and the case a translation dropped, from what the person wrote.
+
 ## Reading a graph
 
 ### One line per name — `cogno_engram.relations_grouping`

@@ -11,6 +11,11 @@ path (`from cogno_engram import names`).
 - **`relations_grouping`**: `group_edges(rows)` makes the rows of a walk one line per relation,
   name, type and direction, with a count of edges and the strongest confidence. `label_key` is the
   key two labels are the same name under: the store's own `folding.fold_label`, plus whitespace.
+- **`names`**: how a name somebody typed becomes a stable id (`resolve`: an id first, then the full
+  set of words, never a subset, so a first name does not reach a longer name), when it is only close
+  (`resolve_close`, `close_matches`: proposed, never `Resolved`), and which names a text wrote
+  (`names_written_in`, `written_span`, `single_written`, `said_spelling`). `name_tokens` is the one
+  split of a name into words.
 
 ## Unreleased — two indexes no query needs are gone
 

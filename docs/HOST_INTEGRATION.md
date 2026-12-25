@@ -454,8 +454,9 @@ sp.report_graph_schema(state.graph_schema, note="The health endpoint serves this
 verdict = await sp.refresh_graph_schema(state)       # /health: show verdict.status, verdict.public
 ```
 
-Yours: the switch that skips the refusal (`skip=`, and its name in `skip_switch=`), the migration
-command, and `hide_secrets`, which takes a text and returns it without the password. Whether a stale
+Yours: the switch that skips the refusal (`skip=`, a `bool` you computed, because only the literal
+`True` skips; and its name in `skip_switch=`), the migration command, and `hide_secrets`, which takes
+a text and returns it without the password. Whether a stale
 GRAPH stops the process is also yours; `enforce_store_schema` is for the store.
 
 ## Feedback-driven quality

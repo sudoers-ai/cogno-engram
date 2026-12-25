@@ -83,4 +83,13 @@ async def test_a_server_that_is_not_there_is_unverified_and_its_password_is_not_
     nowhere = psycopg.conninfo.make_conninfo(pg, port=1, password="hunter2")
     for verdict in await _both(nowhere):
         assert verdict.status == "unverified" and verdict.public.endswith(": unreachable")
-        assert "hunter2" not in verdict.detail
+        read = verdict.public.split(":")[0]
+        assert verdict.detail == f"{read}: OperationalError"
+
+
+async def test_a_password_with_an_at_sign_is_not_repeated_in_part_by_any_redaction(pg):
+    tail = "ter2"
+    dsn = f"postgresql://app:hun@{tail}@127.0.0.1:1/engram_test"
+    for redact in (None, lambda text: text):
+        store = await probe_store_schema(PostgresStore(dsn=dsn), redact=redact)
+        assert store.status == "unverified" and tail not in store.detail + store.public

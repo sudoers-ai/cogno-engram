@@ -20,11 +20,12 @@ the wrong way. ``absent``: nothing is wired, a choice and not a fault. ``ok``.
 
 **Two audiences, two texts.** ``public`` is a closed vocabulary (:data:`PUBLIC_REASONS`) plus the
 name of the read, fit for a health endpoint nobody has to log in to. ``detail`` is for the operator's
-log and may hold the database's own words. **It never holds a connection string.** What the SERVER
-wrote is about this library's own statements over an empty scope, and is quoted. What was raised
-before the server answered is not: a driver quotes the connection string it could not parse, password
-included. Such an error is reported by its class, unless the caller passes ``redact``, the function
-that takes a secret out of a text.
+log and may hold the database's own words. **It never holds a connection string.** An error that
+carries a SQLSTATE was written by the SERVER, about this library's own statements over an empty scope,
+and is quoted, through the caller's ``redact`` when there is one. An error without one was raised on
+this side, where a driver quotes whatever part of the connection string it could not use, so it is
+reported by its class. And a text that looks like a connection string is not quoted whoever wrote it,
+and whatever ``redact`` made of it: the class and the SQLSTATE stand in its place.
 
 **The bound is HARD.** ``asyncio.wait_for`` alone is not one: a driver may catch the cancellation and
 then wait, without a limit, for a server that never answers. So the probe runs in a task of its own,
@@ -49,6 +50,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Optional
@@ -67,7 +69,7 @@ __all__ = [
     "StaleSchemaError", "stale_schema_message", "enforce_store_schema",
 ]
 
-#: Takes the secret out of a text: a connection string, or an error that may quote one.
+#: Takes the secret out of a text: a connection string, or what the server wrote.
 Redact = Callable[[str], str]
 
 #: One read of a probe: its name, and the call.
@@ -140,19 +142,29 @@ def _classify(exc: BaseException) -> "tuple[str, str]":
     return "stale", "error"
 
 
+_SQLSTATE = re.compile(r"[0-9A-Z]{5}\Z")
+
+# What a connection string looks like inside a sentence: a scheme, a host after a password, or the
+# ``key=value`` form.
+_CONNECTION_STRING = re.compile(r"://|//\S*@|\bpass(?:word|wd)\s*=", re.IGNORECASE)
+
+
 def _detail(read: str, exc: BaseException, redact: "Optional[Redact]") -> str:
     """One line for the operator, with no connection string in it (see the module docstring)."""
     kind = type(exc).__name__
-    if getattr(exc, "sqlstate", None):               # the SERVER wrote this, about our statement
-        return _one_line(f"{read}: {kind}: {exc}")
-    # A ProgrammingError with no SQLSTATE is the driver refusing the connection string it was given,
-    # and its message quotes the string in a shape no redaction is written for.
-    if redact is None or kind == "ProgrammingError":
+    state = getattr(exc, "sqlstate", None)
+    if not isinstance(state, str) or not _SQLSTATE.match(state):
+        # Nobody but this side wrote it, and no redaction knows every shape of a PART of a connection
+        # string: a host with the end of a password before it, a port that is a piece of one.
         return f"{read}: {kind}"
     try:
-        return _one_line(f"{read}: {kind}: {redact(str(exc))}")
+        words = str(exc)
+        shown = words if redact is None else str(redact(words))
     except Exception:  # noqa: BLE001 — a text that could not be redacted is not written
-        return f"{read}: {kind}"
+        return f"{read}: {kind} ({state})"
+    if _CONNECTION_STRING.search(words) or _CONNECTION_STRING.search(shown):
+        return f"{read}: {kind} ({state})"
+    return _one_line(f"{read}: {kind}: {shown}")
 
 
 async def _run(reads: "list[Read]", redact: "Optional[Redact]") -> ProbeVerdict:
@@ -393,6 +405,14 @@ class StaleSchemaError(RuntimeError):
     """The process refuses to start: the database cannot answer a read every turn makes."""
 
 
+def _password_left(dsn: str, shown: str) -> bool:
+    """Is the password of ``dsn``, or the end of one that holds an ``@``, still in ``shown``? The
+    host begins after the LAST ``@``, so a second one in what is shown is a piece of the password. It
+    is looked for in its own place, because a password may also be the name of the user."""
+    password = dsn.partition("://")[2].rpartition("@")[0].partition(":")[2]
+    return bool(password) and (f":{password}@" in shown or shown.count("@") > 1)
+
+
 def _shown(dsn: str, redact_dsn: "Optional[Redact]") -> str:
     """The DSN as an operator may read it, or a word saying it is not shown. Never the DSN itself."""
     if not dsn:
@@ -400,16 +420,18 @@ def _shown(dsn: str, redact_dsn: "Optional[Redact]") -> str:
     if redact_dsn is None:
         return "(not shown)"
     try:
-        return redact_dsn(dsn) or "(not shown)"
+        shown = str(redact_dsn(dsn) or "")
     except Exception:  # noqa: BLE001 — a DSN that could not be redacted is not shown
         return "(not shown)"
+    return "(not shown)" if not shown or _password_left(dsn, shown) else shown
 
 
 def stale_schema_message(verdict: ProbeVerdict, *, dsn: str = "",
                          redact_dsn: "Optional[Redact]" = None,
                          migrate_command: str = "", skip_switch: str = "") -> str:
     """What the operator reads when the process refuses to start. It never carries a password: the
-    DSN is written only through ``redact_dsn``, and without that function it is not written.
+    DSN is written only through ``redact_dsn``, and not at all without that function or when a part
+    of the password is still in what it returned.
 
     The next step is named from the verdict's own reason, because a migration is not the fix of a
     missing privilege. ``migrate_command`` is printed in every case and is not asserted to be the
@@ -444,12 +466,13 @@ def enforce_store_schema(verdict: ProbeVerdict, *, dsn: str = "", skip: bool = F
     Only ``stale`` refuses, and that discrimination is the whole safety of the gate: ``stale`` means
     the database ANSWERED and refused, ``unverified`` means nothing is known.
 
-    ``skip`` is the operator's way out. It does not suppress the probe or its ERROR line: it turns
+    ``skip`` is the operator's way out, and only the literal ``True`` takes it: a setting handed over
+    as text, ``"0"`` included, still refuses. It does not suppress the probe or its ERROR line: it turns
     the refusal into a WARNING that names the verdict, so the log of the process that used it says
     so. The other parameters are the ones of :func:`stale_schema_message`."""
     if not verdict.stale:
         return
-    if skip:
+    if skip is True:
         logger.warning("event=schema_check_skipped %s=set reason=%s — the store schema is STALE and "
                        "this boot is proceeding ANYWAY because the escape hatch is set. Turns that "
                        "touch the missing column WILL fail. Run: %s",

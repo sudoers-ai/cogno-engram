@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -24,6 +25,8 @@ from cogno_engram.schema_probe import (
     stale_schema_message, store_reads, wants_reprobe)
 
 SECRET = "hunter2"
+TAIL = "ter2"
+WITH_AT = f"hun@{TAIL}"          # a password may hold the character that ends it
 DSN = f"postgresql://app:{SECRET}@db.example.com:5432/engram"
 COMMAND = 'python -m yourapp.migrate "$APP_DSN"'
 REPORTS = {"graph": report_graph_schema, "documents": report_documents_schema,
@@ -206,16 +209,61 @@ async def test_an_error_raised_before_the_server_answered_is_named_by_its_class(
     assert (await _of(quoting)).detail == "walk: RuntimeError"
 
 
-async def test_the_callers_redaction_lets_the_rest_of_the_words_through():
-    v = await _of(ConnectionError(f"no route\nto {DSN}"), redact=_hide)
-    assert v.detail == "walk: ConnectionError: no route to postgresql://app:***@db.example.com:5432/engram"
-    assert v.public == "walk: unreachable"
+REDACTIONS = {"none": None, "whole": _hide, "identity": lambda text: text,
+              # The usual pattern: it ends at the FIRST `@`, and a password may hold one.
+              "first-at": lambda text: re.sub(r"://([^:@/]*):[^@]*@", r"://\1:***@", text),
+              # It takes out what a connection string is recognised by, and leaves the password.
+              "shape": lambda text: re.sub(r"\w*:?//|PASSWORD =", "", text)}
+
+
+def _server(words: str) -> Exception:
+    """An error the server wrote: it carries a SQLSTATE."""
+    return type("UndefinedColumn", (Exception,), {"sqlstate": "42703"})(words)
+
+
+@pytest.mark.parametrize("redact", sorted(REDACTIONS))
+@pytest.mark.parametrize("words", [
+    f"no route\nto {DSN}",
+    f"no route to postgresql://app:{WITH_AT}@db.example.com:5432/engram",
+    f"failed to resolve host '{TAIL}@db.example.com'",          # the end of `hun@ter2`, on its own
+    'invalid integer value "hunter2" for connection option "port"',
+    "host=db.example.com password=hunter2"])
+async def test_an_error_of_this_side_is_its_class_whatever_the_redaction(words, redact, caplog):
+    v = await _of(ConnectionError(words), redact=REDACTIONS[redact])
+    assert (v.public, v.detail) == ("walk: unreachable", "walk: ConnectionError")
+    with caplog.at_level(logging.DEBUG):
+        report_graph_schema(v)
+    assert "reason=walk: ConnectionError —" in caplog.text and TAIL not in caplog.text
+
+
+@pytest.mark.parametrize("redact", sorted(REDACTIONS))
+@pytest.mark.parametrize("words", [
+    f"could not reach {DSN}", f"could not reach postgresql://app:{WITH_AT}@db.example.com/engram",
+    f"could not reach postgresql//app:{SECRET}@db.example.com/engram",
+    "could not reach host=db.example.com PASSWORD = hunter2"])
+async def test_a_server_that_repeats_a_connection_string_is_its_class_and_state(words, redact):
+    v = await _of(_server(words), redact=REDACTIONS[redact])
+    assert v.detail == "walk: UndefinedColumn (42703)"
+
+
+async def test_the_servers_words_go_through_the_callers_redaction():
+    words = f"column {SECRET}\ndoes not exist"
+    assert (await _of(_server(words))).detail == f"walk: UndefinedColumn: column {SECRET} does not exist"
+    assert (await _of(_server(words), redact=_hide)).detail == \
+        "walk: UndefinedColumn: column *** does not exist"
+    assert (await _of(_server("fine"), redact=lambda text: DSN)).detail == "walk: UndefinedColumn (42703)"
 
 
 async def test_a_redaction_that_fails_writes_nothing():
     def broken(text):
         raise ValueError(text)
-    assert (await _of(RuntimeError(DSN), redact=broken)).detail == "walk: RuntimeError"
+    assert (await _of(_server(SECRET), redact=broken)).detail == "walk: UndefinedColumn (42703)"
+
+
+@pytest.mark.parametrize("state", [DSN, "", None, 42703, "4270"])
+async def test_what_is_not_a_sqlstate_is_neither_trusted_nor_written(state):
+    exc = type("Wrapped", (Exception,), {"sqlstate": state})(SECRET)
+    assert (await _of(exc)).detail == "walk: Wrapped"
 
 
 @pytest.mark.parametrize("dsn", [f"postgresql//app:{SECRET}@db.example.com/engram",     # the colon is missing
@@ -249,6 +297,18 @@ def test_the_dsn_is_written_only_through_the_callers_function():
         assert "database: (not shown)" in message
         assert SECRET not in message and "example.com" not in message
     assert "database: (not given)" in stale_schema_message(v, redact_dsn=_hide)
+
+
+@pytest.mark.parametrize("dsn", [f"postgresql://app:{WITH_AT}@db.example.com/engram", DSN])
+def test_a_password_the_callers_function_left_in_part_is_not_written(dsn):
+    v = ProbeVerdict("stale", public="recent_turns: unmigrated")
+    assert "database: (not shown)" in stale_schema_message(v, dsn=dsn, redact_dsn=lambda text: text)
+    partly = stale_schema_message(v, dsn=dsn, redact_dsn=REDACTIONS["first-at"])
+    assert TAIL not in partly
+    assert ("database: postgresql://app:***@db.example.com:5432/engram" in partly) is (dsn == DSN)
+    same = "postgresql://postgres:postgres@localhost/engram"
+    assert "database: postgresql://postgres:***@localhost/engram" in \
+        stale_schema_message(v, dsn=same, redact_dsn=REDACTIONS["first-at"])
 
 
 # ── the bound ────────────────────────────────────────────────────────────────────────────
@@ -426,6 +486,13 @@ def test_the_way_out_starts_the_process_and_leaves_a_trail(caplog):
                             "reason=recent_turns: unmigrated") and COMMAND in first
     assert second.startswith("event=schema_check_skipped skip=set")
     assert SECRET not in caplog.text
+
+
+@pytest.mark.parametrize("skip", ["0", "false", "", "1", 1, None, object()])
+def test_only_the_literal_true_starts_on_a_stale_store(skip, caplog):
+    with pytest.raises(StaleSchemaError):
+        enforce_store_schema(ProbeVerdict("stale", public="recent_turns: unmigrated"), skip=skip)
+    assert "schema_check_skipped" not in caplog.text
 
 
 def test_the_public_names_are_the_ones_the_module_declares():

@@ -41,8 +41,9 @@ veja `cogno/core/logging.py` no host como referência.
   `previous=`. `schema_check_skipped` (WARNING) when a stale store was started anyway. **`stale` is
   an ERROR**, an exception to rule 3: the process goes on, and every turn is worse until somebody
   migrates. `reason=` quotes the SERVER, about this library's own statements over a
-  scope that holds nothing. An error raised before the server answered may quote the connection
-  string, so it is named by its class unless the caller passes `redact`.
+  scope that holds nothing, and only the server: an error raised before it answered is named by its
+  class, with or without the caller's `redact`, and a text that looks like a connection string by its
+  class and SQLSTATE.
 - **Retention** (`retention`): `memory_retention_started` (INFO: mode, window, ceiling),
   `memory_retention_scopes` and `memory_retention_swept` (INFO, on every pass and at zero too, which is
   the exception to rule 3's INFO: a rule of months that is silent cannot be told from one that never

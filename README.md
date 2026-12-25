@@ -351,8 +351,10 @@ schema_probe.enforce_store_schema(store, dsn=dsn, redact_dsn=hide_secrets,     #
 
 `ok`, `stale` (it answered and refused: migrate), `unverified` (nothing is known: no refusal) and
 `absent`. `verdict.public` is a closed vocabulary, fit for an open health endpoint;
-`verdict.detail` is for the log. **No connection string is in either.** An error raised before the
-server answered may quote one, so without `redact` it is reported by its class.
+`verdict.detail` is for the log. **No connection string is in either.** The server's own words are
+quoted, through your `redact` when you pass one. An error raised before the server answered is
+reported by its class, and a text that looks like a connection string by its class and SQLSTATE.
+`enforce_store_schema(..., skip=True)` starts anyway, and only the literal `True` does.
 `refresh_graph_schema(app.state)` asks again while the answer is bad, less and less often.
 
 ## Reranking

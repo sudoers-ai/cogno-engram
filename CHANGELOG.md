@@ -31,8 +31,10 @@ path (`from cogno_engram import names`).
   making them against an empty scope, under one hard deadline (`probe_graph_schema`,
   `probe_store_schema`, `probe_documents_schema`), asked again while the answer is bad
   (`refresh_schema`), and a refusal to start on a stale store (`enforce_store_schema`). No
-  connection string reaches a verdict, a log line or an error: `redact` and `redact_dsn` are the
-  caller's functions, and without them the text is left out. A stale schema is logged at ERROR.
+  connection string reaches a verdict or a log line: only the server's words are quoted, through the
+  caller's `redact`, and any other error is named by its class. The refusal shows the database only
+  through `redact_dsn`, and only the literal `skip=True` starts the process anyway. A stale schema is
+  logged at ERROR.
 - **`retention`**: what calls `maintenance.prune_memories`. `sweep_once` makes one pass over the
   scopes it is given, dry unless told, with a confidence ceiling and a cap per pass, and answers how
   many the ceiling protected; `sweep_forever` is the coroutine a host starts, which says its rule and

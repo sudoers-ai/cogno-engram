@@ -33,12 +33,16 @@ from cogno_engram.types import (
 TENANT = "acme"
 A, B = audience_for("aaa"), audience_for("bbb")
 BS_SECRETS = ("PARENT_OF", "SIBLING_OF", "Carlos")
+#: A count carries no name to look for, so it is the NUMBER each reader gets that is compared:
+#: staff counts the six nodes, A the two of its own life and the two of the tenant's fact.
+COUNTED = {AUDIENCE_STAFF: 6, A: 4}
 
 
 async def _box():
     kg = InMemoryGraph()
     for label in ("Ana", "Bruno", "Maria", "Carlos", "Clínica", "Unimed"):
-        await kg.upsert_node(GraphNode(TENANT, label, "PERSON"))
+        # an embedding on each, or the search by embedding answers nobody anything
+        await kg.upsert_node(GraphNode(TENANT, label, "PERSON", embedding=[0.1, 0.2]))
     await kg.upsert_edge(GraphEdge(TENANT, "Ana", "Maria", "SPOUSE_OF", audience=A))
     await kg.upsert_edge(GraphEdge(TENANT, "Bruno", "Carlos", "PARENT_OF", audience=B))
     # ...and one of B's WAITING FOR REVIEW, or `pending_edges` answers "no leak" because the
@@ -74,9 +78,11 @@ def _reads(kg):
 @pytest.mark.parametrize("name", sorted(_reads(InMemoryGraph())))
 async def test_A_never_sees_B(name):
     kg = await _box()
-    got = repr(await _reads(kg)[name](A))
-    leaked = [s for s in BS_SECRETS if s in got]
+    got = await _reads(kg)[name](A)
+    leaked = [s for s in BS_SECRETS if s in repr(got)]
     assert not leaked, f"{name} leaked {leaked} to another contact"
+    if name == "count_nodes":
+        assert got == COUNTED[A], "the count tells A that somebody else's nodes exist"
 
 
 @pytest.mark.parametrize("name", sorted(_reads(InMemoryGraph())))
@@ -84,9 +90,9 @@ async def test_STAFF_still_sees_everything(name):
     """The other half. A filter that also blinds staff is not scoping, it is deletion."""
     kg = await _box()
     got = await _reads(kg)[name](AUDIENCE_STAFF)
-    assert got or got == 0 or got is not None
-    if name in ("walk", "neighbors", "get_node_context", "list_nodes", "find_node",
-                "scan_nodes", "pending_edges"):
+    if name == "count_nodes":
+        assert got == COUNTED[AUDIENCE_STAFF], "the count hid B from staff"
+    else:
         assert any(s in repr(got) for s in BS_SECRETS), f"{name} hid B from staff"
 
 

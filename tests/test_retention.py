@@ -1,7 +1,8 @@
 """``retention``: old inferences leave, and every guard between a mistake and a loss holds.
 
-Age is fabricated: a rule of months cannot be proved by watching it run. The Postgres half is in
-``test_retention_postgres.py``.
+Age is fabricated: a rule of months cannot be proved by watching it run. The table of what leaves
+and what stays is ``retention_cases.py``, and ``test_retention_postgres.py`` follows the same one over
+a real database.
 """
 
 from __future__ import annotations
@@ -16,6 +17,9 @@ from cogno_engram import InMemoryStore, MemoryRecord
 from cogno_engram.retention import (
     FAILURES_BEFORE_ERROR, MAX_REMOVED_PER_PASS, RETENTION_DAYS, RETENTION_MAX_CONFIDENCE,
     SWEEP_INTERVAL_S, Companion, retention_scopes, sweep_forever, sweep_once)
+
+from retention_cases import (  # a sibling module, on pytest's path
+    BLANK_SCOPES, CASES, Row, follow, loop_over_what_the_store_lists, refuse_a_blank_scope)
 
 A, B = "acme/u1", "acme/u2"
 KEPT = ["an old fact", "a new guess"]
@@ -58,6 +62,28 @@ async def _loop(store, *, passes=1, slept=None, **kw):
     kw.setdefault("list_scopes", lambda: [A, B])
     with pytest.raises(_Stop):
         await sweep_forever(store, sleep=_naps(passes, slept), **kw)
+
+
+# ── the table, the same one the Postgres suite follows ──────────────────────────────────
+
+async def _seed(store: InMemoryStore, rows: "list[Row]") -> None:
+    for r in rows:
+        await store.save_memory(MemoryRecord(r.scope, r.category, r.content, confidence=r.confidence,
+                                             created_at=r.created_at))
+
+
+@pytest.mark.parametrize("case", CASES.values(), ids=list(CASES))
+async def test_what_leaves_and_what_stays_is_what_the_table_says(case):
+    await follow(InMemoryStore(), _seed, case)
+
+
+@pytest.mark.parametrize("blank", BLANK_SCOPES)
+async def test_a_blank_scope_is_refused_dry_and_armed(blank):
+    await refuse_a_blank_scope(InMemoryStore(), _seed, blank)
+
+
+async def test_the_loop_sweeps_the_scopes_the_store_lists():
+    await loop_over_what_the_store_lists(InMemoryStore(), _seed)
 
 
 # ── the pass ─────────────────────────────────────────────────────────────────────────────

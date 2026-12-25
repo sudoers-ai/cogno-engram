@@ -32,8 +32,9 @@ from pathlib import Path
 import pytest
 
 from conftest import (  # the sibling conftest, on pytest's rootdir path
+    _blank_the_dsn_when_nothing_is_listening,
     _server_is_listening,
-    _without_password,
+    _shown,
     pytest_collection_modifyitems,
 )
 
@@ -102,7 +103,18 @@ def test_the_message_never_prints_the_password():
     r = _run("tests/test_fold_regressions.py", env=_env(ENGRAM_TEST_DSN=_DEAD))
     assert "hunter2" not in r.stdout, "the skip message printed the password"
     assert "hunter2" not in r.stderr
-    assert "postgres:***@" in r.stdout, r.stdout[-2000:]
+    assert "at 127.0.0.1:1/engram_test (from" in r.stdout, r.stdout[-2000:]
+
+
+@pytest.mark.parametrize("password", ["hunter2#x", "hunter2?x=1", "hunter2#?&=", "%68unter2"])
+def test_the_message_never_prints_a_password_the_eye_would_cut_wrong(password):
+    dsn = f"postgresql://postgres:{password}@127.0.0.1:1/engram_test"
+    module = _FakeModule(dsn)
+    with pytest.warns(UserWarning, match="nothing is listening") as caught:
+        _blank_the_dsn_when_nothing_is_listening(dsn, [_FakeItem(module)])
+    (said,) = [str(w.message) for w in caught]
+    assert "unter2" not in said and "postgres:" not in said, said
+    assert "at 127.0.0.1:1/engram_test (from" in said
 
 
 # ── the control: without it, a fix that skips EVERYTHING passes the test above ───────────
@@ -241,15 +253,50 @@ def test_a_dangerous_dsn_is_still_refused_even_when_its_server_is_dead():
     assert r.returncode != 0
 
 
-# ── masking ──────────────────────────────────────────────────────────────────────────────
+# ── what a message shows of a connection string ─────────────────────────────────────────────
 
-def test_the_password_is_removed_whole_not_by_prefix():
-    assert _without_password("postgresql://u:pw@h:5432/db") == "postgresql://u:***@h:5432/db"
-    # a password containing '@': urlsplit splits on the LAST one, and so must the mask
-    assert _without_password("postgresql://u:p@ss@h:5432/db") == "postgresql://u:***@h:5432/db"
-    assert "s3cr3t" not in _without_password("postgresql://u:s3cr3t@h/db")
+SHOWN = {
+    "a user and a password": ("postgresql://u:s3cr3t@localhost:5432/engram_test",
+                              "localhost:5432/engram_test"),
+    "a password with @": ("postgresql://u:p@s3cr3t@localhost:5432/engram_test",
+                          "the server it names"),
+    "a password with #": ("postgresql://u:p#s3cr3t@localhost:5432/engram_test",
+                          "localhost:5432/engram_test"),
+    "a password with ?": ("postgresql://u:p?s3cr3t@localhost:5432/engram_test",
+                          "localhost:5432/engram_test"),
+    "a password with /": ("postgresql://u:1/s3cr3t@localhost:5432/engram_test",
+                          "the server it names"),
+    "a password in a parameter": ("postgresql://localhost/engram_test?user=u&password=s3cr3t",
+                                  "localhost:5432/engram_test"),
+    "keywords": ("host=127.0.0.1 port=1 user=u password=s3cr3t dbname=engram_test",
+                 "127.0.0.1:1/engram_test"),
+    "two hosts": ("host=/tmp/pg,localhost port=1,2 password=s3cr3t dbname=engram_test",
+                  "(socket):1,localhost:2/engram_test"),
+    "a password with two @": ("postgresql://u:p@@s3cr3t@localhost:5432/engram_test",
+                              "(socket):5432/engram_test"),
+    "a password with @ and a port": ("postgresql://u:p@localhost:s3cr3t@x:1/engram_test",
+                                     "localhost:?/engram_test"),
+    "nothing the driver reads": ("s3cr3t", "the server it names"),
+    "a database that is not ours": ("postgresql://u:s3cr3t@localhost/cogno", "the server it names"),
+}
 
 
-def test_a_dsn_with_nothing_to_mask_survives_unchanged():
-    for dsn in ("postgresql://h:5432/db", "postgresql://user@h/db", "postgresql:///db"):
-        assert _without_password(dsn) == dsn
+@pytest.mark.parametrize("dsn, shown", SHOWN.values(), ids=list(SHOWN))
+def test_only_the_address_and_the_database_are_shown(dsn, shown, monkeypatch):
+    for variable in ("PGHOST", "PGHOSTADDR", "PGPORT", "PGDATABASE", "PGSERVICE", "COGNO_PG_DSN"):
+        monkeypatch.delenv(variable, raising=False)
+    assert _shown(dsn) == shown
+
+
+def test_the_probe_asks_the_server_the_driver_would():
+    # The URL's own host answers nothing here; the parameter the driver prefers does.
+    with _a_socket_that_answers_but_is_not_postgres() as port:
+        assert _server_is_listening(f"postgresql://localhost:1/engram_test?hostaddr=127.0.0.1&port={port}")
+        assert _server_is_listening(f"host=127.0.0.1 port={port} dbname=engram_test")
+    assert not _server_is_listening("host=127.0.0.1 port=1 dbname=engram_test")
+
+
+def test_the_probe_asks_every_server_the_driver_would_try():
+    with _a_socket_that_answers_but_is_not_postgres() as port:
+        assert _server_is_listening(f"host=/nowhere,127.0.0.1 port=1,{port} dbname=engram_test")
+    assert not _server_is_listening("host=/nowhere,127.0.0.1 port=1 dbname=engram_test")

@@ -7,8 +7,8 @@ auto-skip when nothing is listening there. The fixture DROPs and recreates the e
 (with a tiny embedding dim) so runs are deterministic, which is why the destination is chosen
 for you rather than typed.
 
-**The database name must contain "test"** or ``tests/conftest.py`` aborts the run: these
-tests do not just delete rows, they leave the schema with a ``vector(8)`` embedding column
+**The connection must end in ``engram_test`` (or CI's ``engram_ctest``) on this machine**, as the
+driver reads it, or ``tests/conftest.py`` aborts the run: these tests do not just delete rows, they leave the schema with a ``vector(8)`` embedding column
 that a real 768-dimension embedder cannot write to. The example below used to say
 ``/postgres`` — a database that exists on every server, production ones included.
 
@@ -16,12 +16,14 @@ that a real 768-dimension embedder cannot write to. The example below used to sa
         -e POSTGRES_DB=engram_test -p 5432:5432 pgvector/pgvector:pg16
     python3 -m pytest tests/test_postgres_integration.py     # ← no DSN to type
 
-``ENGRAM_TEST_DSN`` still overrides, for a server that is neither of those.
+``ENGRAM_TEST_DSN`` still overrides, for another server on this machine.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from contextlib import asynccontextmanager
 from uuid import uuid4
 
 import pytest
@@ -546,10 +548,67 @@ async def test_category_filter(store):
     assert [m.category for m in out] == ["preference"]
 
 
-async def test_session_lock(store):
+async def test_session_lock(pg):
+    """Two stores, two connections: the second waits for the first to leave, and no longer."""
     scope = f"t/{uuid4()}"
-    async with store.session_lock(scope, "sess"):
-        pass  # acquires + releases the pg advisory lock without error
+    first, second = PostgresStore(dsn=pg), PostgresStore(dsn=pg)
+    order: list[str] = []
+
+    async def enter(session_id: str) -> None:
+        async with second.session_lock(scope, session_id):
+            order.append(f"second in {session_id}")
+
+    async with first.session_lock(scope, "sess"):
+        waiting = asyncio.create_task(enter("sess"))
+        # another session is not held back: the lock is the conversation's, not the table's
+        await asyncio.wait_for(enter("other"), timeout=10)
+        # the SERVER says somebody is waiting for a lock, so nothing here rests on a delay
+        watcher = await _connect()
+        try:
+            for _ in range(200):
+                row = await (await watcher.execute(
+                    "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database "
+                    "WHERE d.datname = current_database() AND l.locktype = 'advisory' "
+                    "AND NOT l.granted")).fetchone()
+                if row[0]:
+                    break
+                await asyncio.sleep(0.05)
+        finally:
+            await watcher.close()
+        assert row[0] == 1, "nobody is waiting: the second did not ask for the held lock"
+        assert not waiting.done() and order == ["second in other"]
+        order.append("first out")
+    await asyncio.wait_for(waiting, timeout=10)              # released: it goes in by itself
+    assert order == ["second in other", "first out", "second in sess"]
+
+
+class _KeptOpen:
+    """A pool of one connection, which stays open between borrowers as a pool's do."""
+
+    def __init__(self, conn) -> None:
+        self._conn = conn
+
+    @asynccontextmanager
+    async def connection(self):
+        yield self._conn
+
+
+async def test_session_lock_is_released_when_its_holder_fails(pg):
+    """The connection outlives the turn, so the lock has to be given back and not merely dropped with
+    it: the next turn of the conversation goes in from another connection."""
+    scope = f"t/{uuid4()}"
+    kept = await _connect()
+    try:
+        with pytest.raises(RuntimeError, match="the turn failed"):
+            async with PostgresStore(pool=_KeptOpen(kept)).session_lock(scope, "sess"):
+                raise RuntimeError("the turn failed")
+
+        async def enter() -> bool:
+            async with PostgresStore(dsn=pg).session_lock(scope, "sess"):
+                return True
+        assert await asyncio.wait_for(enter(), timeout=10)
+    finally:
+        await kept.close()
 
 
 # ── knowledge graph ───────────────────────────────────────────────────────
@@ -1624,6 +1683,11 @@ async def test_the_POSTGRES_reads_do_not_leak_one_contact_to_another(graph):
     staff = await _reads(AUDIENCE_STAFF)
     assert "PARENT_OF" in repr(staff["walk"]), "the filter blinded staff — that is deletion"
     assert "Carlos" in repr(staff["list_nodes"])
+    # A count carries no name to look for, so it is the NUMBER that is compared: staff counts the
+    # six nodes, a contact its own two and the two of the tenant's fact, nobody those two alone.
+    counts = {who: await graph.count_nodes(scope, audience=who)
+              for who in (AUDIENCE_STAFF, A, B, AUDIENCE_UNCLASSIFIED)}
+    assert counts == {AUDIENCE_STAFF: 6, A: 4, B: 4, AUDIENCE_UNCLASSIFIED: 2}
 
     # the owner still hears its own life, and everyone hears a tenant fact
     assert "Maria" in repr(await graph.walk(scope, "Ana", audience=A, max_depth=2))

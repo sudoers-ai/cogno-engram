@@ -18,7 +18,7 @@ it.
 ### Run
 
 ```bash
-pip install -e ../cogno-core          # cogno-anima (sibling repo), editable
+pip install -e ../cogno-core          # cogno-anima (sibling repo), editable; brings cogno-synapse
 ollama pull mistral:latest            # and a local Ollama at :11434
 python3 examples/host_min.py
 ```

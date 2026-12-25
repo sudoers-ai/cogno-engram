@@ -53,6 +53,28 @@ changes, and of what existed one method gains an option: `delete_memories(limit=
   before. A `MemoryStore` of your own needs it only when `retention` meets a scope larger than its
   cap.
 
+### Security
+
+- **A write loss names its session by a digest.** The `write_loss` lines, and the fields an observer
+  registered with `subscribe` receives, carry `session_sha`, the twelve characters
+  `scope_digest(session_id)` gives, in the place of `session`. A session id is the host's to compose
+  and can hold a contact's phone number. A reader that searches the log by session searches by its
+  digest now. The digest keeps the id from being written in clear and is not anonymisation: it is
+  short and has no key, so a phone number can be recovered from it by hashing every candidate. Its
+  value is unchanged and a test pins it.
+- **The suites that drop tables run only in `engram_test` or `engram_ctest`, on this machine.** The
+  guard takes the name whole and reads `ENGRAM_TEST_DSN` with the driver's own parser and the libpq
+  environment. What does not certainly end there is refused at collection: every host of a list has
+  to be this machine, and the database `COGNO_PG_DSN` opens is in use, whatever its name. A message
+  shows the host, the port and the database, and no other part of the connection string. Nothing in
+  the package changes.
+
+### Fixed
+
+- **`examples/host_min.py`** takes the model backends from `cogno_synapse`, where they live, and
+  `tests/test_examples_import.py` imports every example, skipping one whose sibling library is not
+  installed.
+
 ## Unreleased — two indexes no query needs are gone
 
 ### Removed

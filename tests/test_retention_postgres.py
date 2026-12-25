@@ -1,7 +1,10 @@
 """``retention`` against a real Postgres: the count and the deletion agree, and the guards hold in SQL.
 
-Gated like ``test_postgres_integration.py``: it DROPs and recreates the tables, so the database
-name must contain "test" (see ``conftest.py``).
+The table of what leaves and what stays is ``retention_cases.py``, the one ``test_retention.py``
+follows over the in-memory store.
+
+Gated like ``test_postgres_integration.py``: it DROPs and recreates the tables, so it runs only in the
+databases ``conftest.py`` names.
 """
 
 from __future__ import annotations
@@ -15,14 +18,16 @@ from cogno_engram.retention import RETENTION_DAYS, retention_scopes, sweep_once 
 from cogno_engram.types import MemoryRecord                                    # noqa: E402
 
 from conftest import resolve_test_dsn  # noqa: E402 — the sibling conftest, on pytest's path
+from retention_cases import (                                                   # noqa: E402
+    BLANK_SCOPES, CASES, Row, follow, loop_over_what_the_store_lists, refuse_a_blank_scope)
 
 DSN = resolve_test_dsn()      # ENGRAM_TEST_DSN, else `engram_test` on the local server
 A, B = "acme/u1", "acme/u2"
 
 
 @pytest.fixture
-async def store():
-    """In each scope: an old guess, an old confirmed fact and a new guess."""
+async def empty():
+    """A store over tables just created."""
     if not DSN:
         pytest.skip("set ENGRAM_TEST_DSN to run")
     conn = await psycopg.AsyncConnection.connect(DSN, autocommit=True, connect_timeout=3)
@@ -30,7 +35,43 @@ async def store():
                   "sessions"):
         await conn.execute(f"DROP TABLE IF EXISTS {table} CASCADE")
     await ensure_schema(conn, embedding_dim=8)
-    store = PostgresStore(dsn=DSN)
+    await conn.close()
+    return PostgresStore(dsn=DSN)
+
+
+async def _seed(store: PostgresStore, rows: "list[Row]") -> None:
+    """`save_memory` stamps a row with the server's now(): the age is written by hand."""
+    conn = await psycopg.AsyncConnection.connect(DSN, autocommit=True, connect_timeout=3)
+    try:
+        for r in rows:
+            await store.save_memory(MemoryRecord(r.scope, r.category, r.content, confidence=r.confidence))
+            cur = await conn.execute(
+                "UPDATE memories SET created_at = %s WHERE scope = %s AND content = %s",
+                (r.created_at, r.scope, r.content))
+            assert cur.rowcount == 1, f"{r} is not one row"
+    finally:
+        await conn.close()
+
+
+@pytest.mark.parametrize("case", CASES.values(), ids=list(CASES))
+async def test_what_leaves_and_what_stays_is_what_the_table_says(empty, case):
+    await follow(empty, _seed, case)
+
+
+@pytest.mark.parametrize("blank", BLANK_SCOPES)
+async def test_a_blank_scope_is_refused_dry_and_armed(empty, blank):
+    await refuse_a_blank_scope(empty, _seed, blank)
+
+
+async def test_the_loop_sweeps_the_scopes_the_store_lists(empty):
+    await loop_over_what_the_store_lists(empty, _seed)
+
+
+@pytest.fixture
+async def store(empty):
+    """In each scope: an old guess, an old confirmed fact and a new guess."""
+    store = empty
+    conn = await psycopg.AsyncConnection.connect(DSN, autocommit=True, connect_timeout=3)
     for scope in (A, B):
         for content, confidence in (("an old guess", 0.4), ("an old fact", 1.0), ("a new guess", 0.4)):
             await store.save_memory(MemoryRecord(scope, "fact", content, confidence=confidence))

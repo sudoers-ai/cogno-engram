@@ -575,8 +575,9 @@ python3 -m pytest -q                   # unit + bench-smoke (Postgres tests auto
 # Run the integration suites against real services. The Postgres suites pick their own
 # destination — `engram_test`, on the server `COGNO_PG_DSN` names or on libpq's defaults —
 # and skip when nothing is listening there. They DROP TABLE, so the database name is never
-# taken from you: it is always `engram_test`. `ENGRAM_TEST_DSN` overrides, and a name
-# without "test" in it is refused at collection.
+# taken from you: it is always `engram_test`. `ENGRAM_TEST_DSN` overrides the server, and a
+# connection that does not certainly end in that database on this machine, or that ends in the
+# very database `COGNO_PG_DSN` opens, is refused at collection (`tests/conftest.py`, `why_refused`).
 docker run -d --rm --name engram-pg -e POSTGRES_PASSWORD=postgres \
     -e POSTGRES_DB=engram_test -p 5432:5432 pgvector/pgvector:pg16
 docker run -d --rm --name engram-redis -p 56379:6379 redis:7-alpine

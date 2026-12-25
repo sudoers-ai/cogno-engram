@@ -86,6 +86,41 @@ async def test_the_loss_report_never_carries_the_scope_in_clear():
 
 
 @pytest.mark.asyncio
+async def test_the_loss_report_never_carries_the_session_in_clear(caplog):
+    """A session id is the host's to compose, and one that names its channel can hold the
+    contact's phone number. The report carries its digest, on the log and to the observers."""
+    number = "55" + "119" + "0" * 8                       # invented, and written in no one piece
+    sid, store = f"acme:whatsapp:{number}", InMemoryStore()
+    seen: list[tuple[str, dict]] = []
+    write_loss.subscribe(lambda e, f: seen.append((e, f)))
+
+    with caplog.at_level("DEBUG", logger="cogno_engram"):
+        await store.save_turn(_turn(sid, 1))
+        await store.save_turn(_turn(sid, 1))                                 # its seat is taken
+        old = datetime(2026, 8, 28, tzinfo=timezone.utc)
+        for days, who in ((0, "first"), (10, "later")):                      # the older one stays
+            await store.save_turn_trace(TurnTrace(session_id=sid, scope=SCOPE, turn_n=1, trace={"v": who},
+                                                  created_at=old + timedelta(days=days)))
+        write_loss.record(write_loss.TURN_ALLOCATION_EXHAUSTED, scope=SCOPE, session=sid, attempts=3)
+
+    assert {event for event, _ in seen} == set(write_loss.EVENTS), "a kind of loss was not exercised"
+    assert len(caplog.records) == len(seen) == 3
+    for record, (_, fields) in zip(caplog.records, seen):
+        for written in (record.getMessage(), repr(record.args), repr(fields)):
+            assert number not in written and "whatsapp" not in written
+        assert fields["session_sha"] == write_loss.scope_digest(sid)
+        assert f"session_sha={write_loss.scope_digest(sid)}" in record.getMessage()
+
+
+@pytest.mark.parametrize("text, digest", [("acme/contact-1", "7150587b2ac3"), ("acme:web:session-1", "71fcd4888f9f"),
+                                          ("", "e3b0c44298fc")])
+def test_the_digest_of_an_id_is_the_value_it_has_always_been(text, digest):
+    """Every line already written is found by this value. A digest computed another way (a key, a
+    length, another hash) has to reach every reader in the same change, so it is changed HERE first."""
+    assert write_loss.scope_digest(text) == digest
+
+
+@pytest.mark.asyncio
 async def test_a_conflict_never_raises():
     """Deliberate, and load-bearing: this write runs after the reply was delivered.
     Turning a bookkeeping loss into an exception would lose the whole turn."""

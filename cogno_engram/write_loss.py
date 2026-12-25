@@ -27,12 +27,13 @@ Two channels, because they answer different questions:
 A host that wants the number in its own metrics pipeline registers an observer
 with :func:`subscribe`; engram itself depends on no metrics library.
 
-Nothing here records a scope, a session id or any turn content: the fields are a
-tenant-free coordinate (``session``/``turn``) plus a digest of the scope, because
-a scope's second segment is a contact's phone number and logs have no retention
-deadline. The digest is de-identification of the flow, not encryption — it is
-enough to correlate two losses as "the same conversation" and not enough to name
-the conversation.
+Nothing here records a scope, a session id or any turn content: the fields are the
+turn's number and the digests of the scope and of the session
+(``scope_sha``/``session_sha``), because either can hold a contact's phone number —
+a scope in its second segment, a session id wherever the host put it — and logs
+have no retention deadline. A digest keeps the number from being written in clear
+and correlates two losses as "the same conversation". It is NOT anonymisation: see
+:func:`scope_digest` for what somebody who holds the log can still do with it.
 """
 
 from __future__ import annotations
@@ -75,12 +76,16 @@ _observers: list[Observer] = []
 
 
 def scope_digest(scope: str) -> str:
-    """A short, stable, non-reversing handle for a scope.
+    """A short, stable handle for a scope, or for a session id: twelve hex characters of SHA-256.
 
-    Twelve hex characters of SHA-256. Enough to say "these two losses are the same
-    conversation"; not enough to say which conversation. An unsalted digest over a
-    phone number is de-identification, not encryption — treat a stored one as
-    pseudonymous personal data, the same ceiling the host's ``scope_sha`` carries.
+    Enough to say "these two losses are the same conversation" without writing the id
+    in clear. **It is not anonymisation, and it can be reversed.** The digest is short
+    and has no key, so whoever holds one can recover a low-entropy id, a phone number
+    above all, by hashing every candidate and comparing. Treat a stored one as personal
+    data: the same access and the same retention as the id it stands for.
+
+    The value is a contract (a log line of last month is searched by it), so a test pins
+    it: another digest is a change made on purpose, in every reader at once.
     """
     return hashlib.sha256((scope or "").encode("utf-8")).hexdigest()[:12]
 
@@ -98,7 +103,7 @@ def record(event: str, *, scope: str = "", session: str = "", turn: Optional[int
         if scope:
             fields["scope_sha"] = scope_digest(scope)
         if session:
-            fields["session"] = str(session)
+            fields["session_sha"] = scope_digest(str(session))
         if turn is not None:
             fields["turn"] = turn
         fields.update(extra)

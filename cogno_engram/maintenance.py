@@ -70,6 +70,7 @@ async def prune_memories(
     category: Optional[str] = None,
     now: Optional[datetime] = None,
     dry_run: bool = False,
+    limit: Optional[int] = None,
 ) -> int:
     """Delete memories older than ``older_than`` (optionally only low-confidence /
     a single category). Returns the number deleted — or, with ``dry_run``, how many WOULD go.
@@ -85,11 +86,15 @@ async def prune_memories(
     **``dry_run`` reads the same predicate that would act.** Counting with a separate query
     would re-derive the rule that decides a deletion, and the two would drift the first time a
     filter is added. Retention is irreversible: the number has to be readable BEFORE it is armed.
+
+    ``limit`` takes at most that many, the oldest first, and calling again goes on from there. The
+    store is handed it only when it is given, so an adapter written before it keeps working.
     """
     now = now or datetime.now(timezone.utc)
     cutoff = now - older_than
+    batch = {} if limit is None else {"limit": limit}
     deleted = await store.delete_memories(scope, older_than=cutoff, category=category,
-                                          max_confidence=max_confidence, dry_run=dry_run)
+                                          max_confidence=max_confidence, dry_run=dry_run, **batch)
     logger.info("stage=maintenance event=prune_memories scope_sha=%s %s=%d category=%s",
                 scope_digest(scope), "would_remove" if dry_run else "removed", deleted, category or "*")
     return deleted

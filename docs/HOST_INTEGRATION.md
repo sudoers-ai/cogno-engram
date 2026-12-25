@@ -25,6 +25,10 @@ remember**.
 | Sessions, turns, memories, knowledge graph, short-term buffer | **cogno-engram** |
 | Sleep-time consolidation (the *steps*) | **cogno-engram** (`hypnos`) |
 | The consolidation **worker loop**, cadence, billing | **host** |
+| Retention: the pass and its loop (`retention`) | **cogno-engram** |
+| Starting that loop, its window, and **arming** it | **host** |
+| What a purge mark refuses, and the sweep of old marks (`tombstones`) | **cogno-engram** |
+| The table of the marks, and asking before each write | **host** |
 | Business identity (`tenant`/`user`), composing `scope` | **host** |
 | Atomicity (when to commit / `session_lock`) | **host** |
 | Feedback *capture* (emoji → ±1) | **host** (engram only honours it) |
@@ -118,6 +122,21 @@ call `vocabulary.resolve(...)` and count the reasons. Count the reason, never th
 may have written somebody's name in it. The order is `node_filter`, `edge_filter`, `edge_rule`,
 `propose_relations`: the last one is asked about the decided relation. A rule sees the node type the
 model DECLARED in the same answer, which may differ from the one already stored.
+
+## What is perishable is yours to say
+
+Pass `edge_filter=` to keep a booking or a payment from becoming a lasting fact. The core of the
+filter is here; what is perishable in one of your domains is a function you register:
+
+```python
+from cogno_engram.graph_durability import make_edge_filter, make_ingestion_edge_filter
+
+VETOES = {"calendar": is_perishable_in_a_calendar, "ledger": is_perishable_in_a_ledger}
+
+await hypnos.periodic_consolidate(store, backend, scope=scope, session_id=sid, kg=kg,
+                                  edge_filter=make_ingestion_edge_filter(turn_modules, VETOES))
+readable = make_edge_filter(tuple(VETOES), VETOES)     # on a read: the union of all of them
+```
 
 ## Edge curation — the host owns the verdict
 
@@ -376,6 +395,72 @@ text = chunking.join_passages(served.chunks)   # one passage per section, the ov
 - **Model swap.** A global embedder change leaves every version on the old label; until it is
   re-indexed, searches are lexical and marked. `stale_documents(embed_model=new)` lists the work
   and `reindex()` rebuilds one document from its stored original.
+
+## Retention: start it dry, read the number, then arm it
+
+```python
+from cogno_engram import retention
+
+task = asyncio.create_task(retention.sweep_forever(
+    store, list_scopes=lambda: retention.retention_scopes(store), dry_run=not ARMED,
+    companions=[retention.Companion("receipts", prune_receipts, rule="receipt_hours=24")]))
+```
+
+`event=memory_retention_started` says the mode, the window and every companion's own rule, and
+`event=memory_retention_swept` comes on every pass, at zero too: a rule of months removes nothing for
+months. `ARMED` is yours, and one for all the tables. Hand over a `bool`: only the literal `False` in
+`dry_run=` deletes. The window, the ceiling and the cap are the memories' own, so `prune_receipts`
+bounds itself. `event=memory_retention_capped` with a `left=` that grows from pass to pass means more
+falls due in one interval than `max_per_pass` lets go. Do not hang the task on the consolidation loop:
+a promise to delete that runs only when something else is switched on is not kept.
+
+## Erasure: leave a mark, and ask before every late write
+
+Implement `tombstones.ScopeTombstones` over a table with `scope` as its primary key. Three rules are
+easy to lose in SQL: `mark` refuses a blank scope with a `ValueError`, it keeps the LATER instant
+(`GREATEST(...)` in the upsert), and `forget` deletes by the list AND the cut
+(`WHERE scope = ANY(%s) AND purged_at < %s`), because a new purge may rewrite a mark between the
+finding and the deleting.
+
+```python
+from cogno_engram import tombstones as tb
+
+with tb.turn_began(time.time()):                    # around the whole turn
+    ...
+    if await tb.purged_during_turn(marks, scope, path="registration", paths=MY_WRITERS,
+                                   tenant_of=my_tenant_of):
+        return                                      # logged: the path and the digest of the scope
+
+task = asyncio.create_task(tb.sweep_forever(marks, ttl_s=tb.ttl_seconds(settings.mark_days)))
+```
+
+Mark BEFORE you delete. Work that a turn starts and does not wait for asks again, with the turn's own
+`since`. Yours: the closed set of paths, how a tenant is read out of a scope, another digest if your
+logs use one (`scope_sha=`), and `on_unavailable=` if you count degradations.
+
+## Health: probe the schema at start, and again while it is bad
+
+`schema_probe` keeps one verdict per key on an object of yours. Arm it once; the health endpoint
+then calls the refresh, which costs nothing while the verdict is `ok`:
+
+```python
+from cogno_engram import schema_probe as sp
+
+state.graph_schema = await sp.probe_graph_schema(kg, embedding_dim=dim, redact=hide_secrets)
+state.graph_schema_probed_at = time.monotonic()
+state.graph_schema_reprobe_interval = sp.REPROBE_INTERVAL_S
+state.graph_schema_lock = asyncio.Lock()
+state.graph_schema_reprobe = lambda: sp.probe_graph_schema(
+    kg, embedding_dim=dim, timeout=sp.REPROBE_TIMEOUT_S, redact=hide_secrets)
+sp.report_graph_schema(state.graph_schema, note="The health endpoint serves this state too.")
+
+verdict = await sp.refresh_graph_schema(state)       # /health: show verdict.status, verdict.public
+```
+
+Yours: the switch that skips the refusal (`skip=`, a `bool` you computed, because only the literal
+`True` skips; and its name in `skip_switch=`), the migration command, and `hide_secrets`, which takes
+a text and returns it without the password. Whether a stale
+GRAPH stops the process is also yours; `enforce_store_schema` is for the store.
 
 ## Feedback-driven quality
 

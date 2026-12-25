@@ -150,10 +150,13 @@ class MemoryStore(Protocol):
     # `dry_run` answers "how many WOULD go" with the SAME predicate that decides what goes —
     # not a second query a caller writes. Retention is irreversible, and a rule whose effect is
     # only readable by watching it act is not a rule anyone can approve.
+    # `limit` takes at most that many of the rows that match, the OLDEST first, so a caller that
+    # removes in batches gets through a scope of any size; ``None`` takes them all.
     async def delete_memories(self, scope: str, *, older_than: Optional[datetime] = None,
                               category: Optional[str] = None,
                               max_confidence: Optional[float] = None,
-                              dry_run: bool = False) -> int: ...
+                              dry_run: bool = False,
+                              limit: Optional[int] = None) -> int: ...
     # Right-to-be-forgotten: hard-delete EVERY row this store owns for a scope — sessions, turns,
     # turn_traces, and memories. For when the host offboards an identity/scope entirely (a
     # deleted contact must not leave stale recall behind that re-pollutes a later re-onboarding).

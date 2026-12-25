@@ -40,7 +40,7 @@ hits = await store.load_memories(
 
 ## `hypnos` — sleep-time consolidation (3-tier)
 
-Named for the god of sleep: consolidation runs while a session "sleeps". As everywhere in Cogno, **engram provides the steps, the host runs the loop** — there is no daemon here.
+Named for the god of sleep: consolidation runs while a session "sleeps". As everywhere in Cogno, **engram provides the steps, the host runs the loop** — there is no daemon here: a loop this library ships (`retention.sweep_forever`, `tombstones.sweep_forever`) is a coroutine the host starts, or does not.
 
 - **Tier 1 — `micro_consolidate`** — synchronous, per-turn, **LLM-free** (goal transitions, sentiment spikes, PII leaks, new-domain interest).
 - **Tier 2 — `periodic_consolidate`** — async, every N turns, LLM extraction (+ KG relations).
@@ -291,6 +291,78 @@ await maintenance.reembed_memories(store, embedder, scope)      # after an embed
 await maintenance.prune_orphan_nodes(kg, scope)                 # drop edgeless graph nodes
 ```
 
+### Memories that leave by age — `cogno_engram.retention`
+
+`prune_memories` deletes in one scope; this decides which scopes, how much in one pass, and says
+what it is about to do. It is **dry unless you say otherwise**: approve the number first.
+
+```python
+from cogno_engram import retention
+
+would_remove, protected = await retention.sweep_once(store, scopes=["t1/u1"])     # deletes nothing
+
+await retention.sweep_forever(store, list_scopes=lambda: retention.retention_scopes(store),
+                              dry_run=False, days=180)         # armed, once a day, until cancelled
+```
+
+A pass visits the scopes it is given and no other: an empty list deletes nothing and a blank scope is
+refused. Only the literal `dry_run=False` deletes; `None`, `0` or an empty setting is a dry run. Only
+what is held at or below `max_confidence` may leave, and `protected` is how many old memories that
+saved. A `days` that is not positive, or a ceiling that is not from 0 up to (and not including) 1, is
+a `ValueError`. `max_per_pass` stops a wrong clock from taking the whole store: a scope with more rows
+than that leaves in several passes, the oldest first, and each pass that stopped says how many are
+left. Your own `MemoryStore` needs the `limit` of `delete_memories` for that.
+
+Rows of your own go in as `companions=[retention.Companion("receipts", run)]`, where
+`await run(dry_run=...)` answers how many went. A companion follows the MODE and nothing else: the
+window, the ceiling and the cap are the memories', so its own limits live inside `run`.
+
+### A purge that a late writer cannot undo — `cogno_engram.tombstones`
+
+`purge_scope` is instantaneous and the writers are not: a turn's record commits after its reply, and
+an idle session is consolidated half an hour later. A row that lands after the purge belongs to
+somebody who asked to be forgotten. So the purge leaves a mark, and a writer asks before it commits:
+
+```python
+from cogno_engram import tombstones
+
+await marks.mark(scope, purged_at=time.time())              # the purge, before it deletes
+
+if await tombstones.purged_since(marks, scope, since=turn_started_at):
+    return                                                  # this work began before the erasure
+```
+
+`since` is when the WRITER's work began, so somebody who comes back is remembered from the next
+message on. A mark speaks for `ttl_s` (seven days). Marks that cannot be read do not stop a write,
+and say so. `marks` is your store of them (`ScopeTombstones`: `mark`, `get`, `expired`, `forget`);
+`tombstones.InMemoryScopeTombstones()` is the one for tests. Marking a blank scope is a `ValueError`.
+
+### Can this database answer? — `cogno_engram.schema_probe`
+
+A library that begins to read a new column needs a migration, and nothing forces it to have run.
+The probe makes the reads a conversation makes, against a scope that holds nothing: empty is
+healthy, an error is what a real turn would have met. It never writes and it never migrates.
+
+```python
+from cogno_engram import schema_probe
+
+graph = await schema_probe.probe_graph_schema(kg, embedding_dim=1024, redact=hide_secrets)
+schema_probe.report_graph_schema(graph)                       # one line, at the level it deserves
+
+store = await schema_probe.probe_store_schema(memory, embedding_dim=1024, redact=hide_secrets)
+schema_probe.report_store_schema(store)
+schema_probe.enforce_store_schema(store, dsn=dsn, redact_dsn=hide_secrets,     # raises when stale
+                                  migrate_command='python -m yourapp.migrate "$DSN"')
+```
+
+`ok`, `stale` (it answered and refused: migrate), `unverified` (nothing is known: no refusal) and
+`absent`. `verdict.public` is a closed vocabulary, fit for an open health endpoint;
+`verdict.detail` is for the log. **No connection string is in either.** The server's own words are
+quoted, through your `redact` when you pass one. An error raised before the server answered is
+reported by its class, and a text that looks like a connection string by its class and SQLSTATE.
+`enforce_store_schema(..., skip=True)` starts anyway, and only the literal `True` does.
+`refresh_graph_schema(app.state)` asks again while the answer is bad, less and less often.
+
 ## Reranking
 
 `load_memories` returns relevance-ordered candidates; `rerank` refines them with a two-pass pipeline before you inject the top-k:
@@ -369,6 +441,90 @@ keyword it has to SAY. Use it rather than a private copy — a copy that drifts 
 no red anywhere. It is NOT a key fold: the graph's node identity is `folding.fold_label`, which
 must agree with Postgres `unaccent` and deliberately differs.
 
+Beside it, two normalisations that keep the case and are not for comparing: `nfkc(text)` (a display
+name before its form is checked: «＠» becomes «@», «José» stays «José») and `ascii_keep_case(text)`
+(a wire format that carries ASCII only: «São Paulo» goes out as «Sao Paulo»).
+
+## Names — `cogno_engram.names`
+
+A name is not an identity. `names` is one rule for turning what somebody typed into one of the
+candidates you hand it, and it reads no store:
+
+```python
+from cogno_engram import names
+
+rooms = [names.Candidate("r1", "North Sales"), names.Candidate("r2", "South Sales")]
+names.resolve_close("group", "north-sales", rooms)     # Resolved("r1", …): the same words
+names.resolve_close("group", "nort sales", rooms)      # Close(…): propose the label, then ask
+```
+
+* **`resolve`**: a stable id wins; then a name by the EQUALITY of its set of words, never a subset,
+  so «Ana» does not reach «Ana Beatriz Prado». Several matches are `Ambiguous`: ask which.
+* **`resolve_close` / `close_matches`**: when nothing is equal, what is close, best first. It never
+  answers `Resolved`: «Luis» and «Luisa» are close, and two people. The first 16 words of a search
+  are compared, by their first 64 characters: a pasted message costs what a name does.
+* **`names_written_in` / `written_span` / `single_written`**: which of these names a text wrote, as
+  whole words, the longest winning.
+* **`said_spelling`**: the accents and the case a translation dropped, from what the person wrote.
+
+## Reading a graph
+
+### One line per name — `cogno_engram.relations_grouping`
+
+A walk returns one row per edge, so one name arrives many times. `group_edges(rows)` makes them one
+line per relation, name, type and direction:
+
+```python
+from cogno_engram.relations_grouping import group_edges
+
+for group in group_edges(rows):              # mappings or objects: relation, other, other_type, …
+    for line in group.others:                # line.count edges, never a number of people
+        print(group.relation, line.other, line.direction, line.count)
+```
+
+Two spellings are one name by `label_key`: the key the store itself is unique on
+(`folding.fold_label`), plus whitespace. The relation is compared exactly, and the spelling shown is
+one the graph holds. It is a read: nothing is merged or renamed.
+
+### What is worth an edge — `cogno_engram.graph_durability`
+
+A graph is for who is who, not for what is true this afternoon, and an extraction writes both. This
+builds the `edge_filter` of `hypnos.periodic_consolidate`: a core that holds in any domain (a
+relation that names a state, an end that is a date, an hour or a bare generic word) plus one veto per
+module, which is yours, because what is perishable in a calendar is not what is perishable in a
+ledger:
+
+```python
+from cogno_engram.graph_durability import make_edge_filter, make_ingestion_edge_filter
+
+vetoes = {"calendar": lambda source, target, relation: "APPOINTMENT" in relation.upper()}
+write = make_ingestion_edge_filter(("calendar",), vetoes)   # also refuses «R$ 50», «14/12», «client»
+read = make_edge_filter(tuple(vetoes), vetoes)              # the module is not known yet: all of them
+```
+
+The registry is required: a filter composed without the vetoes looks like one that found nothing to
+refuse. `is_non_entity(label)` is for writing only, and a caller that knows a label is a person must
+not ask it («Domingo» is a name and a day).
+
+### What a message names — `cogno_engram.graph_cited`
+
+The nodes nearest a message's embedding always exist, so a block that starts from them always has
+something to say. `cited_labels` answers the nodes whose label is WRITTEN in the message, and none
+when it names nothing known:
+
+```python
+from cogno_engram import graph_cited
+
+labels = await graph_cited.cited_labels(kg, scope, text, audience=audience, house=own_names)
+walks = [await kg.walk(scope, label, audience=audience, max_depth=graph_cited.WALK_DEPTH)
+         for label in labels]
+edges = graph_cited.in_reading_order([w for w in walks if w][:graph_cited.MAX_STARTS])
+```
+
+Whole words, any case and accent, the longest label winning; `house` is the deployment's own names,
+which a greeting uses without asking about them. The order is facts before what happened in a
+conversation, the newest first, the named nodes taking turns.
+
 ## EngramBench
 
 A self-contained quality harness (no DB, no model — deterministic) over the in-memory adapter, scoring the substrate's three jobs:
@@ -430,7 +586,7 @@ ENGRAM_TEST_REDIS_URL=redis://localhost:56379/0 \
 
 ## What lives in the host (not here)
 
-Business identity (`tenants`/`identities`), billing/token ledgers, persona/domain schemas, feedback *capture* (emoji → ±1), persona switching, OTP/rate-limiting, and the consolidation **worker loop**. `cogno-engram` only knows `scope`, sessions/turns/memories, the graph, and the buffer — and, for documents, an opaque `owner_key`, opaque reader `profiles`, and the usage an ingestion spent (who pays for it, which profiles exist and which upload limits a plan has are the host's).
+Business identity (`tenants`/`identities`), billing/token ledgers, persona/domain schemas, feedback *capture* (emoji → ±1), persona switching, OTP/rate-limiting, the store of the purge marks, and the consolidation **worker loop**. `cogno-engram` only knows `scope`, sessions/turns/memories, the graph, and the buffer — and, for documents, an opaque `owner_key`, opaque reader `profiles`, and the usage an ingestion spent (who pays for it, which profiles exist and which upload limits a plan has are the host's).
 
 ## License
 

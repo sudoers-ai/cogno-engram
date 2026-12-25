@@ -15,7 +15,7 @@ import string
 import unicodedata
 
 from cogno_engram.folding import fold_label
-from cogno_engram.textfold import fold
+from cogno_engram.textfold import ascii_keep_case, fold, nfkc
 
 
 def _every_code_point() -> "list[str]":
@@ -178,3 +178,31 @@ def test_the_label_fold_is_NOT_this_fold_and_the_difference_is_the_transliterati
     assert fold("ﬁ") == "fi", "NFKD expands the ligature"
     differ = sum(1 for c in _every_code_point() if fold_label(c) != fold(c))
     assert differ > 0, "the two folds agree everywhere — then there is no reason for two"
+
+
+# ── the two normalisations that are not a fold ───────────────────────────────────────
+
+
+def test_nfkc_keeps_the_letters_and_the_case_and_undoes_the_lookalikes():
+    assert nfkc("José") == nfkc("Jose\u0301") == "José"
+    assert nfkc("ana＠example") == "ana@example"
+    assert nfkc("ﬁm Ⅻ") == "fim XII"
+    assert nfkc(None) == ""
+
+
+def test_nfkc_is_the_standard_form_on_every_code_point():
+    assert [c for c in _every_code_point() if nfkc(c) != unicodedata.normalize("NFKC", c)] == []
+
+
+def test_ascii_keep_case_strips_the_accents_and_keeps_the_case():
+    assert ascii_keep_case("São Paulo") == "Sao Paulo"
+    assert ascii_keep_case("  Açaí Café Pão ") == "Acai Cafe Pao"
+    assert ascii_keep_case("Bakery 24h") == "Bakery 24h"
+    assert ascii_keep_case(None) == ""
+
+
+def test_ascii_keep_case_gives_one_printable_byte_per_character_on_every_code_point():
+    for c in _every_code_point():
+        out = ascii_keep_case(f"a{c}b")
+        assert out.isascii() and out.isprintable(), hex(ord(c))
+    assert ascii_keep_case("Straße Øst 東京") == "Strae st", "what has no ASCII letter is dropped"

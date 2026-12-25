@@ -36,6 +36,28 @@ veja `cogno/core/logging.py` no host como referência.
 - **WARNING** when `ensure_schema` could not drop an index the schema no longer has
   (`event=retired_index_kept`, with the class of the error): the lock did not come in time, or the
   database refused the drop for another reason. The start went on, and the next one tries again.
+- **Schema probe** (`schema_probe`): `graph_schema_ok|absent|unverified|stale`, and the same four for
+  `documents_schema_*` and `store_schema_*`, with `stage=` and, when a re-ask changed the answer,
+  `previous=`. `schema_check_skipped` (WARNING) when a stale store was started anyway. **`stale` is
+  an ERROR**, an exception to rule 3: the process goes on, and every turn is worse until somebody
+  migrates. `reason=` quotes the SERVER, about this library's own statements over a
+  scope that holds nothing, and only the server: an error raised before it answered is named by its
+  class, with or without the caller's `redact`, and a text that looks like a connection string by its
+  class and SQLSTATE.
+- **Retention** (`retention`): `memory_retention_started` (INFO: mode, window, ceiling),
+  `memory_retention_scopes` and `memory_retention_swept` (INFO, on every pass and at zero too, which is
+  the exception to rule 3's INFO: a rule of months that is silent cannot be told from one that never
+  ran), `memory_retention_capped` (WARNING: `cap=`, `acted=` and `left=`, the rows the rule catches that
+  wait for the next pass), `memory_retention_failed` (WARNING, and **ERROR from the
+  third failed pass in a row**: the loop goes on, and nothing is being deleted). Scopes are counted,
+  never listed. The caller's `error_class` names the exception, and a companion's `name` and `rule`
+  are the caller's words: a class and constants, never text somebody wrote.
+- **Purge marks** (`tombstones`): `purge_guard_unarmed` (WARNING, once per process and path: a writer
+  asked with no instant to ask from), `write_withheld_after_purge` (WARNING: the path, `scope_sha`, and
+  the tenant when the caller's `tenant_of` names one), `purge_mark_read_failed` (WARNING, unless the
+  caller's `on_unavailable` took it), `purge_tombstone_sweep_started` and `purge_tombstones_swept`
+  (INFO), `purge_tombstone_sweep_failed` and `housekeeping_rider_failed` (WARNING),
+  `housekeeping_rider_swept` (INFO). A path outside the caller's closed set is written as `unknown`.
 - **INFO** nos marcos caros e raros: consolidação Tier-2/Tier-3 concluída,
   pruning/re-embedding/poda de órfãos (contagens), and `event=retired_index_dropped`, once per
   index and database.

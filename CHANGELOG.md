@@ -1,5 +1,58 @@
 # Changelog
 
+## Unreleased — the mechanics around a store: grouping, names, durability, probes and upkeep
+
+Modules a consumer of this library otherwise writes again, each with its own idea of the rule. Every
+one is imported by its module path (`from cogno_engram import names`). No prompt and no schema
+changes, and of what existed one method gains an option: `delete_memories(limit=...)`.
+
+### Added
+
+- **`relations_grouping`**: `group_edges(rows)` makes the rows of a walk one line per relation,
+  name, type and direction, with a count of edges and the strongest confidence. `label_key` is the
+  key two labels are the same name under: the store's own `folding.fold_label`, plus whitespace.
+- **`names`**: how a name somebody typed becomes a stable id (`resolve`: an id first, then the full
+  set of words, never a subset, so a first name does not reach a longer name), when it is only close
+  (`resolve_close`, `close_matches`: proposed, never `Resolved`), and which names a text wrote
+  (`names_written_in`, `written_span`, `single_written`, `said_spelling`). `name_tokens` is the one
+  split of a name into words. Proximity reads the first `MAX_NAME_WORDS` (16) words of a search and
+  the first `MAX_WORD_CHARS` (64) characters of each; the exact match reads everything.
+- **`textfold.nfkc`** and **`textfold.ascii_keep_case`**: the two normalisations that keep the case,
+  for a display name whose form is checked and for a wire format that carries ASCII only. `fold` is
+  unchanged.
+- **`graph_durability`**: `make_edge_filter(modules, registry)` builds the `edge_filter` that
+  `hypnos.periodic_consolidate` takes: a core that holds in any domain (a state, a date, a bare
+  generic word) plus the vetoes the caller registers per module. `make_ingestion_edge_filter` also
+  refuses an end that is a value and not a thing (`is_non_entity`), for the write side only.
+- **`graph_cited`**: which stored nodes a message NAMES (`named_in`, `cited_labels`), so a graph
+  block can start from them instead of from the nodes nearest the message's embedding, and
+  `in_reading_order`, the order their relations are read in.
+- **`schema_probe`**: whether this database can answer the reads a conversation makes, asked by
+  making them against an empty scope, under one hard deadline (`probe_graph_schema`,
+  `probe_store_schema`, `probe_documents_schema`), asked again while the answer is bad
+  (`refresh_schema`), and a refusal to start on a stale store (`enforce_store_schema`). No
+  connection string reaches a verdict or a log line: only the server's words are quoted, through the
+  caller's `redact`, and any other error is named by its class. The refusal shows the database only
+  through `redact_dsn`, and only the literal `skip=True` starts the process anyway. A stale schema is
+  logged at ERROR.
+- **`retention`**: what calls `maintenance.prune_memories`. `sweep_once` makes one pass over the
+  scopes it is given, with a confidence ceiling and a cap per pass, and answers how many the ceiling
+  protected. Only the literal `dry_run=False` deletes, and a window or a ceiling that is not one is a
+  `ValueError`. A scope larger than the cap leaves in several passes, the oldest rows first, and each
+  says how many are left. `sweep_forever` is the coroutine a host starts, which says its rule and
+  its mode when it starts; `retention_scopes` lists every scope that holds a memory, accounts that
+  are gone included. A `Companion` is a table of the caller's that leaves on the same tick and in the
+  same mode, outside the window, the ceiling and the cap.
+- **`tombstones`**: the mark a purge leaves, so a writer that finishes after it writes nothing.
+  `purged_since(marks, scope, since=...)` is the question every writer asks before it commits, and
+  `turn_began` / `purged_during_turn` ask it for a writer too deep to be handed the instant. A mark
+  speaks for a limited time and is deleted by name (`sweep_forever`). The port, `ScopeTombstones`,
+  is implemented by the caller; the in-memory one is here. Marking a blank scope is a `ValueError`.
+- **`delete_memories(limit=...)`** on `MemoryStore`, both adapters and `maintenance.prune_memories`:
+  at most that many of the rows that match, the oldest first. Without it the statement is the one
+  before. A `MemoryStore` of your own needs it only when `retention` meets a scope larger than its
+  cap.
+
 ## Unreleased — two indexes no query needs are gone
 
 ### Removed

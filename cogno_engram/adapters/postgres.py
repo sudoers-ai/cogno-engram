@@ -1873,7 +1873,8 @@ class PostgresStore(_PgBase):
     async def delete_memories(self, scope: str, *, older_than: Optional[datetime] = None,
                               category: Optional[str] = None,
                               max_confidence: Optional[float] = None,
-                              dry_run: bool = False) -> int:
+                              dry_run: bool = False,
+                              limit: Optional[int] = None) -> int:
         """Delete matching memories and return how many — or, with ``dry_run``, how many WOULD go.
 
         **ONE predicate, two verbs.** The filter is built once and only the leading clause
@@ -1885,20 +1886,33 @@ class PostgresStore(_PgBase):
         ``dry_run`` exists because retention is irreversible and a first run must be readable
         before it is armed: nobody should learn what a 120-day rule removes by watching it
         remove it.
+
+        ``limit`` takes at most that many, the oldest first. The predicate is then written twice in
+        the deletion, inside to choose the rows and outside so that a row another session changed
+        meanwhile is judged again before it goes.
         """
         _require_scope(scope)
-        head = "SELECT count(*) FROM memories" if dry_run else "DELETE FROM memories"
-        sql = f"{head} WHERE scope = %s"
+        if limit is not None and limit < 0:
+            raise ValueError("limit must not be negative")
+        where = "scope = %s"
         params: list = [scope]
         if older_than is not None:
-            sql += " AND created_at < %s"
+            where += " AND created_at < %s"
             params.append(older_than)
         if category is not None:
-            sql += " AND category = %s"
+            where += " AND category = %s"
             params.append(category)
         if max_confidence is not None:
-            sql += " AND confidence <= %s"
+            where += " AND confidence <= %s"
             params.append(max_confidence)
+        head = "SELECT count(*) FROM memories" if dry_run else "DELETE FROM memories"
+        sql = f"{head} WHERE {where}"
+        if limit is not None and dry_run:
+            sql = f"SELECT count(*) FROM (SELECT 1 FROM memories WHERE {where} LIMIT %s) AS oldest"
+            params = [*params, limit]
+        elif limit is not None:
+            sql += f" AND id IN (SELECT id FROM memories WHERE {where} ORDER BY created_at, id LIMIT %s)"
+            params = [*params, *params, limit]
         async with self._conn() as conn:
             cur = await conn.execute(sql, params)
             if dry_run:

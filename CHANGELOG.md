@@ -2,9 +2,9 @@
 
 ## Unreleased — the mechanics around a store: grouping, names, durability, probes and upkeep
 
-Pure modules a consumer of this library otherwise writes again, each with its own idea of the rule.
-Nothing existing changes: no prompt, no statement, no schema. Every one is imported by its module
-path (`from cogno_engram import names`).
+Modules a consumer of this library otherwise writes again, each with its own idea of the rule. Every
+one is imported by its module path (`from cogno_engram import names`). No prompt and no schema
+changes, and of what existed one method gains an option: `delete_memories(limit=...)`.
 
 ### Added
 
@@ -36,15 +36,22 @@ path (`from cogno_engram import names`).
   through `redact_dsn`, and only the literal `skip=True` starts the process anyway. A stale schema is
   logged at ERROR.
 - **`retention`**: what calls `maintenance.prune_memories`. `sweep_once` makes one pass over the
-  scopes it is given, dry unless told, with a confidence ceiling and a cap per pass, and answers how
-  many the ceiling protected; `sweep_forever` is the coroutine a host starts, which says its rule and
+  scopes it is given, with a confidence ceiling and a cap per pass, and answers how many the ceiling
+  protected. Only the literal `dry_run=False` deletes, and a window or a ceiling that is not one is a
+  `ValueError`. A scope larger than the cap leaves in several passes, the oldest rows first, and each
+  says how many are left. `sweep_forever` is the coroutine a host starts, which says its rule and
   its mode when it starts; `retention_scopes` lists every scope that holds a memory, accounts that
-  are gone included. A `Companion` is a table of the caller's that leaves on the same tick.
+  are gone included. A `Companion` is a table of the caller's that leaves on the same tick and in the
+  same mode, outside the window, the ceiling and the cap.
 - **`tombstones`**: the mark a purge leaves, so a writer that finishes after it writes nothing.
   `purged_since(marks, scope, since=...)` is the question every writer asks before it commits, and
   `turn_began` / `purged_during_turn` ask it for a writer too deep to be handed the instant. A mark
   speaks for a limited time and is deleted by name (`sweep_forever`). The port, `ScopeTombstones`,
   is implemented by the caller; the in-memory one is here. Marking a blank scope is a `ValueError`.
+- **`delete_memories(limit=...)`** on `MemoryStore`, both adapters and `maintenance.prune_memories`:
+  at most that many of the rows that match, the oldest first. Without it the statement is the one
+  before. A `MemoryStore` of your own needs it only when `retention` meets a scope larger than its
+  cap.
 
 ## Unreleased — two indexes no query needs are gone
 

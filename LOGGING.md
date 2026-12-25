@@ -47,7 +47,8 @@ veja `cogno/core/logging.py` no host como referência.
 - **Retention** (`retention`): `memory_retention_started` (INFO: mode, window, ceiling),
   `memory_retention_scopes` and `memory_retention_swept` (INFO, on every pass and at zero too, which is
   the exception to rule 3's INFO: a rule of months that is silent cannot be told from one that never
-  ran), `memory_retention_capped` (WARNING), `memory_retention_failed` (WARNING, and **ERROR from the
+  ran), `memory_retention_capped` (WARNING: `cap=`, `acted=` and `left=`, the rows the rule catches that
+  wait for the next pass), `memory_retention_failed` (WARNING, and **ERROR from the
   third failed pass in a row**: the loop goes on, and nothing is being deleted). Scopes are counted,
   never listed. The caller's `error_class` names the exception, and a companion's `name` and `rule`
   are the caller's words: a class and constants, never text somebody wrote.

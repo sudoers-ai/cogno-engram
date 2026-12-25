@@ -7,17 +7,23 @@ nothing runs because this module was imported.
 **Dry by default, everywhere.** Retention is irreversible, and whoever approves it should approve a
 NUMBER, not learn it by watching rows go. Dry, a pass counts with the same predicate that would
 delete. Arming is ``dry_run=False``, written by the caller; no environment variable is read here.
+Only the literal ``False`` arms: ``None``, ``0``, an empty string and anything else are a dry run,
+because a setting that came out blank is not a decision to delete.
 
-**Four things stand between a mistake and a loss**, and each has a test:
+**Five things stand between a mistake and a loss**, and each has a test:
 
 * *A scope is named, always.* A pass visits the scopes it is given and no other; an empty list deletes
   nothing, and a blank scope is refused by the store, never read as "every scope".
+* *A rule that is one.* A window that is not a positive number, or a ceiling that would let a
+  confirmed fact through, is a ``ValueError`` before anything is counted.
 * *The confidence ceiling.* Without it this deletes a CONFIRMED fact because it is old, which is data
   loss wearing the word "cleanup". A pass answers how many the ceiling protected, because "would
   remove 400" does not tell a guard that works from one that never engaged.
 * *The cap per pass.* The window is computed from a clock that comes from outside. A wrong clock, or a
   subtraction inverted in a refactor, makes it cover everything, and an unbounded delete obeys. The
-  cap turns that into a visible incident: it stops, says so, and comes back next pass.
+  cap turns that into a visible incident: the pass stops, says how many rows are left, and the next
+  one goes on with them. A scope larger than the cap leaves in as many passes as it takes, the oldest
+  rows first.
 * *One predicate.* The count and the deletion are one call of the store with one flag between them, so
   they cannot disagree.
 
@@ -27,8 +33,8 @@ promise depends on a switch that has nothing to do with it, and is quietly not k
 **It says the rule when it starts, and every pass, even at zero.** A window of months removes nothing
 for months, and a silent sweep cannot be told from one that never ran.
 
-Other tables of the caller's may follow the same rule on the same tick (:class:`Companion`). They
-share the mechanism (when it runs, one DRY or ARMED for all) and each keeps its own window.
+Other tables of the caller's may leave on the same tick (:class:`Companion`). They share when it runs
+and the one mode, DRY or ARMED. The window, the ceiling and the cap are the memories' alone.
 """
 
 from __future__ import annotations
@@ -76,13 +82,18 @@ class Companion:
     """Rows of the caller's that leave on the same tick, under the same DRY or ARMED.
 
     One mode for all of them on purpose: what waits for approval is the DECISION to delete, and with
-    two switches somebody arms one and reads ``mode=ARMED`` over a half that deletes nothing."""
+    two switches somebody arms one and reads ``mode=ARMED`` over a half that deletes nothing.
+
+    **The mode is all it shares with the memories.** ``days``, ``max_confidence`` and
+    ``max_per_pass`` do not reach it: it runs once per pass, also in a pass that stopped at its cap,
+    and what it removes is not counted against that cap. A companion that needs a window or a limit
+    of its own keeps it inside ``run``, and says it in ``rule``."""
 
     #: Names it in both lines: ``applies_to=memories+<name>`` and ``<name>_removed=``. A word, never
     #: text somebody wrote.
     name: str
-    #: ``await run(dry_run=...)`` answers how many rows went, or would go. The count has to come from
-    #: the predicate that deletes.
+    #: ``await run(dry_run=...)`` answers how many rows went, or would go. It is always handed the
+    #: literal ``True`` or ``False``. The count has to come from the predicate that deletes.
     run: _Run
     #: What the start line says of its rule, as ``key=value`` words (``"media_hours=24"``). A companion
     #: with no confidence ceiling should say that here: a reader who sees ``protected=`` beside it
@@ -102,6 +113,27 @@ async def retention_scopes(store: Any) -> "list[str]":
     return out
 
 
+def _window(days: Any, max_confidence: Any, max_per_pass: Any) -> timedelta:
+    """The window of a rule that can be followed, or ``ValueError``.
+
+    A blank setting read as zero days, or as no ceiling, is not a wide rule: it is another rule, under
+    which this week's memories or the confirmed facts leave. A ceiling of 1 is refused with them,
+    because it protects nothing."""
+    try:
+        window = timedelta(days=days)
+    except (TypeError, ValueError, OverflowError):
+        window = timedelta(0)
+    if isinstance(days, bool) or window <= timedelta(0):
+        raise ValueError("days must be a positive number of days")
+    if (isinstance(max_confidence, bool) or not isinstance(max_confidence, (int, float))
+            or not 0 <= max_confidence < 1):
+        raise ValueError("max_confidence must be a number from 0 up to, and not including, 1")
+    if max_per_pass is not None and (isinstance(max_per_pass, bool)
+                                     or not isinstance(max_per_pass, int) or max_per_pass < 0):
+        raise ValueError("max_per_pass must be a whole number, or None for no cap")
+    return window
+
+
 async def sweep_once(store: Any, *, scopes: "Sequence[str]", dry_run: bool = True,
                      days: int = RETENTION_DAYS,
                      max_confidence: float = RETENTION_MAX_CONFIDENCE,
@@ -109,17 +141,25 @@ async def sweep_once(store: Any, *, scopes: "Sequence[str]", dry_run: bool = Tru
                      now: "Optional[datetime]" = None) -> "tuple[int, int]":
     """One pass over ``scopes``: ``(removed or would be, protected by the ceiling)``.
 
+    It deletes only when ``dry_run`` is the literal ``False``. ``days`` is a positive number and
+    ``max_confidence`` a number from 0 up to, and not including, 1; anything else is a
+    ``ValueError``.
+
     The second number is the same predicate asked WITHOUT the ceiling, minus the first: what the
     ceiling saved, and the only way to tell a live guard from a decorative one.
 
-    ``max_per_pass`` is honoured exactly. The store deletes everything that matches, so the size of a
-    scope is asked before acting, and one that alone would pass the remaining budget is left whole
-    for a later pass. ``None`` takes the cap off."""
-    older_than = timedelta(days=days)
+    ``max_per_pass`` is honoured exactly. The size of a scope is asked before acting: the ones that
+    fit in the budget go whole, in the order given, and what is left of it is then spent on the ones
+    that do not, the oldest rows first (the store's ``limit``). So a scope larger than the cap leaves
+    in parts, each pass going on from where the last one stopped. What a pass left is counted in a
+    WARNING, ``event=memory_retention_capped``; a ``left=`` that grows says that more falls due in one
+    interval than the cap lets go. ``None`` takes the cap off."""
+    older_than = _window(days, max_confidence, max_per_pass)
+    dry = dry_run is not False
     when = now or datetime.now(timezone.utc)
     acted = 0
     protected = 0
-    capped = False
+    waiting: "list[tuple[str, int]]" = []
     for scope in scopes:
         # Always dry: this is the "what would go without the ceiling" half, and it must never be the
         # call that deletes.
@@ -129,17 +169,26 @@ async def sweep_once(store: Any, *, scopes: "Sequence[str]", dry_run: bool = Tru
                                      max_confidence=max_confidence, now=when, dry_run=True)
         protected += max(0, without_ceiling - would)
         if max_per_pass is not None and acted + would > max_per_pass:
-            capped = True
+            waiting.append((scope, would))
             continue
-        if dry_run:
+        if dry:
             acted += would
             continue
         acted += await prune_memories(store, scope, older_than=older_than,
-                                      max_confidence=max_confidence, now=when)
-    if capped:
-        logger.warning("event=memory_retention_capped cap=%d acted=%d — the pass stopped at its cap "
-                       "and comes back next time; in steady state this should NOT happen",
-                       max_per_pass or 0, acted)
+                                      max_confidence=max_confidence, now=when, dry_run=False)
+    cap = max_per_pass or 0             # `waiting` holds something only under a cap
+    left = 0
+    for scope, would in waiting:
+        went = max(0, min(would, cap - acted))
+        if went > 0 and not dry:
+            went = await prune_memories(store, scope, older_than=older_than, dry_run=False,
+                                        max_confidence=max_confidence, now=when, limit=went)
+        acted += went
+        left += max(0, would - went)
+    if left:
+        logger.warning("event=memory_retention_capped cap=%d acted=%d left=%d — the pass stopped at "
+                       "its cap%s; in steady state this should NOT happen", cap, acted, left,
+                       " and the next one goes on with what is left" if acted and not dry else "")
     return acted, protected
 
 
@@ -165,14 +214,17 @@ async def sweep_forever(store: Any, *, list_scopes: "Callable[[], Any]",
     (``None`` = well). ``error_class`` names an exception in the log: a class, never its message.
 
     A pass that fails does not stop the loop. The companions run after the memories, in order, and one
-    that fails fails the pass."""
+    that fails fails the pass. A rule :func:`sweep_once` would refuse is refused here before the first
+    line, so the loop never says a rule it cannot follow."""
+    _window(days, max_confidence, max_per_pass)
+    dry = dry_run is not False
 
     async def _scopes() -> "list[str]":
         got = list_scopes()
         return list(await got) if inspect.isawaitable(got) else list(got)
 
-    mode = "DRY" if dry_run else "ARMED"
-    verb = "would_remove" if dry_run else "removed"
+    mode = "DRY" if dry else "ARMED"
+    verb = "would_remove" if dry else "removed"
     names = "".join(f"+{c.name}" for c in companions)
     rules = "".join(f" {c.rule}" for c in companions if c.rule)
     logger.info("event=memory_retention_started mode=%s applies_to=memories%s days=%s "
@@ -183,13 +235,13 @@ async def sweep_forever(store: Any, *, list_scopes: "Callable[[], Any]",
     while True:
         try:
             scopes = await _scopes()
-            acted, protected = await sweep_once(store, scopes=scopes, dry_run=dry_run, days=days,
+            acted, protected = await sweep_once(store, scopes=scopes, dry_run=dry, days=days,
                                                 max_confidence=max_confidence,
                                                 max_per_pass=max_per_pass)
             # Each companion under its OWN name and outside the pair: `protected` is the ceiling of
             # the memories, and a zero there for a table that has no ceiling would look like a guard
             # that failed.
-            others = "".join([f" {c.name}_{verb}={await c.run(dry_run=dry_run)}" for c in companions])
+            others = "".join([f" {c.name}_{verb}={await c.run(dry_run=dry)}" for c in companions])
             logger.info("event=memory_retention_swept mode=%s scopes=%d %s=%d protected=%d%s",
                         mode, len(scopes), verb, acted, protected, others)
             failures = 0

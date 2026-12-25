@@ -55,6 +55,39 @@ async def test_the_dry_number_is_the_armed_one_and_the_confirmed_fact_stays(stor
     assert await sweep_once(store, scopes=scopes, dry_run=False) == (0, 2)
 
 
+async def test_a_scope_larger_than_the_cap_leaves_in_three_passes_the_oldest_first(store):
+    conn = await psycopg.AsyncConnection.connect(DSN, autocommit=True, connect_timeout=3)
+    for i in range(7):                                       # with «an old guess», eight; «0» the oldest
+        await store.save_memory(MemoryRecord(A, "fact", str(i), confidence=0.4))
+        await conn.execute("UPDATE memories SET created_at = now() - make_interval(days => %s) "
+                           "WHERE scope = %s AND content = %s", (RETENTION_DAYS + 90 - i, A, str(i)))
+    await conn.close()
+    kept = {"an old fact", "a new guess"}
+    assert await sweep_once(store, scopes=[A], max_per_pass=3) == (3, 1), "dry, the same number"
+    for removed, left in ((3, {"3", "4", "5", "6", "an old guess"}), (3, {"6", "an old guess"}),
+                          (2, set()), (0, set())):
+        assert await sweep_once(store, scopes=[A], dry_run=False, max_per_pass=3) == (removed, 1)
+        assert await _held(store, A) == left | kept
+    assert len(await _held(store, B)) == 3, "another scope is not touched"
+
+
+async def test_the_limit_of_the_store_counts_what_it_would_take(store):
+    async def ask(**kw):
+        return await store.delete_memories(A, max_confidence=0.75, **kw)
+    assert [await ask(dry_run=True, limit=n) for n in (0, 1, 2, 9)] == [0, 1, 2, 2]
+    assert await ask(limit=0) == 0 and len(await _held(store, A)) == 3
+    with pytest.raises(ValueError):
+        await ask(limit=-1)
+    assert await ask(limit=1) == 1
+    assert await _held(store, A) == {"an old fact", "a new guess"}, "the older of the two went"
+
+
+@pytest.mark.parametrize("blank", [None, 0, ""])
+async def test_only_the_literal_false_deletes(store, blank):
+    assert await sweep_once(store, scopes=[A, B], dry_run=blank) == (2, 2)
+    assert len(await _held(store, A)) == len(await _held(store, B)) == 3
+
+
 async def test_the_cap_and_the_scope_hold(store):
     assert await sweep_once(store, scopes=[A, B], dry_run=False, max_per_pass=1) == (1, 2)
     assert len(await _held(store, B)) == 3

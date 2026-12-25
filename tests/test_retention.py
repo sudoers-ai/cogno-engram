@@ -76,10 +76,60 @@ async def test_an_armed_pass_removes_what_the_dry_one_counted_and_the_fact_stays
 
 
 async def test_the_ceiling_is_what_protects_the_fact():
-    """The twin: with a ceiling nothing passes, the confirmed fact would leave."""
+    """The twin: with the ceiling under it the guess stays, and over it an almost certain one leaves."""
     store = await _store()
-    assert await sweep_once(store, scopes=[A], max_confidence=1.0) == (2, 0)
-    assert await sweep_once(store, scopes=[A], max_confidence=0.1) == (0, 2)
+    old = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS + 1)
+    await store.save_memory(MemoryRecord(A, "fact", "almost certain", confidence=0.98, created_at=old))
+    assert await sweep_once(store, scopes=[A]) == (1, 2)
+    assert await sweep_once(store, scopes=[A], max_confidence=0.99) == (2, 1)
+    assert await sweep_once(store, scopes=[A], max_confidence=0.1) == (0, 3)
+
+
+# ── what arms it, and which rules it follows ─────────────────────────────────────────────
+
+@pytest.mark.parametrize("blank", [None, 0, "", "0", "False", 0.0, [], 1])
+async def test_only_the_literal_false_deletes(blank, caplog):
+    store, handed = await _store(), []
+
+    async def run(*, dry_run):
+        handed.append(dry_run)
+        return 0
+    assert await sweep_once(store, scopes=[A, B], dry_run=blank) == (2, 2)
+    with caplog.at_level(logging.INFO, logger="cogno_engram.retention"):
+        await _loop(store, dry_run=blank, companions=[Companion("receipts", run)])
+    assert "mode=DRY" in caplog.text and "mode=ARMED" not in caplog.text
+    assert "would_remove=2" in caplog.text
+    assert await _held(store, A) == await _held(store, B) == ["an old guess", *KEPT]
+    assert handed == [True] and handed[0] is True, "a companion never has to guess the mode"
+
+
+@pytest.mark.parametrize("wrong", [
+    {"days": 0}, {"days": -1}, {"days": None}, {"days": ""}, {"days": "120"}, {"days": True},
+    {"days": float("nan")}, {"days": float("inf")}, {"days": 1e-12},
+    {"max_confidence": None}, {"max_confidence": ""}, {"max_confidence": "0.75"},
+    {"max_confidence": True}, {"max_confidence": 1.0}, {"max_confidence": 75},
+    {"max_confidence": -0.1}, {"max_confidence": float("nan")},
+    {"max_per_pass": -1}, {"max_per_pass": 1.5}, {"max_per_pass": float("nan")},
+    {"max_per_pass": True}, {"max_per_pass": "500"}], ids=str)
+@pytest.mark.parametrize("dry", [True, False])
+async def test_a_rule_that_is_not_one_is_refused_before_anything_is_read(wrong, dry, caplog):
+    store = await _store()
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(ValueError, match=next(iter(wrong))):
+            await sweep_once(store, scopes=[A, B], dry_run=dry, **wrong)
+        with pytest.raises(ValueError, match=next(iter(wrong))):
+            await sweep_forever(store, list_scopes=lambda: [A, B], sleep=_naps(1), dry_run=dry, **wrong)
+    assert not caplog.records, "no count was made, and the loop said no rule"
+    assert await _held(store, A) == await _held(store, B) == ["an old guess", *KEPT]
+
+
+async def test_the_numbers_at_the_edge_of_a_rule_are_followed():
+    store = await _store()
+    assert await sweep_once(store, scopes=[A], days=0.5, max_confidence=0.4) == (2, 1)
+    assert await sweep_once(store, scopes=[A], days=1, max_confidence=0, max_per_pass=0) == (0, 3)
+
+
+# ── the cap ──────────────────────────────────────────────────────────────────────────────
 
 
 async def test_only_the_scopes_named_are_visited():
@@ -110,18 +160,110 @@ async def test_the_cap_is_never_passed_and_the_rest_waits_for_the_next_pass(capl
     store = await _store()
     with caplog.at_level(logging.WARNING):
         assert await sweep_once(store, scopes=[A, B], dry_run=False, max_per_pass=1) == (1, 2)
-    assert "event=memory_retention_capped cap=1 acted=1" in caplog.text
+    assert "event=memory_retention_capped cap=1 acted=1 left=1 " in caplog.text
     assert await _held(store, A) == KEPT and await _held(store, B) == ["an old guess", *KEPT]
     assert await sweep_once(store, scopes=[A, B], dry_run=False, max_per_pass=1) == (1, 2)
     assert await _held(store, B) == KEPT
 
 
-async def test_a_scope_that_alone_passes_the_cap_is_left_whole_and_no_cap_takes_it_all(caplog):
+async def _many(**rows) -> InMemoryStore:
+    """In each scope that many old guesses, «0» the oldest, saved newest first, and one old fact."""
+    store = InMemoryStore()
+    now = datetime.now(timezone.utc)
+    for name, many in rows.items():
+        for i in reversed(range(many)):
+            await store.save_memory(MemoryRecord(
+                f"acme/{name}", "fact", str(i), confidence=0.4,
+                created_at=now - timedelta(days=RETENTION_DAYS + 1 + many - i)))
+        await store.save_memory(MemoryRecord(f"acme/{name}", "fact", "an old fact", confidence=1.0,
+                                             created_at=now - timedelta(days=9 * RETENTION_DAYS)))
+    return store
+
+
+async def _left(store, scope) -> "list[str]":
+    return sorted(m.content for m in await store.load_memories(scope, limit=50))
+
+
+def _notices(caplog) -> "list[str]":
+    said = [r.getMessage() for r in caplog.records if "memory_retention_capped" in r.getMessage()]
+    caplog.clear()
+    return said
+
+
+async def test_a_scope_larger_than_the_cap_leaves_in_three_passes_the_oldest_first(caplog):
+    store = await _many(u1=8)
+    kept = ["an old fact"]
+    seen = []
+    for _ in range(4):
+        with caplog.at_level(logging.WARNING):
+            acted = await sweep_once(store, scopes=[A], dry_run=False, max_per_pass=3)
+        seen.append((acted, await _left(store, A), _notices(caplog)))
+    assert [(acted, left) for acted, left, _ in seen] == [
+        ((3, 1), ["3", "4", "5", "6", "7", *kept]), ((3, 1), ["6", "7", *kept]),
+        ((2, 1), kept), ((0, 1), kept)]
+    said = [notices for _, _, notices in seen]
+    assert [len(notices) for notices in said] == [1, 1, 0, 0], "the pass that finishes says nothing"
+    assert said[0][0].startswith("event=memory_retention_capped cap=3 acted=3 left=5 ")
+    assert said[1][0].startswith("event=memory_retention_capped cap=3 acted=3 left=2 ")
+    assert "the next one goes on with what is left" in said[0][0]
+
+
+async def test_what_fits_goes_whole_and_the_rest_of_the_budget_goes_to_what_does_not(caplog):
+    store = await _many(u1=8, u2=2)
+    with caplog.at_level(logging.WARNING):
+        assert await sweep_once(store, scopes=[A, B], dry_run=False, max_per_pass=5) == (5, 2)
+    assert await _left(store, B) == ["an old fact"]
+    assert await _left(store, A) == ["3", "4", "5", "6", "7", "an old fact"]
+    assert [n.split(" — ")[0] for n in _notices(caplog)] == [
+        "event=memory_retention_capped cap=5 acted=5 left=5"]
+
+
+@pytest.mark.parametrize("dry, cap, acted", [(True, 5, 5), (False, 0, 0), (True, 0, 0)])
+async def test_a_pass_that_removes_nothing_counts_the_same_and_promises_nothing(dry, cap, acted, caplog):
+    store = await _many(u1=8, u2=2)
+    with caplog.at_level(logging.WARNING):
+        for _ in range(2):
+            assert await sweep_once(store, scopes=[A, B], dry_run=dry, max_per_pass=cap) == (acted, 2)
+    notices = _notices(caplog)
+    assert len(notices) == 2 and notices[0] == notices[1]
+    assert notices[0].startswith(f"event=memory_retention_capped cap={cap} acted={acted} left={10 - acted} ")
+    assert "goes on" not in notices[0]
+    assert len(await _left(store, A)) == 9 and len(await _left(store, B)) == 3
+
+
+async def test_the_loop_goes_through_a_scope_larger_than_the_cap(caplog):
+    store = await _many(u1=8)
+    with caplog.at_level(logging.INFO, logger="cogno_engram.retention"):
+        await _loop(store, passes=3, list_scopes=lambda: [A], dry_run=False, max_per_pass=3)
+    said = [r.getMessage() for r in caplog.records if "_swept" in r.getMessage()]
+    assert [s.split("scopes=1 ")[1] for s in said] == [
+        "removed=3 protected=1", "removed=3 protected=1", "removed=2 protected=1"]
+    assert await _left(store, A) == ["an old fact"]
+
+
+async def test_the_store_is_handed_a_limit_only_for_a_scope_larger_than_the_cap():
+    class Older(InMemoryStore):
+        """A store of the caller's, written before `limit`."""
+        async def delete_memories(self, scope, *, older_than=None, category=None, max_confidence=None,
+                                  dry_run=False):
+            return await super().delete_memories(scope, older_than=older_than, category=category,
+                                                 max_confidence=max_confidence, dry_run=dry_run)
+    store = Older()
+    old = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS + 1)
+    for i in range(3):
+        await store.save_memory(MemoryRecord(A, "fact", str(i), confidence=0.4, created_at=old))
+    with pytest.raises(TypeError):
+        await sweep_once(store, scopes=[A], dry_run=False, max_per_pass=2)
+    assert await sweep_once(store, scopes=[A], dry_run=False, max_per_pass=3) == (3, 0)
+
+
+async def test_under_a_wrong_clock_the_cap_stands_and_without_one_it_takes_it_all(caplog):
     """A clock far in the future: everything is old. The cap is what stands."""
     store = await _store()
     far = datetime.now(timezone.utc) + timedelta(days=9999)
-    assert await sweep_once(store, scopes=[A], dry_run=False, now=far, max_per_pass=1) == (0, 1)
-    assert await _held(store, A) == ["an old guess", *KEPT]
+    assert await sweep_once(store, scopes=[A], dry_run=False, now=far, max_per_pass=1) == (1, 1)
+    assert await _held(store, A) == KEPT, "the oldest is the one that went"
+    store = await _store()
     caplog.clear()
     assert await sweep_once(store, scopes=[A, B], dry_run=False, now=far, max_per_pass=None) == (4, 2)
     assert "capped" not in caplog.text
@@ -198,6 +340,19 @@ async def test_a_companion_follows_the_same_mode_and_is_named_in_both_lines(capl
     assert f"max_confidence={RETENTION_MAX_CONFIDENCE} receipt_hours=24 interval_s=" in started
     verb = "would_remove" if dry else "removed"
     assert swept.endswith(f"protected=2 receipts_{verb}=5 links_{verb}=0")
+
+
+async def test_a_companion_has_no_window_no_ceiling_and_no_cap_but_its_own():
+    """It runs in a pass that stopped at its cap too, and is handed the mode and nothing else."""
+    handed = []
+
+    async def run(**kw):
+        handed.append(kw)
+        return 9_999
+    store = await _many(u1=8)
+    await _loop(store, dry_run=False, max_per_pass=3, companions=[Companion("receipts", run)])
+    assert handed == [{"dry_run": False}]
+    assert len(await _left(store, A)) == 6
 
 
 async def test_a_pass_that_fails_does_not_end_the_loop_and_a_fault_that_stays_becomes_an_error(caplog):

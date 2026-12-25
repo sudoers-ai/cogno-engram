@@ -501,9 +501,12 @@ class InMemoryStore:
     async def delete_memories(self, scope: str, *, older_than: Optional[datetime] = None,
                               category: Optional[str] = None,
                               max_confidence: Optional[float] = None,
-                              dry_run: bool = False) -> int:
+                              dry_run: bool = False,
+                              limit: Optional[int] = None) -> int:
         """Twin of the Postgres one: ONE predicate, two verbs — see it for why."""
         _require_scope(scope)
+        if limit is not None and limit < 0:
+            raise ValueError("limit must not be negative")
 
         def keep(m: MemoryRecord) -> bool:
             if m.scope != scope:
@@ -516,12 +519,16 @@ class InMemoryStore:
                 return True
             return False   # matches all active filters → delete
 
-        survivors = [m for m in self._memories if keep(m)]
-        going = len(self._memories) - len(survivors)
+        going = [m for m in self._memories if not keep(m)]
+        if limit is not None:            # the oldest first; a row with no date goes last
+            going = sorted(going, key=lambda m: (
+                m.created_at is None, m.created_at.timestamp() if m.created_at else 0.0,
+                m.id or ""))[:limit]
         if dry_run:
-            return going
-        self._memories = survivors
-        return going
+            return len(going)
+        gone = {id(m) for m in going}
+        self._memories = [m for m in self._memories if id(m) not in gone]
+        return len(going)
 
     async def purge_scope(self, scope: str) -> int:
         _require_scope(scope)

@@ -306,10 +306,16 @@ await retention.sweep_forever(store, list_scopes=lambda: retention.retention_sco
 ```
 
 A pass visits the scopes it is given and no other: an empty list deletes nothing and a blank scope is
-refused. Only what is held at or below `max_confidence` may leave, `protected` is how many old
-memories that saved, and `max_per_pass` stops a wrong clock from taking the whole store. Rows of
-your own that follow the same rule go in as `companions=[retention.Companion("receipts", run)]`,
-where `await run(dry_run=...)` answers how many went.
+refused. Only the literal `dry_run=False` deletes; `None`, `0` or an empty setting is a dry run. Only
+what is held at or below `max_confidence` may leave, and `protected` is how many old memories that
+saved. A `days` that is not positive, or a ceiling that is not from 0 up to (and not including) 1, is
+a `ValueError`. `max_per_pass` stops a wrong clock from taking the whole store: a scope with more rows
+than that leaves in several passes, the oldest first, and each pass that stopped says how many are
+left. Your own `MemoryStore` needs the `limit` of `delete_memories` for that.
+
+Rows of your own go in as `companions=[retention.Companion("receipts", run)]`, where
+`await run(dry_run=...)` answers how many went. A companion follows the MODE and nothing else: the
+window, the ceiling and the cap are the memories', so its own limits live inside `run`.
 
 ### A purge that a late writer cannot undo — `cogno_engram.tombstones`
 

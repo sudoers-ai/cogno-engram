@@ -408,7 +408,10 @@ task = asyncio.create_task(retention.sweep_forever(
 
 `event=memory_retention_started` says the mode, the window and every companion's own rule, and
 `event=memory_retention_swept` comes on every pass, at zero too: a rule of months removes nothing for
-months. `ARMED` is yours, and one for all the tables. Do not hang the task on the consolidation loop:
+months. `ARMED` is yours, and one for all the tables. Hand over a `bool`: only the literal `False` in
+`dry_run=` deletes. The window, the ceiling and the cap are the memories' own, so `prune_receipts`
+bounds itself. `event=memory_retention_capped` with a `left=` that grows from pass to pass means more
+falls due in one interval than `max_per_pass` lets go. Do not hang the task on the consolidation loop:
 a promise to delete that runs only when something else is switched on is not kept.
 
 ## Erasure: leave a mark, and ask before every late write

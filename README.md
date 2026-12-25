@@ -433,6 +433,25 @@ The registry is required: a filter composed without the vetoes looks like one th
 refuse. `is_non_entity(label)` is for writing only, and a caller that knows a label is a person must
 not ask it («Domingo» is a name and a day).
 
+### What a message names — `cogno_engram.graph_cited`
+
+The nodes nearest a message's embedding always exist, so a block that starts from them always has
+something to say. `cited_labels` answers the nodes whose label is WRITTEN in the message, and none
+when it names nothing known:
+
+```python
+from cogno_engram import graph_cited
+
+labels = await graph_cited.cited_labels(kg, scope, text, audience=audience, house=own_names)
+walks = [await kg.walk(scope, label, audience=audience, max_depth=graph_cited.WALK_DEPTH)
+         for label in labels]
+edges = graph_cited.in_reading_order([w for w in walks if w][:graph_cited.MAX_STARTS])
+```
+
+Whole words, any case and accent, the longest label winning; `house` is the deployment's own names,
+which a greeting uses without asking about them. The order is facts before what happened in a
+conversation, the newest first, the named nodes taking turns.
+
 ## EngramBench
 
 A self-contained quality harness (no DB, no model — deterministic) over the in-memory adapter, scoring the substrate's three jobs:

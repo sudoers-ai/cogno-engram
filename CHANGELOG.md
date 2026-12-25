@@ -23,6 +23,9 @@ path (`from cogno_engram import names`).
   `hypnos.periodic_consolidate` takes: a core that holds in any domain (a state, a date, a bare
   generic word) plus the vetoes the caller registers per module. `make_ingestion_edge_filter` also
   refuses an end that is a value and not a thing (`is_non_entity`), for the write side only.
+- **`graph_cited`**: which stored nodes a message NAMES (`named_in`, `cited_labels`), so a graph
+  block can start from them instead of from the nodes nearest the message's embedding, and
+  `in_reading_order`, the order their relations are read in.
 
 ## Unreleased — two indexes no query needs are gone
 

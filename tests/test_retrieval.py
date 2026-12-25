@@ -201,7 +201,15 @@ def test_the_same_places_in_another_order_are_worth_exactly_the_same():
     """Added one after the other, the three parts of (A, B, C) come to more than those of (C, A, B)
     in the last bit, and that bit would beat the score."""
     A, B, C = PLACES
-    assert sum(1 / (60 + p) for p in (A, B, C)) > sum(1 / (60 + p) for p in (C, A, B))
+
+    def one_after_the_other(places):
+        # an explicit loop: the built-in ``sum`` compensates the rounding from Python 3.12 on
+        total = 0.0
+        for place in places:
+            total += 1 / (60 + place)
+        return total
+
+    assert one_after_the_other((A, B, C)) > one_after_the_other((C, A, B))
     lists = []
     for n, (worse, better) in enumerate(zip((A, B, C), (C, A, B))):
         ranking = [_hit(f"filler-{n}-{i}") for i in range(max(PLACES))]

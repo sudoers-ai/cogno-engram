@@ -73,14 +73,18 @@ Two steps are about people's names: `titles` and `same_sound`. They build only i
 
 - **A number that differs is another thing.** «Class 2» is not a slip for «Class 3», nor «v2» for «v3», nor «300 ml» for «500 ml», nor «II» for «III», nor «XL» for «XXL». «2» and «II» are not read as one number either. A number in letters is a number too: a roman numeral of any size («LVII» and «LVIII»), and the ones spelled out in Portuguese, Spanish and English («sessenta» and «setenta», «seventy» and «seventeen»). In any other language a number spelled out is a word like the others. What was typed with a number the label has not is never offered as a look-alike of it. «01» is «1». The order of the numbers is part of the name: a date typed the other way round is asked about, never taken.
 - **An ordinal is its number**: «1ª turma», «1.º» and «1°» are «1». The mark is not the letter it looks like, and a letter after a number is another thing: «Turma 1A» is not «Turma 1». When only «Turma 1A» exists, «Turma 1» can only be asked about.
+- **So is an ordinal whose mark is typed as a letter**: «1a turma», «2.o andar», «1st floor», «2nd», «3rd», «4th», «1ra clase», «1er piso» are the number, never the code. At the end («turma 1a») it is how a code is typed in small letters. The other reading is always searched too, and when it finds an entry (both «Turma 1» and «Turma 1A» are there) the answer is a question. A capital at the end («Turma 1A»), or a name typed exactly as it is registered, has one reading.
+- **A sign is part of its number**: «Piso -1» is not «Piso 1», and neither is offered for the other. The minus touches the number and follows a space; a dash that separates («Piso - 1», «Piso-1») is read as a separator, and is a question when a «Piso -1» is there.
+- **A word that is repeated is part of the name**: «Lia Vuel Vuel» may be another person than «Lia Vuel», so one is only asked about for the other. The words that join («da») are not counted.
 - **So is a lone letter, or a word of two.** «Team A» and «Team B», «300 ml» and «300 mg», «HR» and «HQ». A label typed whole with one more number or letter («Class 3 B» for «Class 3») can only be asked about.
 - **So is a word that is like none of the label's**, however many of the others are equal: «Rice Cake without Nuts» for «Rice Cake with Nuts», «May 2026» for «March 2026», «Outdoor Use» for «Indoor Use». The average of the letters hides the word that changed, so each word typed is also compared by itself. Two words that ARE alike still make a question: «Bakery Vuqo» for «Bakery Vuqa».
 - **Two entries of the same words are always a question**, even when one of them was typed letter by letter: «Serena Dorvelo» and «Dra. Serena Dorvelo» (for a policy that has the title), «Sales - North» and «Sales/North», «Launch 🚀» and «Launch 🎉». Whoever typed the one may not know that the other exists. The label that was typed as it is registered comes first. What the person picks is an `id`: act on it, and do not search for its label again.
 - **Another emoji is asked about.** «Launch 🎉» may be a slip for «Launch 🚀». With no emoji on one of the sides, the words decide.
-- **Signs are not letters.** An emoji, a separator and what frames a name are no word and add nothing to a score. A sign that belongs to a word stays with it: «C++» is not «C#». A label with no word at all («🚀», «!!!») matches the same label and nothing else.
+- **Accents that contradict are asked about**: «Vovó» for «Vovô», «publicó» for «público». An accent that only one side wrote says nothing, so «Vovo» and «Liçao» find «Vovô» and «Lição», except on a letter of its own: «Cuña» typed is only asked about when «Cuna» is what is registered.
+- **Signs are not letters.** An emoji, a separator and what frames a name are no word and add nothing to a score. A sign that belongs to a word stays with it: «C++» is not «C#». After the last word it belongs to it with a space in between too: «premium +» is «Premium+», and «premium» alone is only asked about for it. Between two words it may join them («Mask + Comb») or belong to the first («Premium + 2026»): both are searched. A label with no word at all («🚀», «!!!») matches the same label and nothing else.
 - **A number and the letters glued to it are two words**: «300ml» is «300 ml», and «3B» is not «B3».
 - **Short names.** One letter of three is another name: «Ana»/«Ane» and «Eli»/«Ely» are not offered for each other. The two rules about one word need four letters on both sides.
-- **Titles are whole words at the front of a name**, never letters inside a word.
+- **Titles are whole words at the front of a name**, never letters inside a word. A title that only one side has says nothing. Two that differ contradict, so «Dra. Serena» is only asked about for «Prof. Serena»; «Prof.» and «Professora» are two words, and are asked about as well.
 - **A tie is listed.** `options` holds up to `max_options` entries, never fewer than two when two matched, and the record says how many were `found`.
 - **An id listed twice is one entry**, with both names. Entries with no id stay apart and are never chosen.
 - **An entry that cannot be read is a `TypeError`**, named by its position. Skipping it could leave one candidate where there were two.
@@ -96,6 +100,16 @@ People type «the group Sales», or «Sales group», for a group called «Sales�
 ## The neighbours of a number
 
 «There is no Class 4; there are Class 2 and Class 3» is a better answer than «not found», and «did you mean Class 3?» is a wrong one. With `Policy(siblings=True)`, a `"none"` brings the entries that have the same words and other numbers in `found.siblings`, apart from `options`. A `Sibling` is no `Option`: it was not named, and there is nothing to confirm. The record counts them.
+
+## What a caller of this function owes it
+
+A door that adopts `search_name` MUST:
+
+- **cut the list by WHO ASKS, before the call.** Options and siblings are names, and the counts of the record and a choice that became a question say that somebody is there (next section);
+- **act only on `chosen`.** One option, or a score of 1.0, is still a question;
+- **offer an opaque code beside each option, and resolve the answer against the list of whoever ANSWERS**, cut again for them, and never by searching the label a second time;
+- **say `people=True` when the entries are people**, so that titles and sounds are read and the name that a message cites is never acted on;
+- **pass its own policy to `failures`** in its tests, one call for each door.
 
 ## Who may see a name
 

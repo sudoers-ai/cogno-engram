@@ -28,6 +28,12 @@ changes. The rule is in `docs/NAMES.md`.
   «1», and so is «1ª»; a roman numeral and a number spelled out in Portuguese, Spanish or English are
   numbers. `Policy(siblings=True)` brings the neighbours of a number that does not exist in `siblings`,
   apart from the options.
+- **What contradicts a name is a question**, and never a choice: another accent on the same word («Vovó» for
+  «Vovô»; one that somebody left out still matches), another title («Dra. Serena» for «Prof. Serena»), a word that
+  only one side repeats («Lia Vuel Vuel» for «Lia Vuel»), and another emoji.
+- **A text that may be read in two ways is searched by both**, and what only the second one finds is a question:
+  «1a turma» is the number 1 or the code «1A», «premium + 2026» is «Premium» or «Premium+», «piso - 1» is 1 or
+  -1. «premium +» is «Premium+», and «Piso -1» is another number than «Piso 1».
 - **A look-alike is like the name word by word** (`MIN_NEAR_WORD`), and not only on average: «Rice Cake without
   Nuts» is not offered for «Rice Cake with Nuts».
 - **Two entries of the same words are always a question** («Sales - North» and «Sales/North», «Serena Dorvelo»

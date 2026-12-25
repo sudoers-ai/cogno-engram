@@ -565,7 +565,8 @@ class Policy:
       three.
     * ``people``: the entries are PEOPLE. Two steps are about people's names and need it said, so that no
       other label (a group, a document, a product) is ever read by them: ``same_sound`` above, and
-      ``titles``, words dropped from the FRONT of both names, whole words only («Dra. Serena»).
+      ``titles``, words dropped from the FRONT of both names, whole words only («Dra. Serena»). Two titles
+      that differ are a question.
     * ``kind_words``: the words people type to say WHAT they are naming («group», «class»). They are
       dropped from both ends of what was typed («the group Sales», «Sales group»), unless a label has
       every word typed: «Study Group» keeps its own.
@@ -1345,7 +1346,9 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
     look-alikes, which are ONLY offered: no :class:`Chosen` is made from one.
 
     A number or a lone letter that differs is another thing on every rung: «Class 2» is never taken
-    for «Class 3», nor offered in its place.
+    for «Class 3», nor offered in its place. What contradicts a name whose words were typed (another accent,
+    title or emoji, a word that one side repeats), and what only another reading of the text finds («1a» as
+    the number 1 and as the code 1A), is a question on every rung too, whatever the policy.
 
     It compares what it is GIVEN and nothing else. It knows no company, no scope and no permission, so the
     caller MUST list only the entries the asker may see, and MUST cut the list BEFORE the call. Cutting

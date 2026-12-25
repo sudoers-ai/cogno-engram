@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased — one path for a search over text, with its scores
+
+A new pure module. No existing function changes.
+
+### Added
+
+- **`retrieval`**: one pure path for a search over text. `by_words` and `by_meaning` rank, `fuse` puts
+  lists together (`"weights"` orders by the score, `"position"` by reciprocal rank, and the score is the
+  same in both), `apply_rerank` orders by a reranker's numbers and keeps them, and `decide` says what is
+  shown (`answered`, `partial` or `nothing`), which gate cut the rest and which result was the best one
+  cut. `search` is the whole of it over items the caller holds. Every result is a `Hit` with its
+  numbers, `None` where nothing was measured. A score is not a probability: the README says what would
+  be needed to turn one into that.
+- **`retrieval.search_record`**: one search as JSON for the caller's trace. Numbers, closed words and
+  digests; no question, no text, no name, no raw id. Never for a log.
+
 ## Unreleased — the mechanics around a store: grouping, names, durability, probes and upkeep
 
 Modules a consumer of this library otherwise writes again, each with its own idea of the rule. Every

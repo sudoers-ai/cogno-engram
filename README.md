@@ -376,6 +376,46 @@ top = rerank(candidates, query_text=q.text, top_k=5)   # sim + recency-decay + c
 
 Pass 1 is pure (`sim·0.60 + recency·0.25 + category·0.15`, half-life and boosts configurable via `RerankConfig`). Pass 2 is an optional **host-injected** cross-encoder callable `(query, [content]) -> [score]` — so cogno-engram ships no heavy ML dependency.
 
+## Every result with its scores — `cogno_engram.retrieval`
+
+A `Hit` is one result and what a search measured about it.
+
+```python
+from cogno_engram import retrieval
+
+hits = retrieval.search([retrieval.Item("1", "a copper lute", vector)], question="copper lutes",
+                        embedding=question_vector)
+decision = retrieval.decide(hits, floor=my_floor, limit=5)          # answered | partial | nothing
+```
+
+| Field of a `Hit` | What it is | Compare it with |
+| --- | --- | --- |
+| `lexical` | the word score of the engine that searched | the same search |
+| `vector` | the cosine similarity | the same embedding model |
+| `coverage` | share of the question's content words in the text, 0 to 1 | any search |
+| `score` | the number a floor compares, the same one as `min_score` | the same weights and model |
+| `positions` | its place in each list it was fused from | nothing: a place only orders |
+| `rerank`, `feedback` | what a reranker gave it, what likes added up to | the same reranker |
+
+**`None` is "not measured", never 0.0.** A memory with no vector has `vector=None`, and a result
+found with no question has no score at all.
+
+**One path.** `fuse` puts lists together: two engines, two wordings of the question, two languages.
+`"weights"` orders by the score and `"position"` by the places (reciprocal rank fusion); **the score is
+the same in both**, so a floor means the same thing whichever orders. `apply_rerank` orders by a
+reranker's numbers and keeps the score. `decide` says what is shown, which gate cut the rest and which
+result was the best one cut. `search(items, question=..., embedding=...)` is the whole path over texts
+you hold, with no store.
+
+**A score is not a probability.** 0.8 does not mean "right eight times in ten". To say that of one of
+your searches, keep its records, have a person mark about a hundred of them, and count the share of
+right results in each band of score. It holds for that search, that embedding model and those weights,
+and is counted again when one of them changes. Until then say "similar", never a percentage.
+
+**The record.** `search_record(decision, tool=..., tools=..., scope=..., session_id=...)` is one search
+as JSON for your trace: numbers, closed words and codes. No question, no text, no name, no raw id. It
+is for the trace, with its access and its deadline, and never for a log.
+
 ## Lexical relevance — `cogno_engram.lexical`
 
 A retrieval that fetches by proximity always has a nearest, so it always returns something.

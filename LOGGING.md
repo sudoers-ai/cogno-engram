@@ -65,6 +65,9 @@ veja `cogno/core/logging.py` no host como referência.
   caller's `on_unavailable` took it), `purge_tombstone_sweep_started` and `purge_tombstones_swept`
   (INFO), `purge_tombstone_sweep_failed` and `housekeeping_rider_failed` (WARNING),
   `housekeeping_rider_swept` (INFO). A path outside the caller's closed set is written as `unknown`.
+- **`retrieval` logs nothing.** `search_record` is one search as numbers and codes, and it is for the
+  caller's trace, which has an access rule and a deadline. It is never a log line: a code is a digest a
+  short id can be guessed from.
 - **INFO** nos marcos caros e raros: consolidação Tier-2/Tier-3 concluída,
   pruning/re-embedding/poda de órfãos (contagens), and `event=retired_index_dropped`, once per
   index and database.

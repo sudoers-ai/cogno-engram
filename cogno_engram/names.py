@@ -741,7 +741,7 @@ def _accents(text: str) -> _Accents:
         for ch in run + " ":
             if _is_accent(ch):
                 marks.add((len(letters), ch))
-            elif ch.isalpha() or unicodedata.combining(ch):
+            elif ch.isalpha():
                 letters += ch
             else:
                 if letters:
@@ -892,11 +892,11 @@ def _ordinals(plain: str, label: bool) -> "tuple[list[str], bool]":
     last = not _split(plain[marks[-1].end():])[0]
     if capital and (label or last):
         return [plain], True
-    first = not last and _PARTICLES.issuperset(_split(plain[:marks[0].start()])[0])
+    first = not last and not _split(plain[:marks[0].start()])[0]
     number = _LETTER_ORDINAL.sub(r"\1 ", plain)
     if first and not capital:
         return [number, plain], True
-    return [plain, number], last and marks[0].start() > 0
+    return [plain, number], last
 
 
 def _split(plain: str, glued: bool = False, minus: bool = False) -> "tuple[list[str], frozenset[str]]":
@@ -1500,7 +1500,7 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
             return answer(hits + (longer if policy.part != "no" else []), "ask" if longer else "sure")
         if len(readings) > 1 and not longer:
             every = frozenset(w for w in left if not _joins(w))
-            longer = same("part", lambda a, n, _e: a is asked and every <= n.whole)
+            longer = same("part", lambda _a, n, _e: every <= n.whole)
             kept = asked if longer else None
     if code:                                                # and what is read is the shortest reading
         longer = _beside(code, same("part", is_part))

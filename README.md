@@ -382,7 +382,8 @@ Pass 1 is pure (`sim·0.60 + recency·0.25 + category·0.15`, half-life and boos
 
 `load_memories` and `find_nodes_by_embedding` answer rows. `load_memories_scored` and
 `find_nodes_scored` answer the same rows in the same order, each with a `Hit`: what the search
-measured about it.
+measured about it. `find_nodes_scored` is not safe to expose to readers of mixed audiences until it
+takes an `audiences` filter applied in the WHERE before the LIMIT.
 
 ```python
 from cogno_engram import retrieval
@@ -436,7 +437,8 @@ out.adjusted, out.missing, out.refused
 
 A code those records do not say was shown to this scope in this session is refused, and the row is
 looked for inside the scope: a code says which row, not whose. Drop what you will not show BEFORE
-`decide`, so that the record says what the person got.
+`decide`, so that the record says what the person got. What the library leaves to you is listed in
+[HOST_INTEGRATION](docs/HOST_INTEGRATION.md) under "What not to take for granted".
 
 ## Lexical relevance — `cogno_engram.lexical`
 

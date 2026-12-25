@@ -13,7 +13,8 @@ is what they have in common, pure and with no database:
   session says was shown.
 
 The stores return the same :class:`Hit` beside each row (``load_memories_scored``,
-``find_nodes_scored``), so what they found goes through the same :func:`fuse` and :func:`decide`.
+``find_nodes_scored``), so what they found goes through the same :func:`fuse` and :func:`decide`, one
+source at a time: the ``score`` of a memory and the one of a node are not on one scale.
 
 **A score is what a floor compares; a position only orders.** :func:`fuse` gives every result the same
 ``score`` whatever the method. By position it changes the ORDER and nothing else, so a floor means the

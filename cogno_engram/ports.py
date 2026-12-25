@@ -208,7 +208,12 @@ class SupportsScoredSearch(Protocol):
 
 @runtime_checkable
 class SupportsScoredNodes(Protocol):
-    """Optional capability — a KnowledgeGraph that returns how near each node was."""
+    """Optional capability — a KnowledgeGraph that returns how near each node was.
+
+    It reads for ONE ``audience``, and it is **not safe to expose to readers of mixed audiences until it
+    takes an ``audiences`` filter applied in the WHERE before the LIMIT**. Nodes dropped after the
+    search have used up the limit, and the gaps they leave in ``positions`` say they were there.
+    """
 
     # The nodes ``find_nodes_by_embedding`` returns for the same arguments, in the same order.
     async def find_nodes_scored(self, scope: str, embedding: list[float],

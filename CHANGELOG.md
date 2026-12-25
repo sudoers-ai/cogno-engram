@@ -18,7 +18,8 @@ schema change and nothing to migrate; the embedding model and the stored vectors
 - **`load_memories_scored`** and **`find_nodes_scored`**, on both adapters: the rows of `load_memories`
   and `find_nodes_by_embedding`, in the same order, each with its `Hit`. They are capabilities of their
   own (`SupportsScoredSearch`, `SupportsScoredNodes`), so a store that does not have them still
-  satisfies `MemoryStore` and `KnowledgeGraph`.
+  satisfies `MemoryStore` and `KnowledgeGraph`. `find_nodes_scored` is not safe to expose to readers of
+  mixed audiences until it takes an `audiences` filter applied in the WHERE before the LIMIT.
 - **`retrieval.search_record`**: one search as JSON for the caller's trace. Numbers, closed words and
   digests; no question, no text, no name, no raw id. Never for a log.
 - **`adjust_feedback_by_codes`**, on both adapters: a like or a dislike on the memories that were SHOWN,
@@ -30,6 +31,17 @@ schema change and nothing to migrate; the embedding model and the stored vectors
   what was not measured, and read a NaN or an infinity as one: beside entries that were measured it has
   no number and goes last. The place in the list stands in where no entry was measured, and past the end
   of a shorter `base_scores`, as before.
+
+### What a caller must not assume
+
+`docs/HOST_INTEGRATION.md` says each of these at length.
+
+- That a like is checked against the turn, or that a repeated one is stopped: every call adds its step,
+  within the limits of a stored score.
+- That memories and nodes are scored on a common scale: one floor does not serve both.
+- That `decide` joins lists: without `fuse` before it, a result two lists brought is there twice.
+- That nodes can be filtered after the search: the gaps in `positions` say that something was withheld.
+- That a trace has a `searches` list: a turn that searched nothing may have none.
 
 ## Unreleased — the mechanics around a store: grouping, names, durability, probes and upkeep
 

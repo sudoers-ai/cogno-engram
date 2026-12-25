@@ -788,7 +788,9 @@ class InMemoryGraph:
     async def find_nodes_scored(self, scope: str, embedding: list[float],
                                 *, audience: str, limit: int = 5,
                                 related_only: bool = False) -> list[Scored[GraphNode]]:
-        """``find_nodes_by_embedding`` with how near each node was."""
+        """``find_nodes_by_embedding`` with how near each node was. It is not safe to expose to readers of
+        mixed audiences until it takes an ``audiences`` filter applied in the WHERE before the LIMIT:
+        see the port."""
         out = []
         for place, (_, n) in enumerate(
                 self._nearest(scope, embedding, audience, limit, related_only), start=1):

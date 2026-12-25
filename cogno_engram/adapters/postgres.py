@@ -2298,7 +2298,8 @@ class PostgresKnowledgeGraph(_PgBase):
                                 *, audience: str, limit: int = 5,
                                 related_only: bool = False) -> list[Scored[GraphNode]]:
         """``find_nodes_by_embedding`` with how near each node was: the same statement, which also
-        selects the similarity."""
+        selects the similarity. It is not safe to expose to readers of mixed audiences until it takes an
+        ``audiences`` filter applied in the WHERE before the LIMIT: see the port."""
         rows = await self._nearest_rows(scope, embedding, audience, limit, related_only, scored=True)
         return [Scored(_nearest_node(r), Hit(
             id=str(r["id"]), source=retrieval.SOURCE_GRAPH, vector=r["vector_score"],

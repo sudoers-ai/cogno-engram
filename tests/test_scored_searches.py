@@ -266,6 +266,23 @@ def test_the_scored_searches_are_a_capability_of_their_own():
     assert not hasattr(KnowledgeGraph, "find_nodes_scored")
 
 
+NOT_YET = ("not safe to expose to readers of mixed audiences until it takes an ``audiences`` filter "
+           "applied in the WHERE before the LIMIT")
+
+
+@pytest.mark.parametrize("cls", ["SupportsScoredNodes", "InMemoryGraph", "PostgresKnowledgeGraph"])
+def test_the_scored_node_search_says_what_it_is_not_ready_for(cls):
+    """The day it takes that filter, the warning goes with it."""
+    import cogno_engram
+
+    kind = getattr(cogno_engram, cls, None) or getattr(
+        pytest.importorskip("cogno_engram.adapters.postgres"), cls)
+    said = kind if cls == "SupportsScoredNodes" else kind.find_nodes_scored
+    assert NOT_YET in " ".join(inspect.getdoc(said).split())
+    assert "audiences" not in inspect.signature(kind.find_nodes_scored).parameters
+    assert not hasattr(cogno_engram, "find_nodes_scored")
+
+
 # ── Postgres: what is sent, and what is made of a row ────────────────────────────────
 
 class _Cursor:

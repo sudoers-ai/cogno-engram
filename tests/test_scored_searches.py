@@ -220,6 +220,7 @@ def test_the_scored_searches_are_a_capability_of_their_own():
     assert isinstance(InMemoryStore(), SupportsScoredSearch)
     assert isinstance(InMemoryGraph(), SupportsScoredNodes)
     assert not hasattr(MemoryStore, "load_memories_scored")
+    assert not hasattr(MemoryStore, "adjust_feedback_by_codes")
     assert not hasattr(KnowledgeGraph, "find_nodes_scored")
 
 

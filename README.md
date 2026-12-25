@@ -81,7 +81,7 @@ store = PostgresStore(dsn=dsn, ts_config="portuguese", memory_any_term=True,
 hits = await store.load_memories("acme/phone1", query=q, min_score=0.3)
 ```
 
-The lexical score becomes the share of the query's words the memory carries, from 0 to 1, where the default is an unbounded `ts_rank_cd`: weights tuned for one do not carry over to the other. A word matches when any of the dictionaries finds it, and a word any of them calls a stopword, or `lexical.STOPWORDS` lists, is ignored. `adjust_feedback_score` keeps matching every word. With text and no vector, a memory must match at least one word. The extra dictionaries are applied while the query reads the scope, so they need no migration, and their cost grows with the number of memories in the scope. `InMemoryStore(memory_any_term=True)` scores the same way on whole words, without stemming.
+The lexical score becomes the share of the query's words the memory carries, from 0 to 1, where the default is an unbounded `ts_rank_cd`: weights tuned for one do not carry over to the other. A word matches when any of the dictionaries finds it, and a word any of them calls a stopword, or `lexical.STOPWORDS` lists, is ignored. `adjust_feedback_score` keeps matching every word (`adjust_feedback_by_codes` matches none: it goes by what was shown). With text and no vector, a memory must match at least one word. The extra dictionaries are applied while the query reads the scope, so they need no migration, and their cost grows with the number of memories in the scope. `InMemoryStore(memory_any_term=True)` scores the same way on whole words, without stemming.
 
 `min_score` works with or without the option. It compares the fused score (`0.60·vector + 0.40·lexical + 0.05·feedback` by default) and a missing signal counts as 0, so with default weights a query with text alone reaches 0.40 at most before feedback when any-term is on.
 
@@ -423,6 +423,20 @@ and is counted again when one of them changes. Until then say "similar", never a
 **The record.** `search_record(decision, tool=..., tools=..., scope=..., session_id=...)` is one search
 as JSON for your trace: numbers, closed words and codes. No question, no text, no name, no raw id. It
 is for the trace, with its access and its deadline, and never for a log.
+
+**A like reaches what was shown.** `adjust_feedback_score` looks for memories again by the words of a
+text, so it can move one nobody saw. `adjust_feedback_by_codes` takes the codes in the record of the
+turn the person reacted to:
+
+```python
+codes = retrieval.shown_codes(records, scope=scope, session_id=session_id)
+out = await store.adjust_feedback_by_codes(scope, codes, +1.0, session_id=session_id, shown=records)
+out.adjusted, out.missing, out.refused
+```
+
+A code those records do not say was shown to this scope in this session is refused, and the row is
+looked for inside the scope: a code says which row, not whose. Drop what you will not show BEFORE
+`decide`, so that the record says what the person got.
 
 ## Lexical relevance — `cogno_engram.lexical`
 

@@ -1,4 +1,4 @@
-"""The scored searches against a real Postgres.
+"""The scored searches and the feedback by code against a real Postgres.
 
 Gated like ``test_postgres_integration.py``: it DROPs and recreates the tables, so the database name
 must contain "test" (see ``conftest.py``).
@@ -18,6 +18,10 @@ from cogno_engram.adapters.postgres import (                                   #
     ensure_schema,
 )
 from cogno_engram.retrieval import (                                           # noqa: E402
+    FeedbackOutcome,
+    decide,
+    result_code,
+    search_record,
     weighted,
 )
 from cogno_engram.types import (                                               # noqa: E402
@@ -32,7 +36,7 @@ from cogno_engram.types import (                                               #
 from conftest import resolve_test_dsn  # noqa: E402 — the sibling conftest, on pytest's path
 
 DSN = resolve_test_dsn()      # ENGRAM_TEST_DSN, else `engram_test` on the local server
-ANA = "acme/ana"
+ANA, BIA = "acme/ana", "acme/bia"
 
 
 def _vec(*head):
@@ -139,3 +143,40 @@ async def test_the_nodes_and_how_near_each_one_was(pg):
     assert [s.row.label for s in every] == ["Orchard", "Pier", "Gate"]
     assert [s.hit.score for s in every] == pytest.approx([1.0, 0.6, 0.0], abs=1e-6)
     assert [s.hit.id for s in every] == [str(s.row.id) for s in every]
+
+
+async def _likes(store, scope):
+    return {m.id: m.feedback_score for m in await store.scan_memories(scope) if m.feedback_score}
+
+
+def _record(found, scope, session="session-1"):
+    return search_record(decide([s.hit for s in found], floor=None, limit=1), tool="recall",
+                         tools={"recall"}, scope=scope, session_id=session)
+
+
+async def test_a_like_reaches_the_shown_row_of_its_own_scope(pg):
+    """In a partitioned table the key is ``(id, scope)``, so two scopes can hold the SAME id: the code
+    is then the same too, and the scope is what tells them apart."""
+    store = PostgresStore(dsn=DSN)
+    shared = _id("shared")
+    scopes = (ANA, BIA) if pg else (ANA,)
+    for scope in scopes:
+        await store.save_memory(MemoryRecord(scope, "fact", "toca alaúde", id=shared))
+        await store.save_memory(MemoryRecord(scope, "fact", "um tambor", id=_id(f"{scope}-other")))
+    query = RetrievalQuery(text="alaúde")
+    record = _record(await store.load_memories_scored(ANA, query=query), ANA)
+    code = result_code(shared)                          # and the database computes the same one
+    kw = {"session_id": "session-1", "shown": [record]}
+    out = await store.adjust_feedback_by_codes(ANA, [code, result_code(_id(f"{ANA}-other"))], 1.5, **kw)
+    assert out == FeedbackOutcome(adjusted=1, refused=1)
+    assert await _likes(store, ANA) == {shared: 1.5} and await _likes(store, BIA) == {}
+    assert await store.adjust_feedback_by_codes(BIA, [code], 9.0, **kw) == FeedbackOutcome(refused=1)
+    if pg:
+        theirs = _record(await store.load_memories_scored(BIA, query=query), BIA)
+        out = await store.adjust_feedback_by_codes(BIA, [code], -40.0, session_id="session-1",
+                                                   shown=[record, theirs])
+        assert out == FeedbackOutcome(adjusted=1)
+        assert await _likes(store, BIA) == {shared: -10.0}
+    assert await _likes(store, ANA) == {shared: 1.5}
+    await store.purge_scope(ANA)
+    assert await store.adjust_feedback_by_codes(ANA, [code], 1.0, **kw) == FeedbackOutcome(missing=1)

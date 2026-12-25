@@ -14,7 +14,7 @@ import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
-from typing import AsyncIterator, Iterable, Optional
+from typing import Any, AsyncIterator, Collection, Iterable, Mapping, Optional
 from uuid import uuid4
 
 
@@ -80,7 +80,7 @@ from cogno_engram.documents import (
 )
 from cogno_engram import retrieval, write_loss
 from cogno_engram.chunking import chunk_text
-from cogno_engram.retrieval import Hit, Scored
+from cogno_engram.retrieval import FeedbackOutcome, Hit, Scored
 from cogno_engram.trace_policy import TRACE_REVISION_WINDOW_S
 from cogno_engram.types import (
     AUDIENCE_STAFF,
@@ -514,6 +514,21 @@ class InMemoryStore:
                 if touched >= limit:
                     break
         return touched
+
+    async def adjust_feedback_by_codes(self, scope: str, codes: Collection[str], delta: float, *,
+                                       session_id: str,
+                                       shown: Iterable[Mapping[str, Any]]) -> FeedbackOutcome:
+        """Move the feedback of the memories that were SHOWN, by their code: see the port."""
+        _require_scope(scope)
+        step = retrieval.feedback_step(delta)
+        targets, refused = retrieval.feedback_targets(codes, shown, scope=scope,
+                                                      session_id=session_id)
+        moved = set()
+        for m in self._memories:
+            if m.scope == scope and (code := retrieval.result_code(m.id)) in targets:
+                m.feedback_score = max(-10.0, min(10.0, m.feedback_score + step))
+                moved.add(code)
+        return FeedbackOutcome(adjusted=len(moved), missing=len(targets - moved), refused=refused)
 
     async def memory_count(self, scope: str) -> int:
         _require_scope(scope)

@@ -499,6 +499,19 @@ await store.set_feedback(scope, session_id, turn_n, -1)         # host: emoji ðŸ
 # KG edges; store.adjust_feedback_score() boosts/penalises hybrid ranking.
 ```
 
+`adjust_feedback_score(scope, text, delta)` moves the memories that carry the words of `text`, shown or
+not. With the search records of the turn in your trace, move the ones that WERE shown:
+
+```python
+records = trace["searches"]                                     # of the turn the person reacted to
+codes = retrieval.shown_codes(records, scope=scope, session_id=session_id)
+out = await store.adjust_feedback_by_codes(scope, codes, delta, session_id=session_id, shown=records)
+```
+
+Pass the session id the record was made with, in the same form: a code of another scope or another
+session is refused and counted in `out.refused`. No migration is needed, and a turn with no record has
+nothing to move.
+
 ## Relevance over what you retrieved â€” `cogno_engram.lexical`
 
 Recall and graph walks fetch by PROXIMITY, so they always return something. When the host has to

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — a search returns its scores
+## Unreleased — a search returns its scores, and a like reaches what was shown
 
 No existing function changes what it returns or in which order, and the statements Postgres receives
 for them are byte for byte the ones before. No schema change and nothing to migrate; the embedding
@@ -21,6 +21,11 @@ model and the stored vectors are not touched.
   satisfies `MemoryStore` and `KnowledgeGraph`.
 - **`retrieval.search_record`**: one search as JSON for the caller's trace. Numbers, closed words and
   digests; no question, no text, no name, no raw id. Never for a log.
+- **`adjust_feedback_by_codes`**, on both adapters: a like or a dislike on the memories that were SHOWN,
+  by the codes in the search records. A code that was not shown to this scope in this session is
+  refused, the row is looked for inside the scope only, and a step that is not a finite number is a
+  `ValueError`. `adjust_feedback_score` stays as it was: it finds memories by the words of a text,
+  whether or not anybody saw them.
 - **`rerank_scores`**: the numbers `rerank` orders by. `rerank` also takes a `None` among its
   `base_scores`, which falls back to the place.
 

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from contextlib import AbstractAsyncContextManager
 from datetime import datetime
-from typing import Optional, Protocol, Sequence, runtime_checkable
+from typing import Any, Collection, Iterable, Mapping, Optional, Protocol, Sequence, runtime_checkable
 
 from cogno_engram.documents import (
     KbChunk,
@@ -37,7 +37,7 @@ from cogno_engram.documents import (
     KbVersion,
     KbVersionText,
 )
-from cogno_engram.retrieval import Scored
+from cogno_engram.retrieval import FeedbackOutcome, Scored
 
 from cogno_engram.types import (
     GraphEdge,
@@ -182,8 +182,8 @@ class SupportsVectorSearch(Protocol):
 
 @runtime_checkable
 class SupportsScoredSearch(Protocol):
-    """Optional capability — a MemoryStore that returns what it measured beside each memory (see
-    ``cogno_engram.retrieval``).
+    """Optional capability — a MemoryStore that returns what it measured beside each memory, and that
+    moves a memory's feedback by the CODE it was shown under (see ``cogno_engram.retrieval``).
 
     Not part of ``MemoryStore``, so a store written before it still satisfies that port.
     """
@@ -197,6 +197,13 @@ class SupportsScoredSearch(Protocol):
                                    weights: Optional[HybridWeights] = None,
                                    min_score: Optional[float] = None,
                                    ) -> list[Scored[MemoryRecord]]: ...
+    # A like (+) or a dislike (-) on what was SHOWN. ``shown`` is the search records of the turn the
+    # person reacted to; a code they do not say was shown to this scope in this session is refused, and
+    # the row is then looked for inside ``scope`` only. ``adjust_feedback_score`` guesses instead: it
+    # reaches whatever memory carries the words of a text.
+    async def adjust_feedback_by_codes(self, scope: str, codes: Collection[str], delta: float, *,
+                                       session_id: str,
+                                       shown: Iterable[Mapping[str, Any]]) -> FeedbackOutcome: ...
 
 
 @runtime_checkable

@@ -27,7 +27,7 @@ import re
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime
-from typing import Any, AsyncIterator, Optional, Sequence
+from typing import Any, AsyncIterator, Collection, Iterable, Mapping, Optional, Sequence
 from uuid import UUID, uuid4
 
 import psycopg
@@ -91,7 +91,7 @@ from cogno_engram.documents import (
     text_window,
 )
 from cogno_engram.chunking import chunk_text
-from cogno_engram.retrieval import Hit, Scored
+from cogno_engram.retrieval import FeedbackOutcome, Hit, Scored
 from cogno_engram.trace_policy import TRACE_REVISION_WINDOW_S
 from cogno_engram.folding import FOLD_FUNCTION_SQL, fold_label, has_diacritics, squeeze_label
 from cogno_engram.types import (
@@ -175,6 +175,10 @@ def _require_session(session_id: str) -> str:
 def _vec(v: Optional[list[float]]) -> Optional[str]:
     """Render an embedding as a pgvector literal, e.g. ``[0.1,0.2]``."""
     return None if v is None else "[" + ",".join(repr(float(x)) for x in v) + "]"
+
+
+#: ``retrieval.result_code`` of a row's id, in SQL.
+_ID_CODE = "left(encode(sha256(convert_to(id::text, 'UTF8')), 'hex'), 12)"
 
 
 def _memory(r: dict) -> MemoryRecord:
@@ -1906,6 +1910,26 @@ class PostgresStore(_PgBase):
                         SELECT id FROM memories WHERE scope = %s AND tsv @@ {tsq} LIMIT %s)""",
                 (delta, scope, query_text, limit))
             return cur.rowcount
+
+    async def adjust_feedback_by_codes(self, scope: str, codes: Collection[str], delta: float, *,
+                                       session_id: str,
+                                       shown: Iterable[Mapping[str, Any]]) -> FeedbackOutcome:
+        """Move the feedback of the memories that were SHOWN, by their code: see the port. The code is
+        computed by the database over the rows of this scope, so there is nothing to migrate."""
+        _require_scope(scope)
+        step = retrieval.feedback_step(delta)
+        targets, refused = retrieval.feedback_targets(codes, shown, scope=scope,
+                                                      session_id=session_id)
+        if not targets:
+            return FeedbackOutcome(refused=refused)
+        async with self._conn() as conn:
+            cur = await conn.execute(
+                f"""UPDATE memories SET feedback_score =
+                        GREATEST(-10, LEAST(10, COALESCE(feedback_score,0) + %s))
+                    WHERE scope = %s AND {_ID_CODE} = ANY(%s) RETURNING id""",
+                (step, scope, sorted(targets)))
+            moved = {retrieval.result_code(r["id"]) for r in await cur.fetchall()}
+        return FeedbackOutcome(adjusted=len(moved), missing=len(targets - moved), refused=refused)
 
     async def memory_count(self, scope: str) -> int:
         _require_scope(scope)

@@ -25,6 +25,10 @@ the apostrophe is kept. Not everybody reads it: a lookup of a PERSON also reads 
 and an id is never cut into pieces, so :func:`resolve` applies it only to the kinds in
 :data:`PUNCTUATION_SPLIT_KINDS`.
 
+**All of it at once, for a caller with one question** — :func:`search_name`: who is this, out of
+these entries? It answers «sure», «ask» or «none» by the caller's :class:`Policy`, whose default is
+the strictest, and a look-alike can only ever be an :class:`Option` to ask about.
+
 **Which of these names did a text write** — :func:`names_written_in`, :func:`written_span`,
 :func:`single_written` and :func:`said_spelling`.
 
@@ -38,11 +42,16 @@ from __future__ import annotations
 
 import difflib
 import enum
+import itertools
 import re
-from dataclasses import dataclass
-from typing import Any, Callable, Iterable, Optional, TypeVar, Union
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import (
+    Any, Callable, Iterable, Literal, NoReturn, Optional, TypeVar, Union, final, get_args)
 
 from cogno_engram.textfold import fold
+from cogno_engram.write_loss import scope_digest
 
 __all__ = [
     "Kind", "PUNCTUATION_SPLIT_KINDS", "Candidate", "Resolved", "Ambiguous", "NOT_FOUND",
@@ -51,6 +60,10 @@ __all__ = [
     "names_written_in", "written_span", "single_written", "said_spelling",
     "CLOSE_NAME_MIN", "PREFILTER_BIGRAM_MIN", "bigram_jaccard", "token_ratio", "maybe_close",
     "close_matches", "word_diff", "MAX_NAME_WORDS", "MAX_WORD_CHARS",
+    "search_name", "Entry", "Policy", "NameSearch", "Chosen", "Option",
+    "Outcome", "Reading", "SureTier", "NearTier", "SURE_TIERS", "NEAR_TIERS",
+    "one_letter_apart", "same_sound", "sound_key",
+    "MIN_NEAR_LETTERS", "LOWEST_CUT", "MAX_SAID_WORDS", "MAX_NEAR_WORK",
 ]
 
 _T = TypeVar("_T")
@@ -474,3 +487,1049 @@ def said_spelling(said: Any, name: Any) -> str:
             close.append(" ".join(span))
     uniq = list(dict.fromkeys(close))
     return uniq[0] if len(uniq) == 1 else original
+
+
+# ── ONE entry point: a typed name against the entries it may be ──────────────────────────────
+
+Outcome = Literal["sure", "ask", "none"]
+#: What a rung that reads WHOLE words may do with the one entry it finds.
+Reading = Literal["no", "ask", "sure"]
+#: Why an entry matched, when every word compared was the same word. Only these may be CHOSEN.
+SureTier = Literal["id", "words", "part", "contained", "written"]
+#: Why an entry matched, when it only LOOKS like the name typed. These are only ever OFFERED.
+NearTier = Literal["one_letter", "same_sound", "close"]
+
+SURE_TIERS: "frozenset[str]" = frozenset(get_args(SureTier))
+NEAR_TIERS: "frozenset[str]" = frozenset(get_args(NearTier))
+
+#: The letters a word needs before one wrong letter, or the same sound, is worth asking about. One
+#: letter of three is another name («Ana»/«Ane», «Eli»/«Ely»), and there are too many of those.
+MIN_NEAR_LETTERS = 4
+#: The lowest cut a :class:`Policy` takes. Under it a third of the letters may be wrong.
+LOWEST_CUT = 0.70
+#: How close EACH word typed must be to a word of the label, whatever the cut on their average is. Equal
+#: words hide the one that differs: «Rice Cake with Nuts» and «Rice Cake without Nuts» average 0.93.
+MIN_NEAR_WORD = 0.75
+#: The words of the asker's own message :func:`search_name` reads. A longer one is not read AT ALL:
+#: half a message could show one name of the two it wrote.
+MAX_SAID_WORDS = 2_000
+#: The work proximity may do in one lookup, in characters compared (a pair of words costs their
+#: lengths added for the cheap bound and multiplied for the ratio). A directory of some twenty
+#: thousand ordinary names fits. Past it the lookup stops comparing and its record says ``capped``;
+#: a match by whole words reads every entry whatever its length.
+MAX_NEAR_WORK = 4_000_000
+
+#: Words that join the words of a name and name nobody alone: «da» is a part of «Jonas da Dorvelo»
+#: and is not Jonas.
+_PARTICLES = frozenset("a o as os e y da das de do dos del la las los the of and".split())
+
+#: The kinds whose entries are people, or are named after one.
+_KINDS_OF_PEOPLE = frozenset({Kind.PERSON, Kind.PROFESSIONAL, Kind.CLIENT})
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One thing a name may be, as the caller lists it, which is also the one that comes back: list what the
+    asker may see (:func:`search_name`). ``id`` is compared by EQUALITY only, never in part and never by
+    proximity. ``names`` is every name it is registered under, the one to show
+    first. ``quals`` are registered facts people type beside a name to tell two apart (a class, a
+    channel): a word typed that is one of them is set aside for THIS entry."""
+
+    id: str = field(repr=False)
+    names: "tuple[str, ...]" = field(repr=False)
+    quals: "frozenset[str]" = field(default=frozenset(), repr=False)
+
+    def __post_init__(self) -> None:
+        if isinstance(self.names, str) or isinstance(self.quals, str):
+            raise TypeError("Entry.names and Entry.quals are collections of strings, not one string")
+
+
+@dataclass(frozen=True)
+class Policy:
+    """What one caller's lookup may do. The default is the STRICTEST: the id or the whole name, and
+    nothing is offered. Everything else is asked for by name, and a value outside the table is a
+    ``ValueError``: a switch is armed by the literal ``True`` alone.
+
+    * ``part``: the words typed are SOME of a registered name's («Dalmo» for «Dalmo Fidral»).
+      ``"sure"`` CHOOSES WITHOUT ASKING the one entry that has them, but only for two words or more and with no number of
+      the name left out: ONE word, or a number alone, is a question for every policy. It is unsafe where
+      a stranger may share those words with somebody who is not listed.
+    * ``contained``: a registered name of two words or more is inside a LONGER one typed. ``"sure"``
+      CHOOSES WITHOUT ASKING too, and is unsafe for the same reason: the extra surname may be another person's.
+    * ``written``: nothing matched, and the asker's own message (``said``) wrote ONE registered name
+      where the query, which came through a translation, has another. A message also names people it is
+      not for, so for entries that are ``people``, or of a ``kind`` that is, ``"sure"`` does not build: show
+      the registered name and ask. For any other it is unsafe where a message names a thing it is not about.
+    * ``cut``: offer what is as close as this (:func:`token_ratio`; ``CLOSE_NAME_MIN`` is the
+      measured one). ``one_letter`` / ``same_sound``: offer them for a name typed as ONE word
+      (:func:`one_letter_apart`, :func:`same_sound`). There is no value that ACTS on any of the
+      three.
+    * ``people``: the entries are PEOPLE. Two steps are about people's names and need it said, so that no
+      other label (a group, a document, a product) is ever read by them: ``same_sound`` above, and
+      ``titles``, words dropped from the FRONT of both names, whole words only («Dra. Serena»). Two titles
+      that differ are a question.
+    * ``kind_words``: the words people type to say WHAT they are naming («group», «class»). They are
+      dropped from both ends of what was typed («the group Sales», «Sales group»), unless a label has
+      every word typed: «Study Group» keeps its own.
+    * ``siblings``: when nothing was found, say which entries have the same words and OTHER numbers
+      («Class 2» and «Class 3» for «Class 4»). They come apart (:attr:`NameSearch.siblings`), never as
+      options: none of them is what was typed.
+    * ``max_options``: how many are offered. Two is the least, so that a list of one is never a tie
+      cut short.
+    * ``door``, ``kind``: constants of the caller for the record: a lower-case identifier and a
+      :class:`Kind`. ``record_ids`` puts a digest of each id there (see :func:`search_name`)."""
+
+    part: Reading = "no"
+    contained: Reading = "no"
+    written: Reading = "no"
+    cut: Optional[float] = None
+    one_letter: bool = False
+    people: bool = False
+    same_sound: bool = False
+    titles: "frozenset[str]" = frozenset()
+    kind_words: "frozenset[str]" = frozenset()
+    siblings: bool = False
+    max_options: int = 5
+    door: str = ""
+    kind: "Kind | str | None" = None
+    record_ids: bool = False
+
+    def __post_init__(self) -> None:
+        for name in ("part", "contained", "written"):
+            if getattr(self, name) not in get_args(Reading):
+                raise ValueError(f"Policy.{name} is not one of {get_args(Reading)}")
+        for name in ("one_letter", "people", "same_sound", "siblings", "record_ids"):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"Policy.{name} is not a bool")
+        if self.cut is not None and not (isinstance(self.cut, float) and LOWEST_CUT <= self.cut <= 1.0):
+            raise ValueError(f"Policy.cut is not None or a float from {LOWEST_CUT} to 1.0")
+        if not isinstance(self.max_options, int) or self.max_options < 2:
+            raise ValueError("Policy.max_options is not an int of 2 or more")
+        if not (isinstance(self.door, str) and re.fullmatch(r"(?:[a-z][a-z_]{0,31})?", self.door)):
+            raise ValueError("Policy.door is not a lower-case identifier")
+        for name in ("titles", "kind_words"):
+            given = getattr(self, name)
+            if isinstance(given, str):
+                raise ValueError(f"Policy.{name} is a collection of words, not one string")
+            words = [_name_words(text) for text in given]
+            if any(len(w) != 1 for w in words):
+                raise ValueError(f"Policy.{name} holds something that is not one word")
+            object.__setattr__(self, name, frozenset(w[0] for w in words))
+        if (self.titles or self.same_sound) and not self.people:
+            raise ValueError("Policy.titles and Policy.same_sound are for entries that are people")
+        if self.kind is not None:
+            object.__setattr__(self, "kind", Kind(self.kind))
+        if self.written == "sure" and (self.people or self.kind in _KINDS_OF_PEOPLE):
+            raise ValueError("Policy.written is never «sure» for entries that are people")
+
+
+@final
+@dataclass(frozen=True, init=False)
+class Chosen:
+    """The ONE entry that was named: what a caller may act on. Its ``tier`` is one of :data:`SURE_TIERS`.
+
+    Only :func:`search_name` makes one. The constructor, ``dataclasses.replace`` and a subclass raise a
+    ``TypeError`` whatever the ``tier`` written, because a tier written by hand is how a look-alike
+    would come to be acted on. Code that needs one (a test double) searches a list of one entry."""
+
+    id: str = field(repr=False)
+    label: str = field(repr=False)
+    score: float
+    tier: SureTier
+
+    def __init__(self, *_args: NoReturn, **_fields: NoReturn) -> None:
+        raise TypeError("a Chosen comes from search_name alone: offer a look-alike as an Option")
+
+    def __init_subclass__(cls, **_kwargs: Any) -> None:
+        raise TypeError("Chosen has no subclasses")
+
+
+@dataclass(frozen=True)
+class Option:
+    """One entry to ASK about, under its registered ``label``. ``score`` says how alike the letters
+    are and ``tier`` why it is here. The score is NOT a probability: 0.86 does not mean right 86
+    times in 100."""
+
+    id: str = field(repr=False)
+    label: str = field(repr=False)
+    score: float
+    tier: "Union[SureTier, NearTier]"
+
+
+@dataclass(frozen=True)
+class Sibling:
+    """An entry with the same words as what was typed and OTHER numbers or lone letters. It is for the
+    sentence that says nothing was found, and it is not an :class:`Option`: it answers to nothing."""
+
+    id: str = field(repr=False)
+    label: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class NameSearch:
+    """What :func:`search_name` found.
+
+    * ``"sure"``: ``chosen`` is the one entry, and there is nothing to ask;
+    * ``"ask"``: ``chosen`` is ``None`` and ``options`` holds who it may be, the most alike first. ONE
+      option is still a question;
+    * ``"none"``: nothing. Say so; do not list the directory. ``siblings`` holds the entries that differ
+      by a number, for a policy that asks for them: «there is no Class 4; there are Class 2 and Class 3».
+
+    The three cannot be mixed: a value that says otherwise does not build."""
+
+    outcome: Outcome
+    chosen: Optional[Chosen]
+    options: "tuple[Option, ...]"
+    record: "dict[str, Any]" = field(default_factory=dict, compare=False)
+    siblings: "tuple[Sibling, ...]" = ()
+
+    def __post_init__(self) -> None:
+        if self.outcome not in get_args(Outcome):
+            raise ValueError(f"NameSearch.outcome is not one of {get_args(Outcome)}")
+        if (self.outcome == "sure") != isinstance(self.chosen, Chosen) or \
+                (self.outcome != "sure" and self.chosen is not None) or \
+                (self.outcome == "ask") != bool(self.options) or \
+                (self.outcome != "none" and self.siblings):
+            raise ValueError("NameSearch: «sure» has a Chosen, «ask» has options, «none» has neither, "
+                             "and only «none» has siblings")
+
+
+# What is written and not seen: the zero-width and directional marks, the soft hyphen, the variation
+# selectors. A name pasted from a page or a phone brings them.
+_INVISIBLE = re.compile(
+    "[\u00ad\u034f\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u20dd-\u20e4"
+    "\ufe00-\ufe0f\ufeff\U000e0000-\U000e0fff]")
+#: The marks that make an ordinal of the number before them, «1ª», «1.º», «IIº», and the degree sign people
+#: type for one. Read as the letters they look like, «1ª» would be «1A», which is another thing. After a
+#: lone «C», «D» or «M» they are an abbreviation instead: «Cª», «Dª», «Mª».
+_ORDINAL = re.compile("((?<=\\d)|(?<![^\\W_])(?:[ivxl]|[ivxlcdm]{2,}))[\\s.]*[ªº°ᵃᵒ]", re.IGNORECASE)
+#: The same mark written in letters: «1a turma», «2.o andar», «3rd floor», «1ra clase», «2do grado». One letter
+#: after a number is also how a code is written, «Turma 1A», so it is read both ways (:class:`_Text`).
+_LETTER_ORDINAL = re.compile(
+    r"(?<![^\W_])(?<!\d[.,])(\d+)[.\-]?([ao]s?|st|nd|rd|th|eme|e?re|er|[rdtvn][ao]|(?:(?<=7)|(?<=\b10))m[ao])"
+    r"(?![^\W_])", re.IGNORECASE)
+_APART_ORDINAL = re.compile(r"^(\W*\d+)\s+([ao])(?=\s+[^\W\d_]{2})", re.IGNORECASE)    # «1 a turma»
+# What frames a name in a message, beside the punctuation `name_tokens` cuts at.
+_FRAME = re.compile("[?!:;\"«»“”‘…*~`<>|{}¡¿\\[\\]]")
+_LATIN = "a-z\u00df-\u00f6\u00f8-\u024f\u0259\u02b0-\u02ff\u1e00-\u1eff"
+_LATIN_WORD = re.compile(f"[{_LATIN}]+")
+#: A letter of a script that is not Latin, in folded text.
+_OTHER_SCRIPT = re.compile(f"(?![{_LATIN}])[^\\W\\d_]")
+
+
+def _is_accent(ch: str) -> bool:
+    """Whether a combining mark is an ACCENT, which people leave out, and not part of the letter. The
+    classes 7 to 9 and 84 to 199 spell the letter in their scripts: the voicing of a kana (は/ば), a
+    virama, a Thai vowel. Dropping one of those reads another name."""
+    c = unicodedata.combining(ch)
+    return c != 0 and not (7 <= c <= 9 or 84 <= c <= 199)
+
+
+#: A letter and the mark that makes it ANOTHER letter of its alphabet, typed on purpose: «ñ», «й».
+_OWN_LETTERS = frozenset({("n", "\u0303"), ("\u0438", "\u0306")})
+
+
+_Accents = dict[str, "Counter[frozenset[tuple[int, str]]]"]
+
+
+def _accents(text: str) -> _Accents:
+    """The runs of letters of ``text``, folded, and the ways each was written, counted: which accent is on
+    which letter."""
+    out: _Accents = {}
+    for run in unicodedata.normalize("NFKD", _INVISIBLE.sub("", text.casefold())).split():
+        letters, marks = "", set()
+        for ch in run + " ":
+            if _is_accent(ch):
+                marks.add((len(letters), ch))
+            elif ch.isalpha():
+                letters += ch
+            else:
+                if letters:
+                    out.setdefault(letters, Counter())[frozenset(marks)] += 1
+                letters, marks = "", set()
+    return out
+
+
+def _accents_apart(typed: _Accents, label: str) -> bool:
+    """Whether a word typed WITH accents (:func:`_accents`) has others in ``label``: «Vovó» for «Vovô». An
+    accent that one of the two left out says nothing, «Vovo» or «Liçao», but for a letter of its own: «Cuña»
+    is not «Cuna». Of a word that is there twice, what both wrote alike is set aside first."""
+    def clash(word: str, mine: "frozenset[tuple[int, str]]", theirs: "frozenset[tuple[int, str]]") -> bool:
+        return not (mine <= theirs or theirs <= mine) or any(
+            (word[at - 1:at], mark) in _OWN_LETTERS for at, mark in mine - theirs)
+    return any(clash(word, mine, theirs) for word, others in _accents(label).items() if word in typed
+               for mine in typed[word] - others for theirs in others - typed[word])
+
+
+# Where a number meets a letter inside a word: «300ml» is «300 ml», and «3B» is not «B3».
+_NUMBER_EDGE = re.compile(r"(?<=[^\W\d_])(?=\d)|(?<=\d)(?=[^\W\d_])")
+_DECIMAL_COMMA = re.compile(r"(?<=\d),(?=\d)")               # «1,5 L» is «1.5 L»
+_NOT_ALNUM = re.compile(r"[\W_]+")
+#: What is typed for something else: the plus of a keyboard of emoji, the sharp of a score, and two marks
+#: that are no part of any name.
+_LOOKS_LIKE = str.maketrans({"➕": "+", "♯": "#", "™": " ", "℠": " "})
+#: A sign that belongs to the word before it, with a space between them or not: «Premium +», «C #».
+_SIGN = re.compile("[+#%$€£]+")
+#: A minus belongs to the number it touches: «Piso -1» is below «Piso 1». After a word or a space it is the
+#: dash that separates, «Piso-1» and «Piso - 1», and only another reading says minus. «2026-03» has none.
+_DASH = "[\\-\u2010-\u2015\u2212]"
+_MINUS = re.compile(f"(?<![^\\W_])(?<!{_DASH}){_DASH}(?=\\d)")
+_LOOSE_MINUS = re.compile(f"(?<!\\d){_DASH}\\s*(?=\\d)")
+_ZEROS = re.compile(r"(\u2212?)0+(\d+)")
+_PERCENT = re.compile(r"(?<=\d)\s+(?=%)")                   # «50 % off» is «50% off»
+#: A word that is a NUMBER: it holds a digit, or it is a roman numeral up to XXXIX or a size (XS, XXL).
+_NUMBER = re.compile(r".*\d.*|(?=[ivx])x{0,3}(?:ix|iv|v?i{0,3})|x{1,4}[sl]", re.DOTALL)
+
+#: A roman numeral of any size. Past XXXIX it may as well be a word («Mix», «Liv»), so it is no
+#: :data:`_NUMBER` by itself, and only tells two names apart when both have one (:func:`_numerals`).
+_ROMAN = re.compile("(?=..)m{0,4}(?:cm|cd|d?c{0,4})(?:xc|xl|l?x{0,4})(?:ix|iv|v?i{0,4})")
+#: The numbers people spell out, one row for each, folded: DATA in Portuguese, Spanish and English, which
+#: other languages are read without. The first word of a row stands for its number. «dos» is not here,
+#: because it joins the words of a name.
+_SPELLED_ROWS = """
+um uma un uno one primeiro primero primer first; dois duas two segundo second;
+tres three terceiro tercero third; quatro cuatro four quarto cuarto fourth; cinco five quinto fifth;
+seis six sexto sixth;
+sete siete seven setimo septimo seventh; oito ocho eight oitavo octavo eighth; nove nueve nine nono ninth;
+dez diez ten decimo tenth; onze once eleven eleventh; doze doce twelve twelfth;
+treze trece thirteen thirteenth;
+quatorze catorze catorce fourteen fourteenth; quinze quince fifteen fifteenth;
+dezesseis dezasseis dieciseis sixteen sixteenth; dezessete dezassete diecisiete seventeen seventeenth;
+dezoito dieciocho eighteen eighteenth; dezenove dezanove diecinueve nineteen nineteenth;
+vinte veinte twenty vigesimo twentieth; veintiuno; veintidos; veintitres; veinticuatro; veinticinco;
+veintiseis; veintisiete; veintiocho; veintinueve; trinta treinta thirty trigesimo thirtieth;
+quarenta cuarenta forty quadragesimo cuadragesimo fortieth; cinquenta cincuenta fifty quinquagesimo fiftieth;
+sessenta sesenta sixty sexagesimo sixtieth; setenta seventy septuagesimo setuagesimo seventieth;
+oitenta ochenta eighty octogesimo eightieth; noventa ninety nonagesimo ninetieth;
+cem cento cien ciento hundred centesimo hundredth; duzentos doscientos; trezentos trescientos;
+quatrocentos cuatrocientos; quinhentos quinientos; seiscentos seiscientos; setecentos setecientos;
+oitocentos ochocientos; novecentos novecientos; mil thousand milesimo thousandth;
+milhao milhoes millon millones million"""
+
+
+def _number_words() -> "dict[str, str]":
+    """Each spelling, with its plural and its feminine, and the word that stands for its number."""
+    out: "dict[str, str]" = {}
+    for row in (row.split() for row in _SPELLED_ROWS.split(";")):
+        for word in row:
+            stem = word.removesuffix("s").removesuffix("o")
+            feminine = (stem + "a", stem + "as") if word.endswith(("o", "os")) else ()
+            out.update(dict.fromkeys((word, word + "s", *feminine), row[0]))
+    return out
+
+
+_SPELLED = _number_words()
+
+
+def _is_numeral(word: str) -> bool:
+    """Whether a word is a number written in LETTERS."""
+    return word in _SPELLED or bool(_ROMAN.fullmatch(word))
+
+
+def _visible(text: Any) -> str:
+    """Text as :func:`search_name` reads it: compatibility letters, no accent, nothing invisible, and an
+    ordinal as its number."""
+    plain = text if isinstance(text, str) else ""
+    if plain.isascii():
+        return plain
+    plain = _ORDINAL.sub(r"\1", _INVISIBLE.sub("", plain)).translate(_LOOKS_LIKE)
+    plain = unicodedata.normalize("NFKD", plain)
+    return _INVISIBLE.sub("", "".join(ch for ch in plain if not _is_accent(ch)))
+
+
+def _name_words(text: Any) -> "list[str]":
+    """The words of a label for :func:`search_name`: :func:`name_tokens` for text a person TYPED. On
+    ordinary names the two are the same words. Here what is invisible is dropped first, ``’`` is
+    ``'``, an emoji and what frames a name in a message («*Serena*?») separate, a number and the
+    letters glued to it are two words, «01» is «1», «1ª» is «1», a word with no letter and no digit is
+    no word, and a mark that spells a letter stays (:func:`_is_accent`). A sign that belongs to a word
+    stays too: «C++» is not «C», and «C ++» is «C++»."""
+    return _Text(text).readings[0]
+
+
+class _Text:
+    """What somebody wrote, as words. ``readings`` holds the way it is read first and then the OTHER ways
+    it may be read: «Premium + 2026» is «Premium» and «2026», or it is «Premium+» and «2026». What is found
+    only by another reading is a question. ``signs`` are the signs the first reading dropped.
+
+    «1a» is the NUMBER of what comes after it («1a turma») and a CODE at the end («turma 1a»), and the other
+    way round it is only another reading. In the middle of what somebody typed, in capitals at its start or
+    alone it may be either, and it is not ``certain``; nor is a text of more than :data:`MAX_SAID_WORDS`
+    words that has another reading, which is read once. A capital at the end is a code («Turma 1A»), and so is
+    any capital in a ``label``."""
+
+    __slots__ = ("readings", "signs", "certain")
+
+    def __init__(self, text: Any, label: bool = False) -> None:
+        plain = _visible(text)
+        if not plain.isascii():
+            plain = plain.replace("’", "'").replace("ʼ", "'")
+            plain = "".join(" " if unicodedata.category(ch) in ("So", "Sk") else ch for ch in plain)
+        plain = _PERCENT.sub("", plain)
+        texts, self.certain = _ordinals(plain, label)
+        words, self.signs = _split(texts[0])
+        self.readings = [words]
+        signs, minus = (False, True) if _SIGN.search(plain) else (False,), \
+            (False, True) if _LOOSE_MINUS.search(plain) else (False,)
+        others = [*itertools.product(signs, minus, texts)][1:]
+        if others and len(words) > MAX_SAID_WORDS:          # too long to be read twice: nobody is sure
+            self.certain, others = False, []
+        for ways in others:
+            words = _split(ways[2], *ways[:2])[0]
+            if words not in self.readings:
+                self.readings.append(words)
+
+
+def _ordinals(plain: str, label: bool) -> "tuple[list[str], bool]":
+    """A visible text with each «1a» as its number, as the code it is written as, or both, the way it is read
+    first at the front; and whether that one is certain."""
+    if not label:
+        plain = _APART_ORDINAL.sub(r"\1\2", plain)
+    marks = list(_LETTER_ORDINAL.finditer(plain))
+    if not marks:
+        return [plain], True
+    capital = any(m.group(2) in ("A", "O") for m in marks) and (label or plain != plain.upper())
+    last = not _split(plain[marks[-1].end():])[0]
+    if capital and (label or last):
+        return [plain], True
+    first = not last and not _split(plain[:marks[0].start()])[0]
+    number = _LETTER_ORDINAL.sub(r"\1 ", plain)
+    if first and not capital:
+        return [number, plain], True
+    return [plain, number], last
+
+
+def _split(plain: str, glued: bool = False, minus: bool = False) -> "tuple[list[str], frozenset[str]]":
+    """The words of a visible text, and the signs between two of them that are read as no part of either:
+    «Mask + Comb». A sign after the last word belongs to it, and so do two together («C ++ course»). With
+    ``glued``, every sign belongs to the word before it; with ``minus``, a dash before a number is a minus."""
+    plain = _FRAME.sub(" ", plain.casefold())
+    out: "list[str]" = []
+    for run in plain.split() if "@" in plain else [plain]:
+        if "@" in run:                                      # an address is one word, its neighbours not
+            out.append(run)
+        else:
+            run = (_LOOSE_MINUS if minus else _MINUS).sub(" \u2212", run)
+            run = _NUMBER_EDGE.sub(" ", _DECIMAL_COMMA.sub(".", run))
+            out += _NAME_SEPARATORS.split(run)
+    words: "list[str]" = []
+    loose: "list[str]" = []                                 # the signs after the last of `words`
+    dropped: "set[str]" = set()
+    for w in (w.strip("'") for w in out):
+        if _SIGN.fullmatch(w):
+            loose.append(w)
+        elif any(map(str.isalnum, w)):
+            sign, loose = "".join(loose), []
+            if glued and words and w[0] == "#":
+                sign += "#"
+            w = w.lstrip("#")
+            if words and sign and (glued or len(sign) > 1):
+                words[-1] += sign
+            elif words and sign:
+                dropped.add(sign)
+            elif not words:
+                w = sign.lstrip("#") + w                    # «+ Yard» is «+Yard», and «# promo» is «promo»
+            words.append(_ZEROS.sub(r"\1\2", w) if _ZEROS.fullmatch(w) else w)
+    if words:
+        words[-1] += "".join(loose)
+    return words, frozenset(dropped)
+
+
+def _text(text: Any) -> str:
+    """A whole label as one text: how a label with no word in it («🚀», «!!!») is compared, and which of
+    two labels of the same words is shown first."""
+    return " ".join(_visible(text).casefold().split())
+
+
+def _emoji(text: Any) -> "frozenset[str]":
+    plain = _visible(text)
+    return frozenset() if plain.isascii() else frozenset(
+        ch for ch in plain if unicodedata.category(ch) == "So")
+
+
+def _marks(words: "list[str]", letters: int) -> "tuple[str, ...]":
+    """The words that TELL two labels apart, in order: a number, in digits or in letters, and a word of at
+    most ``letters`` letters. «Class 2» and «Class 3», «Team A» and «Team B» are two things, however
+    alike the rest is. «de» and its like join words and tell nothing; alone, «a» may be the name of a
+    team."""
+    return tuple(w for w in words if _NUMBER.fullmatch(w) or _is_numeral(w)
+                 or len(_NOT_ALNUM.sub("", w)) <= letters and (len(w) == 1 or w not in _PARTICLES))
+
+
+def _in_order(some: "tuple[str, ...]", every: "tuple[str, ...]") -> bool:
+    """Whether ``some`` appears in ``every`` in the same order: 03/04 is not a part of 04/03/2026."""
+    rest = iter(every)
+    return all(mark in rest for mark in some)
+
+
+def one_letter_apart(a: str, b: str) -> bool:
+    """Whether ONE slip of the keyboard turns a folded word into the other: a letter changed, added
+    or missing, or two neighbours swapped. Equal words are not one letter apart. One pass."""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    i = 0
+    while i < min(len(a), len(b)) and a[i] == b[i]:
+        i += 1
+    if len(a) == len(b):
+        return a[i + 1:] == b[i + 1:] or (a[i:i + 2] == b[i:i + 2][::-1] and a[i + 2:] == b[i + 2:])
+    short, long = sorted((a, b), key=len)
+    return short[i:] == long[i + 1:]
+
+
+# Spellings of one sound in Portuguese names, most of them shared by Spanish and English ones. The
+# key is DATA of that language: it reads a folded word of the letters a to z and nothing else.
+_SPELLINGS = {"ph": "f", "th": "t", "sh": "x", "ch": "x", "qu": "k", "ck": "k", "w": "v", "y": "i",
+              "z": "s", "h": "", "q": "k"}
+_SPELLING = re.compile("ph|th|sh|ch|qu|ck|c(?=[eiy])|g(?=[eiy])|[cwyzhq]")
+_TWICE = re.compile(r"(.)\1+")
+
+
+def _spelled(match: "re.Match[str]") -> str:
+    letters = match.group()
+    if letters in _SPELLINGS:
+        return _SPELLINGS[letters]
+    soft = match.string[match.end():match.end() + 1] in ("e", "i", "y")
+    return ("s" if soft else "k") if letters == "c" else "j"
+
+
+def sound_key(word: str) -> str:
+    """How a folded word SOUNDS, for comparing two spellings of one name: ``ph`` is ``f``, ``th``
+    is ``t``, ``ch`` and ``sh`` are ``x``, ``qu``, ``ck`` and a hard ``c`` are ``k``, a soft ``c``
+    and ``z`` are ``s``, a soft ``g`` is ``j``, ``w`` is ``v``, ``y`` is ``i``, ``h`` is silent, a
+    doubled letter counts once and a final ``m`` is ``n``.
+
+    ``""`` for a word it does not understand: any character outside a to z, so no rule of sound is
+    invented for another script."""
+    if not re.fullmatch("[a-z]+", word):
+        return ""
+    key = _TWICE.sub(r"\1", _SPELLING.sub(_spelled, word))
+    return key[:-1] + "n" if key.endswith("m") else key
+
+
+def same_sound(a: str, b: str) -> bool:
+    """Whether two folded words are spellings of one sound (:func:`sound_key`). It is a reason to
+    ASK: «Hana» and «Anna» sound the same and are two people."""
+    key = sound_key(a)
+    return bool(key) and key == sound_key(b)
+
+
+class _Name:
+    """One label as words: ``whole``, and ``bare`` without the titles at its front. ``order`` holds
+    the marks (:func:`_marks`) whose ORDER is part of the name: numbers and lone letters. ``shown``:
+    it is the name its entry is shown under. ``again``: how many times a word that it repeats is there.
+    ``others``: the same label by its other readings (:class:`_Text`)."""
+
+    __slots__ = ("whole", "bare", "core", "order", "emoji", "shown", "signs", "titles", "again",
+                 "others", "text")
+
+    def __init__(self, words: "list[str]", titles: "frozenset[str]", text: Any = "", shown: bool = False,
+                 signs: "frozenset[str]" = frozenset(), others: "Iterable[list[str]]" = ()) -> None:
+        self.text, self.emoji, self.shown, self.signs = text, _emoji(text), shown, signs
+        self.others = [_Name(other, titles, text) for other in others]
+        self.whole = frozenset(words)
+        self.bare = _untitled(words, titles) or words      # a name made of titles is still a name
+        self.titles = frozenset(words[:len(words) - len(self.bare)])
+        self.core = frozenset(self.bare)
+        self.again = {} if len(self.core) == len(self.bare) else {
+            w: n for w, n in Counter(self.bare).items() if n > 1 and not _joins(w)}
+        self.order = _marks(self.bare, 1)
+
+    def sizes(self) -> "tuple[int, int]":
+        """How many words, and how many without «de» and its like, which a translation drops."""
+        return len(self.bare), sum(len(w) == 1 or w not in _PARTICLES for w in self.bare)
+
+    def letters(self) -> "list[str]":
+        """The words as proximity compares them: the first ones, cut short, and no sign counted."""
+        return [(w if _OTHER_SCRIPT.search(w) else _NOT_ALNUM.sub("", w))[:MAX_WORD_CHARS]
+                for w in self.bare[:MAX_NAME_WORDS]]
+
+    def is_another(self, theirs: "tuple[str, ...]", letters: int) -> bool:
+        """Whether what was asked is a DIFFERENT thing than this one, however alike. ``theirs`` are its
+        marks, and one is a number this name has not, or each side has a short word (of at most
+        ``letters``) the other has not. So are two numbers in letters that are not the same one: «Sixty» for
+        «Sixty Six», «LVII» for «LVIII»; «first» and «one» are the same. More marks than this name has words
+        is another thing too."""
+        if not theirs or len(theirs) > len(self.bare):
+            return bool(theirs)
+        mine, asked = (Counter(_SPELLED.get(w, w) for w in marks)
+                       for marks in (_marks(self.bare, letters), theirs))
+        extra = asked - mine
+        if any(_NUMBER.fullmatch(w) for w in extra) or (extra and mine - asked):
+            return True
+        numbers = [{w: n for w, n in marks.items() if _is_numeral(w)} for marks in (mine, asked)]
+        return all(numbers) and numbers[0] != numbers[1]
+
+
+class _Listed:
+    """One entry of a lookup, with every name it was listed under: as one text, and as words."""
+
+    __slots__ = ("id", "label", "names", "texts", "quals")
+
+    def __init__(self, id_: str, label: str) -> None:
+        self.id, self.label = id_, label
+        self.names: "list[_Name]" = []
+        self.texts: "set[str]" = set()
+        self.quals: "set[str]" = set()
+
+
+@dataclass(frozen=True)
+class _Hit:
+    score: float
+    tier: "Union[SureTier, NearTier]"
+    entry: _Listed
+    firm: bool = True                                       # False: found, and never enough to act
+
+
+def _choose(hit: _Hit) -> Chosen:
+    """The one place where a :class:`Chosen` is made. It reads the hit again: a look-alike, one that was
+    found and is not enough to act on, or an entry with no id to act on raises."""
+    if hit.tier not in SURE_TIERS or not hit.firm or not hit.entry.id:
+        raise ValueError("this entry is not chosen: offer it as an Option")
+    one = object.__new__(Chosen)
+    for name, value in (("id", hit.entry.id), ("label", hit.entry.label), ("score", hit.score),
+                        ("tier", hit.tier)):
+        object.__setattr__(one, name, value)
+    return one
+
+
+def _untitled(words: "list[str]", titles: "frozenset[str]") -> "list[str]":
+    at = 0
+    while at < len(words) and words[at] in titles:
+        at += 1
+    return words[at:]
+
+
+def _listed(entries: Any, titles: "frozenset[str]") -> "list[_Listed]":
+    """The entries, read once. An id listed twice is ONE entry with both names; an entry with no id
+    stays apart from every other. What cannot be read raises and is named by its position: skipping
+    it could turn two candidates into one."""
+    out: "list[_Listed]" = []
+    by_id: "dict[str, _Listed]" = {}
+    for at, item in enumerate(entries or ()):
+        names: "tuple[Any, ...]"
+        quals: "Iterable[Any]" = ()
+        if isinstance(item, Entry):
+            id_, names, quals = item.id, tuple(item.names), item.quals
+        elif isinstance(item, Candidate):
+            id_, names = item.stable_id, (item.label,)
+        elif isinstance(item, (tuple, list)) and len(item) == 2:
+            id_, names = item[0], (item[1],)
+        else:
+            raise TypeError(f"entries[{at}] is not an Entry, a Candidate or an (id, name) pair")
+        id_ = "" if id_ is None else id_
+        names = tuple(n for n in names if n is not None)
+        if not all(isinstance(text, str) for text in (id_, *names, *quals)):
+            raise TypeError(f"entries[{at}] has an id, a name or a qualifier that is not a string")
+        entry = by_id.get(id_) if id_ else None
+        if entry is None:
+            entry = _Listed(id_, names[0] if names else "")
+            out.append(entry)
+            if id_:
+                by_id[id_] = entry
+        for name in names:
+            read = _Text(name, label=True)
+            if _text(name):
+                entry.texts.add(_text(name))
+            if read.readings[0]:
+                entry.names.append(_Name(read.readings[0], titles, name, name == entry.label, read.signs,
+                                         read.readings[1:]))
+        entry.quals.update(w for q in quals for w in _name_words(q))
+    return out
+
+
+def _beside(hits: "list[_Hit]", more: "list[_Hit]") -> "list[_Hit]":
+    """The hits of ``more`` about entries that are not in ``hits``, each entry once."""
+    found = {id(hit.entry) for hit in hits}
+    return list({id(hit.entry): hit for hit in more if id(hit.entry) not in found}.values())
+
+
+def _joins(word: str) -> bool:
+    return len(word) > 1 and word in _PARTICLES             # «class A» keeps its A
+
+
+def _readings(words: "list[str]", kinds: "frozenset[str]", used: "frozenset[str]"
+              ) -> "list[list[str]]":
+    """What was typed, and then the same without the words at its ends that say the KIND of thing, one
+    at a time: «the group of Sales» is «group of Sales» and then «Sales».
+
+    A number or a lone letter alone is no reading when some label uses that kind word (``used``): «class
+    4» is then a class or nothing."""
+    first = next((i for i, w in enumerate(words) if w not in _PARTICLES), 0)
+    if words and words[first] not in kinds:                 # «a group …» loses its article, «A Night» none
+        first = next((i for i, w in enumerate(words) if not _joins(w)), 0) if words[-1] in kinds else 0
+    rest = words = words[first:]
+    out = [words]
+    while rest and (rest[0] in kinds or rest[-1] in kinds) and len(out) < MAX_NAME_WORDS:
+        rest = rest[1:] if rest[0] in kinds else rest[:-1]
+        while rest and _joins(rest[0]):
+            rest = rest[1:]
+        while rest and _joins(rest[-1]):
+            rest = rest[:-1]
+        only_marks = all(_NUMBER.fullmatch(w) or w in _SPELLED or len(w) < 3 for w in rest)
+        if only_marks and (not rest or used & (frozenset(words) - frozenset(rest))):
+            break
+        out.append(rest)
+    return out
+
+
+class _Nearness:
+    """How close each entry's letters are to the words typed, with the work counted."""
+
+    def __init__(self, asked: _Name) -> None:
+        self.wanted = asked.letters()
+        self.one = self.wanted[0] if len(asked.bare) == 1 else ""
+        self.sound = sound_key(self.one)
+        self.work = 0
+        self._letters = [None if _OTHER_SCRIPT.search(w) else list(Counter(w).items())
+                         for w in self.wanted]
+
+    def words_of(self, name: _Name) -> "list[str]":
+        """The words of ``name`` to compare with. One word against «da» or «de» would compare a name
+        with what joins two others."""
+        return [w for w in name.letters() if w not in _PARTICLES] if self.one else name.letters()
+
+    def bound(self, label: "list[str]") -> float:
+        """The most :meth:`score` can be, from the letters the words share in ANY order: an alignment
+        never matches more of them, so what this rules out needs no alignment."""
+        total = 0.0
+        for w, letters in zip(self.wanted, self._letters):
+            best = 0.0
+            for cand in label:
+                both = len(w) + len(cand)
+                self.work += both
+                if w == cand:
+                    best = 1.0
+                elif letters is not None and 2.0 * min(len(w), len(cand)) / both > best:
+                    shared = 0
+                    for ch, n in letters:
+                        shared += min(n, cand.count(ch))
+                    best = max(best, 2.0 * shared / both)
+            total += best
+        return total / len(self.wanted)
+
+    def score(self, label: "list[str]") -> "tuple[float, float]":
+        """:func:`token_ratio`, except that a word with a letter of a script that is not Latin
+        matches the same word or nothing: one letter of an Arabic or a Chinese name is much of it.
+        And the ratio of the word typed that is LEAST like any of the label, joining words aside."""
+        latin = [c for c in label if not _OTHER_SCRIPT.search(c)]
+        total, least = 0.0, 1.0
+        for w, letters in zip(self.wanted, self._letters):
+            if letters is not None:
+                self.work += sum(len(w) * len(c) for c in latin)
+                ratio = token_ratio([w], latin)
+            else:
+                ratio = float(w in label)
+            total += ratio
+            if w not in _PARTICLES:
+                least = min(least, ratio)
+        return total / len(self.wanted), least
+
+    def spelling(self, label: "list[str]", policy: Policy) -> "Optional[NearTier]":
+        """The rule about ONE word typed that a word of ``label`` answers to. The word itself is
+        ``close``: a caller that offers its slips and never acts on a part offers it too."""
+        def fits(word: str) -> bool:
+            # a word cut at the limit was longer: what follows may be another word
+            return MIN_NEAR_LETTERS <= len(word) < MAX_WORD_CHARS and bool(_LATIN_WORD.fullmatch(word))
+        if self.one and self.one in label:
+            return "close"
+        if not self.one or not fits(self.one):
+            return None
+        words = [w for w in label if fits(w)]
+        if policy.one_letter and any(one_letter_apart(self.one, w) for w in words):
+            return "one_letter"
+        if policy.same_sound and self.sound and any(sound_key(w) == self.sound for w in words):
+            return "same_sound"
+        return None
+
+
+@dataclass(frozen=True)
+class _Near:
+    """The entries offered by proximity, and the two best scores among ALL that were compared:
+    ``None`` where there was none to compare."""
+
+    hits: "tuple[_Hit, ...]" = ()
+    top: Optional[float] = None
+    second: Optional[float] = None
+    capped: bool = False
+
+
+def _near(asked: _Name, pool: "list[_Listed]", policy: Policy) -> _Near:
+    if policy.cut is None and not policy.one_letter and not policy.same_sound:
+        return _Near()
+    near = _Nearness(asked)
+    marks = _marks(asked.bare, 2)
+    hits: "list[_Hit]" = []
+    best: "list[float]" = []                                # the two best scores, the best first
+    for entry in pool:
+        here: "Optional[float]" = None
+        offered: "Optional[_Hit]" = None
+        for name in entry.names:
+            if near.work > MAX_NEAR_WORK:
+                return _Near(tuple(hits), *_two(best), capped=True)
+            label = near.words_of(name)
+            if not label:
+                continue
+            here = here or 0.0
+            other = name.is_another(marks, 2)
+            spelled = None if other else near.spelling(label, policy)
+            bound = near.bound(label)
+            if spelled is None and bound < (policy.cut or 1.0) and len(best) == 2 and bound <= best[1]:
+                continue                                    # neither offered nor among the best two
+            score, least = near.score(label)
+            here = max(here, score)
+            tier: "Optional[NearTier]" = spelled
+            if (tier is None and not other and policy.cut is not None and score >= policy.cut
+                    and (near.one or least >= MIN_NEAR_WORD)):
+                tier = "close"
+            if tier is not None and (offered is None or score > offered.score):
+                offered = _Hit(score, tier, entry)
+        if here is not None:
+            best = sorted((*best, here), reverse=True)[:2]
+        if offered is not None:
+            hits.append(offered)
+    return _Near(tuple(hits), *_two(best))
+
+
+def _siblings(asked: _Name, pool: "list[_Listed]") -> "list[_Listed]":
+    """The entries with the words of what was asked and other marks: «Class 2» for «Class 4»."""
+    marks = frozenset(_marks(asked.bare, 2))
+    words = asked.core - marks - _PARTICLES
+    if not marks or not words:
+        return []
+    return [e for e in pool
+            if any(n.core - frozenset(_marks(n.bare, 2)) - _PARTICLES == words for n in e.names)]
+
+
+def _two(scores: "list[float]") -> "tuple[Optional[float], Optional[float]]":
+    return (scores[0] if scores else None, scores[1] if len(scores) > 1 else None)
+
+
+def _runs(words: "list[str]", lengths: "Iterable[int]") -> "set[tuple[str, ...]]":
+    return {tuple(words[i:i + n]) for n in lengths for i in range(len(words) - n + 1)}
+
+
+def _written(asked: _Name, text: Any, said: "list[list[str]]", pool: "list[_Listed]"
+             ) -> "tuple[list[_Listed], bool]":
+    """The entries whose name ``text`` wrote where the query has other words, and whether it wrote
+    that ONE name and no other, by any of its readings (``said``, :class:`_Text`) and with no other accents.
+
+    A name can also be CITED: «tell her that Dalmo Fidral is late». So the name written has as many
+    words as the query (:meth:`_Name.sizes`) and no other number, and every word of the query that
+    the asker typed is a word of it: a query they typed themselves is what they meant, however
+    unknown. As in :func:`names_written_in`, a name inside a longer one that was also written loses."""
+    names = {tuple(n.bare) for e in pool for n in e.names if len(n.bare) <= MAX_NAME_WORDS}
+    lengths = {len(n) for n in names}
+    found = {run for words in said for run in names & _runs(words, lengths)}
+    found -= {run for n in found for run in _runs(list(n), range(1, len(n)))}
+    typed = (asked.core & frozenset(w for words in said for w in words)) - _PARTICLES
+    wrote = [e for e in pool if any(tuple(n.bare) in found for n in e.names)]
+
+    def fits(name: _Name) -> bool:
+        # two languages share the numbers and the lone letters of a name, not its short words
+        return (tuple(name.bare) in found and typed <= name.core and not name.is_another(asked.order, 1)
+                and any(a == b for a, b in zip(name.sizes(), asked.sizes())))
+    accents = _accents(text) if wrote else {}
+    return [e for e in wrote if any(map(fits, e.names))], len(wrote) == 1 and any(
+        fits(n) and not _accents_apart(accents, n.text) for n in wrote[0].names)
+
+
+def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
+                policy: Policy = Policy()) -> NameSearch:
+    """Which of ``entries`` a typed name is: THE one entry point, whatever is looked for. A person, a
+    group, a document, a product, a course, a tag: nothing here assumes a person's name, and the two
+    steps that are about one run only for a policy that says ``people``.
+
+    ``entries`` are :class:`Entry`, :class:`Candidate` or plain ``(id, name)`` pairs. ``said`` is the
+    asker's own message, for a ``query`` that came through a translation. ``policy`` is the caller's
+    (:class:`Policy`), usually bound once with ``functools.partial``; without one only the id or the
+    whole name counts and nothing is offered.
+
+    The first rung that finds anything decides. Two entries on one rung are always a question, and so is an
+    entry found by its id, or by a name other than the one it is shown under, when the words typed are in
+    the name of another: the code «lia» of one person is not chosen in silence over somebody called Lia.
+
+    1. the query IS an id; 2. the same words in any order, without titles and registered qualifiers;
+    3. a part of one name; 4. one name inside what was typed; 5. the name the asker wrote; 6. the
+    look-alikes, which are ONLY offered: no :class:`Chosen` is made from one.
+
+    A number or a lone letter that differs is another thing on every rung: «Class 2» is never taken
+    for «Class 3», nor offered in its place. What contradicts a name whose words were typed (another accent,
+    title or emoji, a word that one side repeats), and what only another reading of the text finds («1a» as
+    the number 1 and as the code 1A), is a question on every rung too, whatever the policy.
+
+    It compares what it is GIVEN and nothing else. It knows no company, no scope and no permission, so the
+    caller MUST list only the entries the asker may see, and MUST cut the list BEFORE the call. Cutting
+    the answer is too late: an option or a sibling is shown, and a choice that became a question already
+    says that somebody else is there. What comes back is always an entry of the list, by the ``id`` and
+    the registered label it was given with, never by its position and never by a name the caller did not
+    pass. An ``id`` that a person sees MUST be an opaque code: no position, no name, nothing about whom
+    it is.
+
+    ``record`` is the lookup in numbers and closed labels, for a trace: no query, name, message or
+    id, whatever they were. With ``policy.record_ids`` each entry also carries twelve characters of
+    a digest of its id, which is a PSEUDONYM and not a secret: whoever can guess the id can compute
+    it. ``top`` and ``second`` are the two best scores compared, offered or not, so a «none» can be
+    read; ``None`` is «not measured». Nothing here logs."""
+    if not isinstance(policy, Policy):
+        raise TypeError("policy is not a Policy")
+    pool = _listed(entries, policy.titles)
+    typed = query.strip() if isinstance(query, str) else ""
+    read = _Text(typed)
+    words = read.readings[0]
+    asked = _Name(words, policy.titles, typed, signs=read.signs, others=read.readings[1:])
+    near = _Near()
+
+    def answer(hits: "Iterable[_Hit]" = (), take: Reading = "ask", capped: bool = False) -> NameSearch:
+        """The answer of one rung. This is the only place that chooses (:func:`_choose`)."""
+        ranked = sorted(hits, key=lambda hit: -hit.score)    # stable: a tie keeps the order given
+        chosen: Optional[Chosen] = None
+        if take == "sure" and len(ranked) == 1 and ranked[0].firm and ranked[0].entry.id:
+            chosen = _choose(ranked[0])
+        options = () if chosen else tuple(Option(h.entry.id, h.entry.label, h.score, h.tier)
+                                          for h in ranked[:policy.max_options])
+        outcome: Outcome = "sure" if chosen else "ask" if options else "none"
+        others = _siblings(asked, pool) if policy.siblings and outcome == "none" else []
+        top, second = ((near.top, near.second) if near.top is not None
+                       else _two([h.score for h in ranked]))
+        kind = policy.kind.value if isinstance(policy.kind, Kind) else None
+
+        def line(match: "Union[Chosen, Option]") -> "dict[str, Any]":
+            out: "dict[str, Any]" = {"score": round(match.score, 3), "tier": match.tier}
+            return {"id": scope_digest(match.id), **out} if policy.record_ids else out
+
+        return NameSearch(outcome, chosen, options, {
+            "door": policy.door or None, "kind": kind,
+            "from": None if not ranked else "said" if ranked[0].tier == "written" else "argument",
+            "words": len(words), "pool": len(pool), "outcome": outcome,
+            "tier": ranked[0].tier if ranked else None, "found": len(ranked), "shown": len(options),
+            "top": None if top is None else round(top, 3),
+            "second": None if second is None else round(second, 3), "cut": policy.cut,
+            "options": [line(o) for o in options], "chosen": line(chosen) if chosen else None,
+            "siblings": len(others), "capped": capped or near.capped},
+            tuple(Sibling(e.id, e.label) for e in others[:policy.max_options]))
+
+    def agrees(a: _Name, name: _Name) -> bool:
+        """Whether nothing that was typed CONTRADICTS ``name``, whose words it has. One that does was found
+        and is only asked about: another emoji than the label's («Launch 🎉» for «Launch 🚀»), a sign
+        between two words that the label has not («Premium + 2026» for «Premium 2026»), another title («Dra.
+        Serena» for «Prof. Serena»), a word that one of the two repeats («Lia Vuel Vuel» for «Lia Vuel»), and
+        other accents («Vovó» for «Vovô»)."""
+        return ((not asked.emoji or not name.emoji or asked.emoji == name.emoji)
+                and asked.signs <= name.signs
+                and (a.titles <= name.titles or name.titles <= a.titles)
+                and all(a.again.get(w) == name.again.get(w) for w in a.again.keys() | name.again.keys()
+                        if w in a.core and w in name.core)
+                and (typed.isascii() or not _accents_apart(_accents(typed), name.text)))
+
+    def same(tier: SureTier, fits: "Callable[[_Name, _Name, _Listed], bool]",
+             enough: "Callable[[_Name, _Name, _Listed], bool]" = lambda _a, _n, _e: True,
+             score: "Callable[[_Name, _Name], float]" = lambda _a, _n: 1.0) -> "list[_Hit]":
+        """The entries of a rung of WHOLE words. ``fits`` and ``enough`` read what was asked, one name and its
+        entry. One is not firm when what was typed is not ``enough`` for any of its names, when it does not
+        agree (:func:`agrees`), or when only another reading of either side fits (:class:`_Text`): the name
+        typed letter by letter is the name, however it is read."""
+        hits: "list[_Hit]" = []
+        for entry in pool:
+            fit = [(a, n, a is asked and n is name) for name in entry.names for n in (name, *name.others)
+                   for a in (asked, *asked.others) if fits(a, n, entry)]
+            if fit:
+                whole = text in entry.texts
+                hits.append(_Hit(max(score(a, n) for a, n, _ in fit), tier, entry,
+                                 any((whole or first and read.certain) and enough(a, n, entry) and agrees(a, n)
+                                     for a, n, first in fit)))
+        return hits
+
+    def without_quals(a: _Name, name: _Name, entry: _Listed) -> "frozenset[str]":
+        """What was typed, without the qualifiers of this entry that are no word of its name. Nothing
+        when it has more words than the name and the qualifiers together."""
+        if len(a.bare) > len(name.bare) + len(entry.quals):
+            return frozenset()
+        return a.core - (entry.quals - name.core)
+
+    def is_name(a: _Name, name: _Name, entry: _Listed) -> bool:
+        """Whether every word is the same, a title in front of either aside. Two entries that are, say
+        «Serena Dorvelo» and «Dra. Serena Dorvelo», are two whoever typed one of them may mean, even
+        when one was typed letter by letter."""
+        if name.whole == a.whole and name.order == a.order:
+            return True
+        rest = without_quals(a, name, entry)
+        return rest == name.core and tuple(m for m in a.order if m in rest) == name.order
+
+    def is_part(a: _Name, name: _Name, entry: _Listed) -> bool:
+        rest = without_quals(a, name, entry)                # all of them for «Report 10» and «Report 10/10»
+        return (rest <= name.core and bool(rest - _PARTICLES)
+                and _in_order(tuple(m for m in a.order if m in rest), name.order))
+
+    def is_enough(a: _Name, name: _Name, entry: _Listed) -> bool:
+        """Whether a part of ``name`` may be ACTED on: two words of it at least, that are not all numbers or
+        short, and no number and no lone letter left out. «Dalmo» may be another Dalmo, «2» whatever has
+        a 2, and «Class 1» is not «Class 1A»."""
+        rest = without_quals(a, name, entry)
+        said = [w for w in rest if not _joins(w)]
+        return (1 < len(said) > len(_marks(said, 2))
+                and len(name.order) == sum(mark in rest for mark in a.order))
+
+    def is_inside(a: _Name, name: _Name, _entry: _Listed) -> bool:
+        return name.core < a.core and len(name.core - _PARTICLES) >= 2 and _in_order(name.order, a.order)
+
+    def is_shown(hit: _Hit) -> bool:
+        """Whether an entry was found by the name it is shown under, and may be acted on."""
+        return hit.firm and any(n.shown and is_name(asked, n, hit.entry) for n in hit.entry.names)
+
+    code = [_Hit(1.0, "id", e) for e in pool if typed and e.id == typed]
+    text = _text(typed)
+    if typed and not words:                                 # with no word in it, the text is the name
+        return answer(code + _beside(code, [_Hit(1.0, "words", e) for e in pool if text in e.texts]), "sure")
+    used = frozenset(k for k in policy.kind_words if any(k in n.whole for e in pool for n in e.names))
+    readings = _readings(words, policy.kind_words, used)
+    # what was typed exactly as a name is registered has no other reading
+    others = [] if any(n.text.strip() == typed for e in pool for n in e.names) else [
+        _readings(other, policy.kind_words, used) for other in read.readings[1:]]
+    longer: "list[_Hit]" = []                               # the labels that have every word of `kept`
+    kept: Optional[_Name] = None
+    for at, left in enumerate(readings):
+        asked = _Name(left, policy.titles, typed, signs=read.signs, others=[o[at] for o in others if at < len(o)])
+        hits = same("words", is_name)
+        if hits:
+            hits.sort(key=lambda hit: (text not in hit.entry.texts, not hit.firm))    # the one typed as it is, first
+            hits = code + _beside(code, hits)
+            if len(hits) == 1 and not is_shown(hits[0]):
+                longer += same("part", is_part)
+            # «study group» is the group Study, unless a «Study Group of Finance» is there too
+            longer = _beside(hits, longer)
+            return answer(hits + (longer if policy.part != "no" else []), "ask" if longer else "sure")
+        if len(readings) > 1 and not longer:
+            every = frozenset(w for w in left if not _joins(w))
+            longer = same("part", lambda _a, n, _e: every <= n.whole)
+            kept = asked if longer else None
+    if code:                                                # and what is read is the shortest reading
+        longer = _beside(code, same("part", is_part))
+        return answer(code + (longer if policy.part != "no" else []), "ask" if longer else "sure")
+    asked = kept or asked
+    core = asked.core
+    if any(core <= idle for idle in (policy.titles, policy.kind_words, _PARTICLES)):
+        return answer()                                     # «Dr.», «group» and «de» name nobody alone
+    if policy.part != "no":
+        hits = same("part", is_part, is_enough)
+        if hits:
+            return answer(hits, policy.part)
+    if policy.contained != "no" and len(asked.bare) <= MAX_NAME_WORDS:
+        # a number or a lone letter more is «Class 3 B» for «Class 3»: enough to ask
+        hits = same("contained", is_inside, lambda a, n, _e: len(n.order) == len(a.order),
+                    lambda a, n: len(n.core) / len(a.core))
+        if hits:
+            return answer(hits, policy.contained)
+
+    said_words = _Text(said).readings if policy.written != "no" else [[]]
+    too_long = len(said_words[0]) > MAX_SAID_WORDS
+    wrote, alone = ([], False) if too_long else _written(asked, said, said_words, pool)
+    near = _near(asked, pool, policy)
+    if wrote:
+        # The query may also be a slip for somebody ELSE's name: then neither is what was meant
+        # for certain, and both are asked about.
+        named = set(map(id, wrote))
+        also = [h for h in near.hits if id(h.entry) not in named]
+        sure = alone and not also and not near.capped
+        return answer([*(_Hit(1.0, "written", e) for e in wrote), *also],
+                      policy.written if sure else "ask")
+    return answer(near.hits, capped=too_long)

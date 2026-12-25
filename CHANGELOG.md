@@ -1,5 +1,54 @@
 # Changelog
 
+## Unreleased — one answer to «what was named», and a look-alike is only a question
+
+Additions to `names`; every function that was there answers what it did. No prompt, schema or log line
+changes. The rule is in `docs/NAMES.md`.
+
+### Added
+
+- **`names.search_name(query, entries, said="", policy=Policy())`**: one entry point for every lookup by
+  name, of a person, a group, a document, a product or anything else that has one. It answers `"sure"`
+  with the entry (`chosen`), `"ask"` with what it may be (`options`), or `"none"`. `entries` are
+  `(id, name)` pairs, `Candidate`s or `Entry` (several names, and qualifiers that tell two apart). Two
+  entries on one rung are always a question.
+- **`names.Policy`**: what a caller's lookup may do with a part of a name, a longer name, the name the
+  asker's own message wrote, and the names that only look alike. The default is the strictest: the id or
+  the whole name, and nothing offered. One word of a name, or a number alone, is a question for every
+  policy, and so is the name of a PERSON that the message wrote: `written="sure"` does not build for
+  people. A value outside the table is a `ValueError`.
+- **Two rules for a name typed as one word**, `one_letter_apart` and `same_sound` (with `sound_key`):
+  «Serina» for «Serena», «Raphael» for «Rafael». With `cut` they are look-alikes, and a look-alike is only
+  ever offered: `Chosen`, the type of what a caller may act on, is made by `search_name` alone. They need
+  four letters, because one letter of three is another name, and they read Latin letters only. `same_sound`
+  and the titles dropped from the front of a name are about people: they need `Policy(people=True)`.
+- **Two labels a mark apart are two things**: a number or a word of one or two letters that differs («Class 2»
+  and «Class 3», «Team A» and «Team B», «300 ml» and «500 ml») is never offered as a look-alike. An emoji
+  and a separator are no letters of the score, and a label made only of them matches itself alone. «01» is
+  «1», and so is «1ª»; a roman numeral and a number spelled out in Portuguese, Spanish or English are
+  numbers. `Policy(siblings=True)` brings the neighbours of a number that does not exist in `siblings`,
+  apart from the options.
+- **What contradicts a name is a question**, and never a choice: another accent on the same word («Vovó» for
+  «Vovô»; one that somebody left out still matches), another title («Dra. Serena» for «Prof. Serena»), a word that
+  only one side repeats («Lia Vuel Vuel» for «Lia Vuel»), and another emoji.
+- **A text that may be read in two ways is searched by both**, and what only the second one finds is a question:
+  «1a turma» is the number 1 or the code «1A», «premium + 2026» is «Premium» or «Premium+», «piso - 1» is 1 or
+  -1. «premium +» is «Premium+», and «Piso -1» is another number than «Piso 1».
+- **A look-alike is like the name word by word** (`MIN_NEAR_WORD`), and not only on average: «Rice Cake without
+  Nuts» is not offered for «Rice Cake with Nuts».
+- **Two entries of the same words are always a question** («Sales - North» and «Sales/North», «Serena Dorvelo»
+  and «Dra. Serena Dorvelo»), the one typed as it is registered first. An entry found by its id or by a
+  second name is one too, when the words typed are in the name of another.
+- **`Policy(kind_words={"group"})`** drops the word that says what is named from both ends of what was typed
+  («the group Sales»), unless it is part of a label («Study Group»).
+- **Who may see a name is a contract** (`docs/NAMES.md`): the caller must cut the list by what the asker may
+  see BEFORE the call, and what comes back is always an entry of that list, by its id and registered label.
+- **A record of each lookup** (`NameSearch.record`), for the caller's trace: the outcome, the rung, counts
+  and scores, with no query, name, message or id. `Policy(record_ids=True)` adds a short digest of the id.
+- **`cogno_engram.testing.name_cases`**: a corpus of typed names and labels with their answers, written by
+  hand, and `failures(door, policy)`, which says where a door answers something else than its policy allows,
+  or shows another name than the registered one.
+
 ## Unreleased — a search returns its scores, and a like reaches what was shown
 
 No existing function changes what it returns or in which order, but for `rerank` given a base score that

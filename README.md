@@ -369,6 +369,25 @@ keyword it has to SAY. Use it rather than a private copy — a copy that drifts 
 no red anywhere. It is NOT a key fold: the graph's node identity is `folding.fold_label`, which
 must agree with Postgres `unaccent` and deliberately differs.
 
+## Reading a graph
+
+### One line per name — `cogno_engram.relations_grouping`
+
+A walk returns one row per edge, so one name arrives many times. `group_edges(rows)` makes them one
+line per relation, name, type and direction:
+
+```python
+from cogno_engram.relations_grouping import group_edges
+
+for group in group_edges(rows):              # mappings or objects: relation, other, other_type, …
+    for line in group.others:                # line.count edges, never a number of people
+        print(group.relation, line.other, line.direction, line.count)
+```
+
+Two spellings are one name by `label_key`: the key the store itself is unique on
+(`folding.fold_label`), plus whitespace. The relation is compared exactly, and the spelling shown is
+one the graph holds. It is a read: nothing is merged or renamed.
+
 ## EngramBench
 
 A self-contained quality harness (no DB, no model — deterministic) over the in-memory adapter, scoring the substrate's three jobs:

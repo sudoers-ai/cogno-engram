@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — the mechanics around a store: grouping, names, durability, probes and upkeep
+
+Pure modules a consumer of this library otherwise writes again, each with its own idea of the rule.
+Nothing existing changes: no prompt, no statement, no schema. Every one is imported by its module
+path (`from cogno_engram import names`).
+
+### Added
+
+- **`relations_grouping`**: `group_edges(rows)` makes the rows of a walk one line per relation,
+  name, type and direction, with a count of edges and the strongest confidence. `label_key` is the
+  key two labels are the same name under: the store's own `folding.fold_label`, plus whitespace.
+
 ## Unreleased — two indexes no query needs are gone
 
 ### Removed

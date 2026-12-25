@@ -138,4 +138,4 @@ from cogno_engram.testing.name_cases import failures
 assert failures(find_person, find_person.keywords["policy"]) == []
 ```
 
-A door may differ from another only where its policy says so. One that wraps the search passes its own callable, called as `door(typed, entries, said=...)`. A door that cannot hold a family of cases (several names, qualifiers, no message) leaves that family out by name.
+A door may differ from another only where its policy says so. One that wraps the search passes its own callable, called as `door(typed, entries, said=...)`. `failures` also reads the `label` a door shows: it is the registered name, the first of `Entry.names`, and a door that repeats what was typed fails. A door that cannot hold a family of cases (several names, qualifiers, no message) leaves that family out by name.

@@ -134,6 +134,39 @@ def _offers_somebody_else(typed, entries, said=""):
     return _answer(found.outcome, found.chosen, [SimpleNamespace(id="p9")] * len(found.options))
 
 
+def _with_labels(label_of):
+    def door(typed, entries, said=""):
+        found = search_name(typed, entries, said, LABEL_POLICY)
+
+        def dressed(one):
+            return SimpleNamespace(id=one.id, label=label_of(one, typed))
+        return SimpleNamespace(outcome=found.outcome, chosen=found.chosen and dressed(found.chosen),
+                               options=[dressed(o) for o in found.options],
+                               siblings=[dressed(s) for s in found.siblings])
+    return door
+
+
+def test_the_corpus_catches_a_door_that_shows_another_name_than_the_registered_one():
+    assert failures(_with_labels(lambda one, typed: one.label), LABEL_POLICY) == []
+    for label_of in (lambda one, typed: typed, lambda one, typed: one.id, lambda one, typed: "",
+                     lambda one, typed: one.label.casefold()):
+        wrong = failures(_with_labels(label_of), LABEL_POLICY)
+        assert len(wrong) > 90 and all(line.endswith("shows a name that is not the registered one")
+                                       for line in wrong)
+        # each of the three places a name is shown in is read
+        for outcome in ("sure", "ask", "none"):
+            assert [c for c in ALL_CASES if f"{c.name}: shows a name that is not the registered one" in wrong
+                    and c.expected(LABEL_POLICY)[0] == outcome], outcome
+    no_label = _with_labels(lambda one, typed: one.label)
+
+    def blind(typed, entries, said=""):
+        found = no_label(typed, entries, said)
+        for one in [*found.options, *([found.chosen] if found.chosen else [])]:
+            del one.label
+        return found
+    assert failures(blind, LABEL_POLICY)
+
+
 @pytest.mark.parametrize("door, says", [
     (_picks_the_closest, "answered sure, expected ask"),
     (_lists_everybody, "answered ask, expected none"),

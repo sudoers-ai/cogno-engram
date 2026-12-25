@@ -37,7 +37,8 @@ changes. The rule is in `docs/NAMES.md`.
 - **A record of each lookup** (`NameSearch.record`), for the caller's trace: the outcome, the rung, counts
   and scores, with no query, name, message or id. `Policy(record_ids=True)` adds a short digest of the id.
 - **`cogno_engram.testing.name_cases`**: a corpus of typed names and labels with their answers, written by
-  hand, and `failures(door, policy)`, which says where a door answers something else than its policy allows.
+  hand, and `failures(door, policy)`, which says where a door answers something else than its policy allows,
+  or shows another name than the registered one.
 
 ## Unreleased — a search returns its scores, and a like reaches what was shown
 

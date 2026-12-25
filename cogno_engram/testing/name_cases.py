@@ -13,7 +13,8 @@ it with its own policy, and may differ from another door only where the policy s
     assert failures(partial(search_name, policy=policy), policy) == []
 
 A door that wraps the search in something of its own passes that callable instead: it is called as
-``door(typed, entries, said=...)`` and read by attribute (``outcome``, ``chosen``, ``options``).
+``door(typed, entries, said=...)`` and read by attribute (``outcome``, ``chosen``, ``options``, and the
+``id`` and ``label`` of each). The ``label`` is what the door SHOWS, and it is the registered name.
 
 **The answers are written by hand**, rung by rung, and :meth:`NameCase.expected` only picks the first
 rung the policy has on. They are not taken from the function under test. Every name is invented."""
@@ -531,7 +532,9 @@ ALL_CASES = NAME_CASES + LABEL_CASES
 def failures(door: "Callable[..., Any]", policy: Policy = CASE_POLICY,
              cases: "Iterable[NameCase]" = ALL_CASES) -> "list[str]":
     """What ``door`` answers against the corpus under ``policy``: one line per case that differs, and
-    ``[]`` when none does. A door that cannot hold what a family needs (``aliases``, ``qualifiers``,
+    ``[]`` when none does. The entry is right and its ``label`` too: a door shows the name an entry is
+    registered under, the first of :attr:`Entry.names`. One that repeats what was typed asks somebody to
+    confirm a name that nobody has. A door that cannot hold what a family needs (``aliases``, ``qualifiers``,
     ``ids``, ``no id``, ``written``) passes the cases without it, and says why there."""
     wrong: "list[str]" = []
     for case in cases:
@@ -542,6 +545,11 @@ def failures(door: "Callable[..., Any]", policy: Policy = CASE_POLICY,
         found = door(case.typed, case.entries, said=case.said)
         chosen = getattr(found.chosen, "id", None)
         options = [o.id for o in found.options]
+        registered: "dict[str, str]" = {}
+        for entry in case.entries:
+            registered.setdefault(entry.id, next(iter(entry.names), ""))
+        others = tuple(getattr(found, "siblings", ()))
+        shown = [*([found.chosen] if found.chosen else []), *found.options, *others]
         if found.outcome != outcome:
             wrong.append(f"{case.name}: answered {found.outcome}, expected {outcome}")
         elif chosen != (next(iter(ids)) if outcome == "sure" else None):
@@ -551,8 +559,9 @@ def failures(door: "Callable[..., Any]", policy: Policy = CASE_POLICY,
             wrong.append(f"{case.name}: offered {len(options)} of {len(ids)}, or the wrong ones")
         elif outcome != "ask" and options:
             wrong.append(f"{case.name}: offered somebody with nothing to ask")
-        elif outcome == "none" and policy.siblings:
-            others = [e.id for e in getattr(found, "siblings", ())]
-            if others != list(case.siblings[:policy.max_options]):
-                wrong.append(f"{case.name}: {len(others)} siblings of {len(case.siblings)}, or the wrong ones")
+        elif outcome == "none" and policy.siblings and \
+                [e.id for e in others] != list(case.siblings[:policy.max_options]):
+            wrong.append(f"{case.name}: {len(others)} siblings of {len(case.siblings)}, or the wrong ones")
+        elif any(getattr(one, "label", None) != registered.get(one.id) for one in shown):
+            wrong.append(f"{case.name}: shows a name that is not the registered one")
     return wrong

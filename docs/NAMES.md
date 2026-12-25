@@ -7,7 +7,7 @@ from functools import partial
 from cogno_engram.names import CLOSE_NAME_MIN, Policy, search_name
 
 find_person = partial(search_name, policy=Policy(
-    part="sure", contained="ask", cut=CLOSE_NAME_MIN, one_letter=True,
+    part="ask", contained="ask", cut=CLOSE_NAME_MIN, one_letter=True,
     people=True, same_sound=True, titles={"dr", "dra", "prof"},
     door="message_recipient", kind="person"))
 find_group = partial(search_name, policy=Policy(
@@ -57,7 +57,7 @@ The first rung that finds anything decides, and two entries on the same rung are
 
 **The default is the strictest**: the id or the whole name, and nothing offered. Three values act on less than a whole name, and each has a case it gets wrong:
 
-- `part="sure"` takes the one person called «Serena». If the asker means another Serena who is not in the list, it is the wrong one.
+- `part="sure"` takes «Lia Noronte Corbane» for «Lia Corbane». If the asker means a Lia Corbane who is not in the list, it is the wrong one. ONE word of a name, a number alone («2» for «Dalmo Fidral 2»), and a part that leaves out a number or a lone letter are asked about whatever the policy says.
 - `contained="sure"` reads «Serena Lobrigo Dorvelo» as «Serena Dorvelo». They may be mother and daughter.
 - `written="sure"` takes the one registered name in the message. The query must have the same number of words (with or without «de» and its like) and no other number, and no word that the asker typed and that name lacks; if the query is also close to somebody else, both are asked about. A message can still name a person it is not for. A generic word («the teacher») is not a name: do not search for it.
 

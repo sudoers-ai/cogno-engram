@@ -545,8 +545,9 @@ class Policy:
     ``ValueError``: a switch is armed by the literal ``True`` alone.
 
     * ``part``: the words typed are SOME of a registered name's («Dalmo» for «Dalmo Fidral»).
-      ``"sure"`` takes the one entry that has them, which is unsafe where a stranger may share the
-      first name with somebody who is not listed.
+      ``"sure"`` takes the one entry that has them, but only for two words or more and with no number of
+      the name left out: ONE word, or a number alone, is a question for every policy. It is unsafe where
+      a stranger may share those words with somebody who is not listed.
     * ``contained``: a registered name of two words or more is inside a LONGER one typed. ``"sure"``
       is unsafe for the same reason: the extra surname may be another person's.
     * ``written``: nothing matched, and the asker's own message (``said``) wrote ONE registered name
@@ -932,19 +933,17 @@ def _joins(word: str) -> bool:
 
 
 def _readings(words: "list[str]", kinds: "frozenset[str]", used: "frozenset[str]"
-              ) -> "list[tuple[list[str], bool]]":
+              ) -> "list[list[str]]":
     """What was typed, and then the same without the words at its ends that say the KIND of thing, one
-    at a time: «the group of Sales» is «group of Sales» and then «Sales». Each comes with whether it is
-    enough to ACT on a part of a label.
+    at a time: «the group of Sales» is «group of Sales» and then «Sales».
 
-    A number or a lone letter alone is not: «class 2» may be short for whatever has a 2. It is no
-    reading at all when some label uses that kind word (``used``): «class 4» is then a class or
-    nothing."""
+    A number or a lone letter alone is no reading when some label uses that kind word (``used``): «class
+    4» is then a class or nothing."""
     first = next((i for i, w in enumerate(words) if w not in _PARTICLES), 0)
     if words and words[first] not in kinds:                 # «a group …» loses its article, «A Night» none
         first = next((i for i, w in enumerate(words) if not _joins(w)), 0) if words[-1] in kinds else 0
     rest = words = words[first:]
-    out = [(words, True)]
+    out = [words]
     while rest and (rest[0] in kinds or rest[-1] in kinds) and len(out) < MAX_NAME_WORDS:
         rest = rest[1:] if rest[0] in kinds else rest[:-1]
         while rest and _joins(rest[0]):
@@ -954,7 +953,7 @@ def _readings(words: "list[str]", kinds: "frozenset[str]", used: "frozenset[str]
         only_marks = len(_marks(rest, 2)) == len(rest)
         if only_marks and (not rest or used & (frozenset(words) - frozenset(rest))):
             break
-        out.append((rest, not only_marks))
+        out.append(rest)
     return out
 
 
@@ -1218,11 +1217,14 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
         return (rest <= name.core and bool(rest - _PARTICLES)
                 and _in_order(tuple(m for m in asked.order if m in rest), name.order))
 
-    def has_no_more_marks(name: _Name, entry: _Listed) -> bool:
-        """Whether a part of ``name`` leaves out words only. With a number or a lone letter more it may
-        be another thing, «Class 1A» for «Class 1», and that is asked."""
+    def is_enough(name: _Name, entry: _Listed) -> bool:
+        """Whether a part of ``name`` may be ACTED on: two words of it at least, that are not all numbers or
+        short, and no number and no lone letter left out. «Dalmo» may be another Dalmo, «2» whatever has
+        a 2, and «Class 1» is not «Class 1A»."""
         rest = without_quals(name, entry)
-        return len(name.order) == sum(mark in rest for mark in asked.order)
+        said = [w for w in rest if not _joins(w)]
+        return (1 < len(said) > len(_marks(said, 2))
+                and len(name.order) == sum(mark in rest for mark in asked.order))
 
     def is_shown(entry: _Listed) -> bool:
         return any(n.shown and is_name(n, entry) for n in entry.names)
@@ -1234,8 +1236,8 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
     used = frozenset(k for k in policy.kind_words if any(k in n.whole for e in pool for n in e.names))
     readings = _readings(words, policy.kind_words, used)
     longer: "list[_Hit]" = []                               # the labels that have every word of `kept`
-    kept: "Optional[tuple[_Name, bool]]" = None
-    for left, enough in readings:
+    kept: Optional[_Name] = None
+    for left in readings:
         asked = _Name(left, policy.titles, typed)
         hits = same("words", is_name)
         if hits:
@@ -1249,17 +1251,17 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
         if len(readings) > 1 and not longer:
             every = frozenset(w for w in left if not _joins(w))
             longer = same("part", lambda n, _e: every <= n.whole)
-            kept = (asked, enough) if longer else None
+            kept = asked if longer else None
     if code:
         asked = _Name(words, policy.titles, typed)
         longer = _beside(code, same("part", is_part))
         return answer(code + (longer if policy.part != "no" else []), "ask" if longer else "sure")
-    asked, enough = kept or (asked, enough)
+    asked = kept or asked
     core = asked.core
     if any(core <= idle for idle in (policy.titles, policy.kind_words, _PARTICLES)):
         return answer()                                     # «Dr.», «group» and «de» name nobody alone
     if policy.part != "no":
-        hits = same("part", is_part, lambda n, e: enough and has_no_more_marks(n, e))
+        hits = same("part", is_part, is_enough)
         if hits:
             return answer(hits, policy.part)
     if policy.contained != "no" and len(asked.bare) <= MAX_NAME_WORDS:

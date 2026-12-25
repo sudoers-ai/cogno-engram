@@ -355,6 +355,21 @@ def test_the_word_that_says_what_is_named_is_not_part_of_the_name(typed, labels,
         assert found.chosen is None and ids(found) == answer
 
 
+@pytest.mark.parametrize("typed, label, outcome", [
+    ("Dalmo", "Dalmo Fidral 2", "ask"), ("2", "Dalmo Fidral 2", "ask"), ("Serena", "Serena Dorvelo", "ask"),
+    ("da Serena", "Serena da Dorvelo", "ask"), ("Dra. Serena", "Serena Dorvelo", "ask"),
+    ("2 3", "Room 2 3 Yard", "ask"), ("Al Bo", "Al Bo Dorvelo", "ask"), ("a 2", "Room A 2", "ask"),
+    ("Dalmo Fidral", "Dalmo Fidral 2", "ask"), ("Finance Team", "Finance Team A", "ask"),
+    ("Minutes 03/04", "Minutes 03/04/2026", "ask"),
+    ("Dalmo 2", "Dalmo Fidral 2", "sure"), ("Team A", "Finance Team A", "sure"),
+    ("Lia Corbane", "Lia Noronte Corbane", "sure"), ("Class 3", "Class 3 SQL", "sure")])
+def test_one_word_or_a_number_alone_is_never_enough_to_act(typed, label, outcome):
+    found = search_name(typed, [("p", label), ("q", "Otília Bravudim")], policy=LOOSEST)
+    assert found.outcome == outcome and (ids(found) == ["p"] or found.chosen.id == "p")
+    beside = [Entry("p", (label,), frozenset({"morning"}))]        # what tells two apart is not a word of it
+    assert search_name(f"{typed} morning", beside, policy=LOOSEST).outcome == outcome
+
+
 def test_a_text_too_long_to_be_a_name_contains_none():
     typed = ["Serena", "Dorvelo", *["bla"] * (MAX_NAME_WORDS - 2)]
     entries = [("p", "Serena Dorvelo"), ("q", "Joana Talverne")]
@@ -364,11 +379,10 @@ def test_a_text_too_long_to_be_a_name_contains_none():
 
 def test_a_kind_word_never_makes_a_part_enough_to_act():
     acts = dataclasses.replace(KINDS, part="sure")
-    assert search_name("group Night", [("p", "Night Shift")], policy=acts).chosen.id == "p"
-    assert search_name("class 2", [("p", "Room 2")], policy=acts).outcome == "ask"
-    assert search_name("2", [("p", "Room 2")], policy=acts).chosen.id == "p"
-    assert search_name("group HR", [("p", "HR Office")], policy=acts).outcome == "ask"
-    assert search_name("group Ops", [("p", "Ops Office")], policy=acts).chosen.id == "p"
+    assert search_name("group Night Sales", [("p", "Night Sales Shift")], policy=acts).chosen.id == "p"
+    for typed, label in [("group Night", "Night Shift"), ("class 2", "Room 2"), ("group HR", "HR Office"),
+                         ("group HR IT", "HR IT Office"), ("group 2 3", "Room 2 3")]:
+        assert ids(search_name(typed, [("p", label)], policy=acts)) == ["p"], typed
     rivals = [("p", "Study"), ("q", "Study Group of Finance")]
     assert ids(search_name("group study", rivals, policy=acts)) == ["p", "q"]
     # the longer label is what keeps it from acting, and is not shown by a policy without parts
@@ -564,8 +578,10 @@ def test_whoever_is_chosen_was_typed_in_whole_words():
 def test_two_people_are_never_one(one, other):
     both = [("a", one), ("b", other)]
     for mine, typed, theirs in (("a", one, other), ("b", other, one)):
+        assert search_name(typed, both, policy=LOOSEST).chosen.id == mine
         for name in (typed, typed.split()[0]):
-            assert search_name(name, both, policy=LOOSEST).chosen.id == mine
+            first = search_name(name, both, policy=LOOSEST)
+            assert ids(first) == [mine] or first.chosen.id == mine          # a first name alone is asked
             alone = search_name(name, [("x", theirs)], policy=LOOSEST)      # and the right one is missing
             assert alone.chosen is None
 
@@ -1065,7 +1081,7 @@ def test_past_the_ceiling_a_whole_name_is_still_found_and_a_written_one_is_asked
     monkeypatch.setattr(names, "MAX_NEAR_WORK", 0)
     entries = [("p1", "Dalmo Fidral"), ("p2", "Serena Dorvelo"), ("p3", "Pintura")]
     assert search_name("serena dorvelo", entries, policy=LOOSEST).chosen.id == "p2"
-    assert search_name("dorvelo", entries, policy=LOOSEST).chosen.id == "p2"
+    assert ids(search_name("dorvelo", entries, policy=LOOSEST)) == ["p2"]
     unsure = search_name("painting", entries, "a pintura", LOOSEST)
     assert (unsure.outcome, ids(unsure), unsure.record["capped"]) == ("ask", ["p3"], True)
 

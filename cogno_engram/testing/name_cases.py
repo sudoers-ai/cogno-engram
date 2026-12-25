@@ -35,7 +35,7 @@ CASE_TITLES = frozenset({"dr", "dra", "prof", "professora"})
 #: The words of the corpus that say what kind of thing is named (:attr:`NameCase.kinded`).
 CASE_KINDS = frozenset({"group", "document"})
 
-#: A policy with every rung on: whole words act, a longer name asks, a look-alike asks.
+#: A policy with every rung on: whole words act, two of them at least, a longer name asks, a look-alike asks.
 CASE_POLICY = Policy(part="sure", contained="ask", written="sure", cut=CLOSE_NAME_MIN,
                      one_letter=True, people=True, same_sound=True, titles=CASE_TITLES)
 
@@ -61,7 +61,8 @@ class NameCase:
     before it are empty or off. ``near`` lists every entry whose letters score 0.70 or more, except
     the ones in ``apart``: alike as they are, a number, a short word or a word like none of theirs makes
     them ANOTHER thing, and no policy offers them as a look-alike. ``doubt``: what was typed differs by a
-    number, a lone letter or an emoji, or leaves one out: enough to ask and never to act. ``coded``: found
+    number, a lone letter or an emoji, or leaves one out, or is ONE word of a longer name: enough to ask and
+    never to act. ``coded``: found
     by its id, or by a name it is not shown under, with the words typed in the name of somebody else, who
     is in ``part``: always asked about, and beside ``part`` when the policy reads parts. ``siblings``: the entries
     with the same words and other numbers, for when nothing is found."""
@@ -158,7 +159,7 @@ NAME_CASES: "tuple[NameCase, ...]" = (
     NameCase("the title is registered", "titles", "Dalmo Fidral", _people("Dr. Dalmo Fidral"),
              titled=True, exact=("p1",)),
     NameCase("a title in front of a first name", "titles", "Professora Serena", _STAFF, titled=True,
-             part=("p1",), near=(_word("p1"),)),
+             part=("p1",), doubt=True, near=(_word("p1"),)),
     NameCase("a title in front of a slip", "titles", "Dr Dalno", _STAFF, titled=True,
              near=(Near("p2", 0.8, "one_letter"),)),
     NameCase("a code made of a title and a name", "titles", "dr_dalmo_fidral", _STAFF, titled=True,
@@ -195,13 +196,18 @@ NAME_CASES: "tuple[NameCase, ...]" = (
              (Entry("a1", ("Otília Bravudim", "Tila")), Entry("a2", ("Tila",))), exact=("a1", "a2")),
     NameCase("a piece of an id", "ids", "acct", (Entry("acct-4471", ("Jonas Zolvuk",)),)),
     NameCase("an id one letter off", "ids", "acct-4472", (Entry("acct-4471", ("Jonas Zolvuk",)),)),
-    # ── a part of the name ──
-    NameCase("a first name only one has", "part", "Serena", _STAFF, part=("p1",),
+    # ── a part of the name: one word of it is a question, whoever asks ──
+    NameCase("a first name only one has", "part", "Serena", _STAFF, part=("p1",), doubt=True,
              near=(_word("p1"),)),
-    NameCase("a surname only one has", "part", "fidral", _STAFF, part=("p2",), near=(_word("p2"),)),
+    NameCase("a surname only one has", "part", "fidral", _STAFF, part=("p2",), doubt=True,
+             near=(_word("p2"),)),
+    NameCase("two words of a longer name", "part", "Lia Corbane", _people("Lia Noronte Corbane", "Lia Vuel"),
+             part=("p1",), near=(Near("p1", 1.0),)),
+    NameCase("a number alone", "part", "2", _people("Dalmo Fidral 2", "Serena Dorvelo"), part=("p1",),
+             doubt=True, near=(_word("p1"),)),
     NameCase("a surname two have", "part", "Talverne", _ANE, part=("p1", "p2"),
              near=(_word("p1"), _word("p2"))),
-    NameCase("a short name beside its neighbour", "part", "Ane", _ANE, part=("p1",),
+    NameCase("a short name beside its neighbour", "part", "Ane", _ANE, part=("p1",), doubt=True,
              near=(_word("p1"), Near("p2", 0.75))),
     NameCase("a word two rooms share", "part", "obras", _ROOMS, part=("p3", "p4"),
              near=(_word("p3"), _word("p4"))),
@@ -218,7 +224,7 @@ NAME_CASES: "tuple[NameCase, ...]" = (
              exact=("t1",)),
     NameCase("two people of one name, not told apart", "qualifiers", "Rosa Zolvuk", _TWINS,
              exact=("t1", "t2")),
-    NameCase("a first name and a qualifier", "qualifiers", "Rosa, Evening", _TWINS, part=("t2",)),
+    NameCase("a first name and a qualifier", "qualifiers", "Rosa, Evening", _TWINS, part=("t2",), doubt=True),
     # ── one wrong letter in one word ──
     NameCase("a letter changed", "one letter", "Serina", _STAFF,
              near=(Near("p1", 0.833, "one_letter"),)),
@@ -242,7 +248,7 @@ NAME_CASES: "tuple[NameCase, ...]" = (
     NameCase("four people one letter away", "one letter", "Lucia",
              _people("Lucio Zolvuk", "Lucia-Ane Vuel", "Lusia Dorvelo", "Lucca Fidral", "Lucix Orvane",
                      "Lucea Bravudim", "Luzia Talverne"),
-             part=("p2",),
+             part=("p2",), doubt=True,
              near=(Near("p1", 0.8, "one_letter"), _word("p2"), Near("p3", 0.8, "one_letter same_sound"),
                    Near("p4", 0.8, "one_letter"), Near("p5", 0.8, "one_letter"),
                    Near("p6", 0.8, "one_letter"), Near("p7", 0.8, "one_letter same_sound"))),
@@ -263,7 +269,7 @@ NAME_CASES: "tuple[NameCase, ...]" = (
     NameCase("Luis is not Luisa", "neighbours", "Luis Zolvuk", _people("Luisa Zolvuk"),
              near=(Near("p1", 0.944),)),
     NameCase("each neighbour is themselves", "neighbours", "Luisa", _people("Luis Vuel", "Luisa Zolvuk"),
-             part=("p2",), near=(Near("p1", 0.889, "one_letter"), _word("p2"))),
+             part=("p2",), doubt=True, near=(Near("p1", 0.889, "one_letter"), _word("p2"))),
     NameCase("Marcos is not the plural of Marco", "neighbours", "Marcos Zolvuk", _people("Marco Zolvuk"),
              near=(Near("p1", 0.955),)),
     NameCase("Marcos is not Marcus", "neighbours", "Marcos", _people("Marcus Vuel"),
@@ -486,7 +492,7 @@ LABEL_CASES: "tuple[NameCase, ...]" = (
              near=(Near("p1", 0.8, "one_letter same_sound"),)),
     NameCase("the kind alone", "kind words", "the group", _TEAMS, kinded=True),
     NameCase("the kind and a part", "kind words", "group Night", _TEAMS, kinded=True, part=("p2",),
-             near=(_word("p2"),)),
+             doubt=True, near=(_word("p2"),)),
     NameCase("the kind and a number", "kind words", "group 4", _people("Class 4 - SQL"), kinded=True,
              part=("p1",), doubt=True, near=(_word("p1"),)),
     NameCase("a number of that kind", "kind words", "document 4", _people("Document 2", "Invoice 4"),

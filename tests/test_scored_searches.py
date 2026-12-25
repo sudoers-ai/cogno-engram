@@ -175,7 +175,9 @@ async def test_the_reranker_gets_the_score_and_gives_back_its_own():
     assert [h.rerank for h in hits] == sorted(scores, reverse=True)
     # a list with no score falls back to the place, as it did with no scores at all
     assert rerank_scores(rows, now=NOW, base_scores=[None] * 4) == rerank_scores(rows, now=NOW)
-    assert rerank_scores(rows, now=NOW, base_scores=base[:1])[1:] == rerank_scores(rows, now=NOW)[1:]
+    assert rerank_scores(rows, now=NOW, base_scores=[]) == rerank_scores(rows, now=NOW)
+    # one that is only shorter measured what it holds, and nothing of the rest
+    assert rerank_scores(rows, now=NOW, base_scores=base[:1]) == [scores[0], None, None, None]
     assert rerank_scores([]) == []
 
 
@@ -196,10 +198,28 @@ def test_what_was_not_measured_has_no_rerank_number_and_goes_last():
         base = [(0.6, 0.36, None)[n] for n in order]
         found = rerank([rows[n] for n in order], now=NOW, base_scores=base)
         assert [m.id for m in found] == ["near", "far", "unmeasured"]
-    # a list that says of one entry that it was not measured says nothing of the ones it leaves out
-    assert rerank_scores(rows, now=NOW, base_scores=[0.6, None])[1:] == [None, None]
-    # and one that is only shorter leaves the rest to their place, as before there were scores
-    assert rerank_scores(rows, now=NOW, base_scores=[0.6, 0.36])[2] == rerank_scores(rows, now=NOW)[2]
+    # an entry past the end of a shorter list was not measured either, whatever the list says
+    assert rerank_scores(rows, now=NOW, base_scores=[0.6, None]) == [scores[0], None, None]
+    assert rerank_scores(rows, now=NOW, base_scores=[0.6, 0.36]) == scores
+
+
+def test_two_scores_for_three_memories_leave_the_third_one_last():
+    rows = [MemoryRecord(SCOPE, "fact", c, id=c, created_at=NOW) for c in ("far", "near", "unmeasured")]
+    found = rerank(rows, now=NOW, base_scores=[0.1, 0.2])
+    assert [m.id for m in found] == ["near", "far", "unmeasured"]
+
+
+def test_no_entry_past_the_end_of_a_shorter_list_outranks_a_measured_one():
+    rng = random.Random(17)
+    for _ in range(2000):
+        size = rng.randint(2, 12)
+        base = [rng.uniform(-1, 1) for _ in range(rng.randint(1, size - 1))]
+        rows = [MemoryRecord(SCOPE, rng.choice(("fact", "preference", "sentiment", "x")), "c", id=str(n),
+                             created_at=rng.choice((None, NOW - timedelta(days=rng.randint(0, 40)))))
+                for n in range(size)]
+        found = [int(m.id) for m in rerank(rows, now=NOW, base_scores=base, top_k=size)]
+        assert set(found[:len(base)]) == set(range(len(base)))
+        assert found[len(base):] == list(range(len(base), size))
 
 
 def test_nothing_unmeasured_ever_outranks_what_was_measured():

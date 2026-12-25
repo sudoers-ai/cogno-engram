@@ -90,16 +90,18 @@ def rerank_scores(
     """The Pass-1 score of each of ``memories``, in the order given: what :func:`rerank` orders by.
 
     A base score that is ``None``, NaN or infinite was not measured, and beside ones that were its
-    memory answers ``None``: a place in the list is not a measurement, and it would outrank them. The
-    position heuristic stands in where there is nothing to outrank, because no entry was measured, and,
-    as it always did, past the end of a shorter list whose every entry was."""
+    memory answers ``None``: a place in the list is not a measurement, and it would outrank them. A
+    memory past the end of a shorter ``base_scores`` was not measured either. The position heuristic
+    stands in only where no entry was measured, and there is nothing to outrank."""
+    memories = list(memories)
     cfg = config or RerankConfig()
     given = [] if base_scores is None else [
         _measured(base) for base, _ in zip(base_scores, memories)]
+    given += [None] * (len(memories) - len(given))
     mixed = None in given and any(base is not None for base in given)
     out: list[Optional[float]] = []
     for idx, mem in enumerate(memories):
-        sim = given[idx] if idx < len(given) else None
+        sim = given[idx]
         if sim is None:
             if mixed:
                 out.append(None)
@@ -125,9 +127,11 @@ def rerank(
 
     ``base_scores`` (parallel to ``memories``) supplies explicit relevance; when
     absent, a position heuristic is used (1st=1.0, 2nd=0.95, …). A memory with no base
-    score among others that have one goes last, in the order it had (:func:`rerank_scores`).
+    score among others that have one goes last, in the order it had (:func:`rerank_scores`),
+    and so does one past the end of a shorter ``base_scores``.
     ``cross_encoder``, if given with ``query_text``, runs Pass 2 over the Pass-1 shortlist.
     """
+    memories = list(memories)
     if not memories:
         return []
     pass1_scores = rerank_scores(memories, now=now, config=config, base_scores=base_scores)

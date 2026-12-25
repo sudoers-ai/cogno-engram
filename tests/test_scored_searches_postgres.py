@@ -1,7 +1,7 @@
 """The scored searches and the feedback by code against a real Postgres.
 
-Gated like ``test_postgres_integration.py``: it DROPs and recreates the tables, so the database name
-must contain "test" (see ``conftest.py``).
+Gated like ``test_postgres_integration.py``: it DROPs and recreates the tables, so it runs only in the
+databases ``conftest.py`` names.
 """
 
 from __future__ import annotations

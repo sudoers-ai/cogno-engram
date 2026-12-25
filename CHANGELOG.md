@@ -3,8 +3,9 @@
 ## Unreleased — a search returns its scores, and a like reaches what was shown
 
 No existing function changes what it returns or in which order, but for `rerank` given a base score that
-is NaN or infinite, and the statements Postgres receives for them are byte for byte the ones before. No
-schema change and nothing to migrate; the embedding model and the stored vectors are not touched.
+is NaN or infinite, or fewer base scores than memories, and the statements Postgres receives for them
+are byte for byte the ones before. No schema change and nothing to migrate; the embedding model and the
+stored vectors are not touched.
 
 ### Added
 
@@ -29,8 +30,8 @@ schema change and nothing to migrate; the embedding model and the stored vectors
   whether or not anybody saw them.
 - **`rerank_scores`**: the numbers `rerank` orders by. Both take a `None` among their `base_scores`, for
   what was not measured, and read a NaN or an infinity as one: beside entries that were measured it has
-  no number and goes last. The place in the list stands in where no entry was measured, and past the end
-  of a shorter `base_scores`, as before.
+  no number and goes last. So does a memory past the end of a shorter `base_scores`, which used to
+  be scored by its place and could come first. The place stands in only where no entry was measured.
 
 ### What a caller must not assume
 

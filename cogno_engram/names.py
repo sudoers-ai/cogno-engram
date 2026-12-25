@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import difflib
 import enum
+import itertools
 import re
 import unicodedata
 from collections import Counter
@@ -728,10 +729,13 @@ def _is_accent(ch: str) -> bool:
 _OWN_LETTERS = frozenset({("n", "\u0303"), ("\u0438", "\u0306")})
 
 
-def _accents(text: str) -> "dict[str, set[frozenset[tuple[int, str]]]]":
-    """The runs of letters of ``text``, folded, and the ways each was written: which accent is on which
-    letter."""
-    out: "dict[str, set[frozenset[tuple[int, str]]]]" = {}
+_Accents = dict[str, "Counter[frozenset[tuple[int, str]]]"]
+
+
+def _accents(text: str) -> _Accents:
+    """The runs of letters of ``text``, folded, and the ways each was written, counted: which accent is on
+    which letter."""
+    out: _Accents = {}
     for run in unicodedata.normalize("NFKD", _INVISIBLE.sub("", text.casefold())).split():
         letters, marks = "", set()
         for ch in run + " ":
@@ -741,21 +745,20 @@ def _accents(text: str) -> "dict[str, set[frozenset[tuple[int, str]]]]":
                 letters += ch
             else:
                 if letters:
-                    out.setdefault(letters, set()).add(frozenset(marks))
+                    out.setdefault(letters, Counter())[frozenset(marks)] += 1
                 letters, marks = "", set()
     return out
 
 
-def _accents_apart(typed: "dict[str, set[frozenset[tuple[int, str]]]]", label: str) -> bool:
+def _accents_apart(typed: _Accents, label: str) -> bool:
     """Whether a word typed WITH accents (:func:`_accents`) has others in ``label``: «Vovó» for «Vovô». An
     accent that one of the two left out says nothing, «Vovo» or «Liçao», but for a letter of its own: «Cuña»
-    is not «Cuna». A word that both wrote in the same two ways is the same word twice."""
+    is not «Cuna». Of a word that is there twice, what both wrote alike is set aside first."""
     def clash(word: str, mine: "frozenset[tuple[int, str]]", theirs: "frozenset[tuple[int, str]]") -> bool:
         return not (mine <= theirs or theirs <= mine) or any(
             (word[at - 1:at], mark) in _OWN_LETTERS for at, mark in mine - theirs)
-    return any(clash(word, mine, theirs) for word, others in _accents(label).items()
-               for mine in typed.get(word, ()) for theirs in others
-               if not (mine in others and theirs in typed[word]))
+    return any(clash(word, mine, theirs) for word, others in _accents(label).items() if word in typed
+               for mine in typed[word] - others for theirs in others - typed[word])
 
 
 # Where a number meets a letter inside a word: «300ml» is «300 ml», and «3B» is not «B3».
@@ -864,11 +867,13 @@ class _Text:
         plain = _PERCENT.sub("", plain)
         texts, self.certain = _ordinals(plain, label)
         self.signs = _split(texts[0])[1]
+        signs, minus = (False, True) if _SIGN.search(plain) else (False,), \
+            (False, True) if _LOOSE_MINUS.search(plain) else (False,)
         self.readings: "list[list[str]]" = []
-        for glued in (False, True) if _SIGN.search(plain) or _LOOSE_MINUS.search(plain) else (False,):
-            for words in (_split(one, glued)[0] for one in texts):
-                if words not in self.readings:
-                    self.readings.append(words)
+        for ways in itertools.product(signs, minus, texts):
+            words = _split(ways[2], *ways[:2])[0]
+            if words not in self.readings:
+                self.readings.append(words)
 
 
 def _ordinals(plain: str, label: bool) -> "tuple[list[str], bool]":
@@ -890,17 +895,17 @@ def _ordinals(plain: str, label: bool) -> "tuple[list[str], bool]":
     return [plain, number], last and marks[0].start() > 0
 
 
-def _split(plain: str, glued: bool = False) -> "tuple[list[str], frozenset[str]]":
+def _split(plain: str, glued: bool = False, minus: bool = False) -> "tuple[list[str], frozenset[str]]":
     """The words of a visible text, and the signs between two of them that are read as no part of either:
     «Mask + Comb». A sign after the last word belongs to it, and so do two together («C ++ course»). With
-    ``glued``, every sign belongs to the word before it, and a dash before a number is a minus."""
+    ``glued``, every sign belongs to the word before it; with ``minus``, a dash before a number is a minus."""
     plain = _FRAME.sub(" ", plain.casefold())
     out: "list[str]" = []
     for run in plain.split() if "@" in plain else [plain]:
         if "@" in run:                                      # an address is one word, its neighbours not
             out.append(run)
         else:
-            run = (_LOOSE_MINUS if glued else _MINUS).sub(" \u2212", run)
+            run = (_LOOSE_MINUS if minus else _MINUS).sub(" \u2212", run)
             run = _NUMBER_EDGE.sub(" ", _DECIMAL_COMMA.sub(".", run))
             out += _NAME_SEPARATORS.split(run)
     words: "list[str]" = []

@@ -723,6 +723,42 @@ def _is_accent(ch: str) -> bool:
     return c != 0 and not (7 <= c <= 9 or 84 <= c <= 199)
 
 
+#: A letter and the mark that makes it ANOTHER letter of its alphabet, typed on purpose: «ñ», «й».
+_OWN_LETTERS = frozenset({("n", "\u0303"), ("\u0438", "\u0306")})
+
+
+def _accents(text: str, every: bool = False) -> "dict[str, set[frozenset[tuple[int, str]]]]":
+    """The words of ``text`` that were written with accents, folded, and which accent is on which letter;
+    with ``every``, the words that have none too."""
+    out: "dict[str, set[frozenset[tuple[int, str]]]]" = {}
+    for run in unicodedata.normalize("NFKD", _INVISIBLE.sub("", text.casefold())).split():
+        if run.isascii() and not every:
+            continue
+        letters, marks = "", set()
+        for ch in run + " ":
+            if _is_accent(ch):
+                marks.add((len(letters), ch))
+            elif ch.isalpha() or unicodedata.combining(ch):
+                letters += ch
+            else:
+                if letters and (marks or every):
+                    out.setdefault(letters, set()).add(frozenset(marks))
+                letters, marks = "", set()
+    return out
+
+
+def _accents_apart(typed: "dict[str, set[frozenset[tuple[int, str]]]]", label: str) -> bool:
+    """Whether a word typed WITH accents (:func:`_accents`) has others in ``label``: «Vovó» for «Vovô». An
+    accent that one of the two left out says nothing, «Vovo» or «Liçao», but for a letter of its own: «Cuña»
+    is not «Cuna»."""
+    def fit(word: str, mine: "frozenset[tuple[int, str]]", theirs: "frozenset[tuple[int, str]]") -> bool:
+        return (mine <= theirs or theirs <= mine) and not any(
+            (word[at - 1:at], mark) in _OWN_LETTERS for at, mark in mine - theirs)
+    written = _accents(label, every=True) if typed else {}
+    return any(word in written and not any(fit(word, mine, theirs) for theirs in written[word])
+               for word, ways in typed.items() for mine in ways)
+
+
 # Where a number meets a letter inside a word: «300ml» is «300 ml», and «3B» is not «B3».
 _NUMBER_EDGE = re.compile(r"(?<=[^\W\d_])(?=\d)|(?<=\d)(?=[^\W\d_])")
 _DECIMAL_COMMA = re.compile(r"(?<=\d),(?=\d)")               # «1,5 L» is «1.5 L»
@@ -1264,10 +1300,10 @@ def _runs(words: "list[str]", lengths: "Iterable[int]") -> "set[tuple[str, ...]]
     return {tuple(words[i:i + n]) for n in lengths for i in range(len(words) - n + 1)}
 
 
-def _written(asked: _Name, said: "list[list[str]]", pool: "list[_Listed]"
+def _written(asked: _Name, text: Any, said: "list[list[str]]", pool: "list[_Listed]"
              ) -> "tuple[list[_Listed], bool]":
-    """The entries whose name ``said`` wrote where the query has other words, and whether it wrote
-    that ONE name and no other, by any of its readings (:class:`_Text`).
+    """The entries whose name ``text`` wrote where the query has other words, and whether it wrote
+    that ONE name and no other, by any of its readings (``said``, :class:`_Text`) and with no other accents.
 
     A name can also be CITED: «tell her that Dalmo Fidral is late». So the name written has as many
     words as the query (:meth:`_Name.sizes`) and no other number, and every word of the query that
@@ -1284,7 +1320,9 @@ def _written(asked: _Name, said: "list[list[str]]", pool: "list[_Listed]"
         # two languages share the numbers and the lone letters of a name, not its short words
         return (tuple(name.bare) in found and typed <= name.core and not name.is_another(asked.order, 1)
                 and any(a == b for a, b in zip(name.sizes(), asked.sizes())))
-    return [e for e in wrote if any(map(fits, e.names))], len(wrote) == 1
+    accents = _accents(text) if wrote else {}
+    return [e for e in wrote if any(map(fits, e.names))], len(wrote) == 1 and any(
+        fits(n) and not _accents_apart(accents, n.text) for n in wrote[0].names)
 
 
 def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
@@ -1329,6 +1367,7 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
     read = _Text(typed)
     words = read.readings[0]
     asked = _Name(words, policy.titles, typed, signs=read.signs, others=read.readings[1:])
+    accents = _accents(typed)
     near = _Near()
 
     def answer(hits: "Iterable[_Hit]" = (), take: Reading = "ask", capped: bool = False) -> NameSearch:
@@ -1364,12 +1403,14 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
         """Whether nothing that was typed CONTRADICTS ``name``, whose words it has. One that does was found
         and is only asked about: another emoji than the label's («Launch 🎉» for «Launch 🚀»), a sign
         between two words that the label has not («Premium + 2026» for «Premium 2026»), another title («Dra.
-        Serena» for «Prof. Serena»), and a word that one of the two repeats («Lia Vuel Vuel» for «Lia Vuel»)."""
+        Serena» for «Prof. Serena»), a word that one of the two repeats («Lia Vuel Vuel» for «Lia Vuel»), and
+        other accents («Vovó» for «Vovô»)."""
         return ((not asked.emoji or not name.emoji or asked.emoji == name.emoji)
                 and asked.signs <= name.signs
                 and (a.titles <= name.titles or name.titles <= a.titles)
                 and all(a.again.get(w) == name.again.get(w) for w in a.again.keys() | name.again.keys()
-                        if w in a.core and w in name.core))
+                        if w in a.core and w in name.core)
+                and not _accents_apart(accents, name.text))
 
     def same(tier: SureTier, fits: "Callable[[_Name, _Name, _Listed], bool]",
              enough: "Callable[[_Name, _Name, _Listed], bool]" = lambda _a, _n, _e: True,
@@ -1441,7 +1482,7 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
         asked = _Name(left, policy.titles, typed, signs=read.signs, others=[o[at] for o in others if at < len(o)])
         hits = same("words", is_name)
         if hits:
-            hits.sort(key=lambda hit: text not in hit.entry.texts)       # the label typed as it is, first
+            hits.sort(key=lambda hit: (text not in hit.entry.texts, not hit.firm))    # the one typed as it is, first
             hits = code + _beside(code, hits)
             if len(hits) == 1 and not is_shown(hits[0]):
                 longer += same("part", is_part)
@@ -1472,7 +1513,7 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
 
     said_words = _Text(said).readings if policy.written != "no" else [[]]
     too_long = len(said_words[0]) > MAX_SAID_WORDS
-    wrote, alone = ([], False) if too_long else _written(asked, said_words, pool)
+    wrote, alone = ([], False) if too_long else _written(asked, said, said_words, pool)
     near = _near(asked, pool, policy)
     if wrote:
         # The query may also be a slip for somebody ELSE's name: then neither is what was meant

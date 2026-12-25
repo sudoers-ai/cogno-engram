@@ -486,11 +486,11 @@ def test_a_sign_read_in_two_ways_is_a_question_on_every_rung(typed, one, other):
     ("Dra. Serena Dorvelo", "Prof. Serena Lobrigo Dorvelo"), ("Dra. Serena Lobrigo Dorvelo", "Prof. Serena Dorvelo"),
     ("Lia Vuel Vuel", "Lia Noronte Vuel"), ("Lia Vuel Vuel Noronte", "Lia Vuel"),
     ("Lia Vuel Noronte", "Lia Vuel Vuel"), ("Serena + Dorvelo", "Serena Lobrigo Dorvelo"),
-])
+    ("Vovó Dorvelo", "Vovô Lobrigo Dorvelo"), ("Vovó Lobrigo Dorvelo", "Vovô Dorvelo")])
 def test_what_contradicts_a_name_is_a_question_for_a_policy_that_acts_on_parts(typed, label):
     found = search_name(typed, [("p", label), ("q", "Otília Bravudim")], policy=LOOSEST)
     assert found.outcome == "ask" and ids(found) == ["p"]
-    same = typed.replace("Dra.", "Prof.").replace("Vuel Vuel", "Vuel").replace("+ ", "")
+    same = typed.replace("Dra.", "Prof.").replace("Vuel Vuel", "Vuel").replace("+ ", "").replace("Vovó", "Vovô")
     assert search_name(same, [("p", label.replace("Vuel Vuel", "Vuel"))], policy=LOOSEST).chosen.id == "p"
 
 
@@ -499,6 +499,18 @@ def test_a_sign_the_message_wrote_apart_is_read_both_ways():
     found = search_name("Golden Offer", labels, "quero o plano premium + agora", LOOSEST_LABELS)
     assert found.outcome == "ask" and sorted(ids(found)) == ["a", "b"]
     assert search_name("Golden Offer", labels, "quero o plano premium agora", LOOSEST_LABELS).chosen.id == "a"
+
+
+def test_another_accent_in_the_message_is_a_question():
+    for said, outcome in [("a cocada da vovó", "ask"), ("a cocada da vovô", "sure"), ("a cocada da vovo", "sure")]:
+        found = search_name("Grandma Sweets", [("a", "Cocada da Vovô"), ("b", "Pintura")], said, LOOSEST_LABELS)
+        assert found.outcome == outcome and found.record["tier"] == "written", said
+
+
+def test_of_two_names_an_accent_apart_the_one_typed_comes_first():
+    both = [("a", "Vovô"), ("b", "Vovó")]
+    assert ids(search_name("vovó", both)) == ["b", "a"] and ids(search_name("vovô", both)) == ["a", "b"]
+    assert ids(search_name("vovo", both)) == ["a", "b"]
 
 
 def test_a_text_too_long_to_be_a_name_contains_none():

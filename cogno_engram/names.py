@@ -707,7 +707,7 @@ _ORDINAL = re.compile("((?<=\\d)|(?<![^\\W_])(?:[ivxl]|[ivxlcdm]{2,}))[\\s.]*[ª
 _LETTER_ORDINAL = re.compile(
     r"(?<![^\W_])(?<!\d[.,])(\d+)[.\-]?([ao]s?|st|nd|rd|th|eme|e?re|er|[rdtvn][ao]|(?:(?<=7)|(?<=\b10))m[ao])"
     r"(?![^\W_])", re.IGNORECASE)
-_APART_ORDINAL = re.compile(r"^(\W*\d+)\s+([ao])(?=\s+[^\W\d_]{2})")    # «1 a turma»
+_APART_ORDINAL = re.compile(r"^(\W*\d+)\s+([ao])(?=\s+[^\W\d_]{2})", re.IGNORECASE)    # «1 a turma»
 # What frames a name in a message, beside the punctuation `name_tokens` cuts at.
 _FRAME = re.compile("[?!:;\"«»“”‘…*~`<>|{}¡¿\\[\\]]")
 _LATIN = "a-z\u00df-\u00f6\u00f8-\u024f\u0259\u02b0-\u02ff\u1e00-\u1eff"
@@ -728,13 +728,11 @@ def _is_accent(ch: str) -> bool:
 _OWN_LETTERS = frozenset({("n", "\u0303"), ("\u0438", "\u0306")})
 
 
-def _accents(text: str, every: bool = False) -> "dict[str, set[frozenset[tuple[int, str]]]]":
-    """The words of ``text`` that were written with accents, folded, and which accent is on which letter;
-    with ``every``, the words that have none too."""
+def _accents(text: str) -> "dict[str, set[frozenset[tuple[int, str]]]]":
+    """The runs of letters of ``text``, folded, and the ways each was written: which accent is on which
+    letter."""
     out: "dict[str, set[frozenset[tuple[int, str]]]]" = {}
     for run in unicodedata.normalize("NFKD", _INVISIBLE.sub("", text.casefold())).split():
-        if run.isascii() and not every:
-            continue
         letters, marks = "", set()
         for ch in run + " ":
             if _is_accent(ch):
@@ -742,7 +740,7 @@ def _accents(text: str, every: bool = False) -> "dict[str, set[frozenset[tuple[i
             elif ch.isalpha() or unicodedata.combining(ch):
                 letters += ch
             else:
-                if letters and (marks or every):
+                if letters:
                     out.setdefault(letters, set()).add(frozenset(marks))
                 letters, marks = "", set()
     return out
@@ -751,13 +749,13 @@ def _accents(text: str, every: bool = False) -> "dict[str, set[frozenset[tuple[i
 def _accents_apart(typed: "dict[str, set[frozenset[tuple[int, str]]]]", label: str) -> bool:
     """Whether a word typed WITH accents (:func:`_accents`) has others in ``label``: «Vovó» for «Vovô». An
     accent that one of the two left out says nothing, «Vovo» or «Liçao», but for a letter of its own: «Cuña»
-    is not «Cuna»."""
-    def fit(word: str, mine: "frozenset[tuple[int, str]]", theirs: "frozenset[tuple[int, str]]") -> bool:
-        return (mine <= theirs or theirs <= mine) and not any(
+    is not «Cuna». A word that both wrote in the same two ways is the same word twice."""
+    def clash(word: str, mine: "frozenset[tuple[int, str]]", theirs: "frozenset[tuple[int, str]]") -> bool:
+        return not (mine <= theirs or theirs <= mine) or any(
             (word[at - 1:at], mark) in _OWN_LETTERS for at, mark in mine - theirs)
-    written = _accents(label, every=True) if typed else {}
-    return any(word in written and not any(fit(word, mine, theirs) for theirs in written[word])
-               for word, ways in typed.items() for mine in ways)
+    return any(clash(word, mine, theirs) for word, others in _accents(label).items()
+               for mine in typed.get(word, ()) for theirs in others
+               if not (mine in others and theirs in typed[word]))
 
 
 # Where a number meets a letter inside a word: «300ml» is «300 ml», and «3B» is not «B3».
@@ -775,7 +773,7 @@ _DASH = "[\\-\u2010-\u2015\u2212]"
 _MINUS = re.compile(f"(?<![^\\W_])(?<!{_DASH}){_DASH}(?=\\d)")
 _LOOSE_MINUS = re.compile(f"(?<!\\d){_DASH}\\s*(?=\\d)")
 _ZEROS = re.compile(r"(\u2212?)0+(\d+)")
-_NUMBER_SIGN = re.compile(r"(?<![\w#+])#\s+(?=\d)|(?<=\d)\s+(?=%)")      # «No. # 3» is «No. #3», «50 % off» is «50% off»
+_PERCENT = re.compile(r"(?<=\d)\s+(?=%)")                   # «50 % off» is «50% off»
 #: A word that is a NUMBER: it holds a digit, or it is a roman numeral up to XXXIX or a size (XS, XXL).
 _NUMBER = re.compile(r".*\d.*|(?=[ivx])x{0,3}(?:ix|iv|v?i{0,3})|x{1,4}[sl]", re.DOTALL)
 
@@ -863,7 +861,7 @@ class _Text:
         if not plain.isascii():
             plain = plain.replace("’", "'").replace("ʼ", "'")
             plain = "".join(" " if unicodedata.category(ch) in ("So", "Sk") else ch for ch in plain)
-        plain = _NUMBER_SIGN.sub(lambda m: m.group().strip(), plain)
+        plain = _PERCENT.sub("", plain)
         texts, self.certain = _ordinals(plain, label)
         self.signs = _split(texts[0])[1]
         self.readings: "list[list[str]]" = []
@@ -1370,7 +1368,6 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
     read = _Text(typed)
     words = read.readings[0]
     asked = _Name(words, policy.titles, typed, signs=read.signs, others=read.readings[1:])
-    accents = _accents(typed)
     near = _Near()
 
     def answer(hits: "Iterable[_Hit]" = (), take: Reading = "ask", capped: bool = False) -> NameSearch:
@@ -1413,7 +1410,7 @@ def search_name(query: Any, entries: "Iterable[Any]", said: Any = "",
                 and (a.titles <= name.titles or name.titles <= a.titles)
                 and all(a.again.get(w) == name.again.get(w) for w in a.again.keys() | name.again.keys()
                         if w in a.core and w in name.core)
-                and not _accents_apart(accents, name.text))
+                and (typed.isascii() or not _accents_apart(_accents(typed), name.text)))
 
     def same(tier: SureTier, fits: "Callable[[_Name, _Name, _Listed], bool]",
              enough: "Callable[[_Name, _Name, _Listed], bool]" = lambda _a, _n, _e: True,

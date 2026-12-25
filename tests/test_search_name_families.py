@@ -283,6 +283,90 @@ def test_an_ordinal_is_its_number_in_every_label():
                 assert name is None and not [o for o in found.options if o.tier in NEAR_TIERS]
 
 
+# ── what looks like the name and is not: each family writes the wrong entry next to the typing ──────────
+
+ACCENTED = [("Vovó", "Vovô"), ("Publicó", "Público"), ("Pêche", "Péché"), ("Sábia", "Sabiá"), ("Cuña", "Cuna"),
+            ("Dörvelo", "Dôrvelo"), ("Líquido", "Liquidó"), ("Fidrál", "Fídral"), ("Zolvük", "Zolvûk")]
+
+
+def _marked(rng, number):
+    """``number`` as an ordinal whose mark is typed in letters."""
+    english = "th" if number % 100 in (11, 12, 13) else {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    spanish = {1: ("ra", "er", "ro"), 2: ("da", "do"), 3: ("ra", "er", "ro"), 8: ("va", "vo"), 9: ("na", "no")}
+    return f"{number}" + rng.choice(("a", "a", "o", "o", ".a", ".o", " a", english, *spanish.get(number, ())))
+
+
+def _forced(rng, family):
+    """``(typed, right, wrong)``: ``wrong`` is what a lookup must not choose, and ``right`` the entry that was
+    meant, which may not be in the list."""
+    first, last, word = rng.choice(FIRST), rng.choice(LAST), rng.choice(WORDS)
+    number, sign = rng.randint(1, 30), rng.choice(("+", "+", "#", "++", "%"))
+    if family == "repeated":
+        name = rng.choice((f"{first} {last}", f"{word} {number} {last}", word))
+        twice = name + " " + name.split()[-1] if not name[-1].isdigit() else name
+        return rng.choice(((twice, twice, name), (name, name, twice)))
+    if family == "ordinal":
+        code = f"{number}{rng.choice('AOB')}"
+        wrong = rng.choice((f"{word} {code}", f"{word} {code[:-1]} {code[-1]}", f"{word} {number + 1}"))
+        return f"{_marked(rng, number)} {word}", f"{word} {number}", wrong
+    if family == "signed":
+        plain, minus = f"{word} {number}", f"{word} -{number}"
+        return rng.choice(((minus, minus, plain), (plain, plain, minus), (minus.replace("-", "\u2212"), minus, plain)))
+    if family == "trailing sign":
+        glued = rng.choice(("", f"{first} ")) + word + sign
+        apart = f"{glued.removesuffix(sign)}{rng.choice(('', ' ', '  ', '-'))}{sign}"
+        more = rng.choice(("", " 2026")) if apart != f"{glued.removesuffix(sign)}-{sign}" else ""
+        right, wrong = glued + more, glued.removesuffix(sign) + more
+        return rng.choice(((apart + more, right, wrong), (wrong, wrong, right)))
+    if family == "title":
+        one, other = rng.sample(("Dra.", "Dr.", "Prof."), 2)
+        return f"{one} {first} {last}", f"{one} {first} {last}", f"{other} {first} {last}"
+    one, other = rng.choice(ACCENTED)
+    if rng.random() < 0.5 and (one, other) != ("Cuña", "Cuna"):
+        one, other = other, one
+    name = rng.choice(("{}", "{} " + last, word + " {}"))
+    return name.format(one), name.format(one), name.format(other)
+
+
+FAMILIES = ("repeated", "ordinal", "signed", "trailing sign", "title", "accents")
+
+
+def forced(seed, count):
+    """Gives ``(calls, chosen wrong, a number offered as a slip, the right one lost, right by family)``."""
+    rng, calls, right = random.Random(seed), 0, Counter()
+    wrong, slips, lost = [], [], []
+    titled = Policy(people=True, titles=TITLES)
+    for turn in range(count):
+        family = FAMILIES[turn % len(FAMILIES)]
+        typed, meant, other = _forced(rng, family)
+        there = rng.random() < 0.5
+        listed = list(dict.fromkeys([other, *([meant] if there else []), "Zenilda Karpone"]))
+        rng.shuffle(listed)
+        typed = rng.choice((typed, typed, typed.lower(), typed.upper(), f"*{typed}*?", f" {typed}  🌸"))
+        entries = _entries(listed, rng)
+        for policy in (titled if family == "title" else STRICT, PEOPLE, LABELS, LOOSE_PEOPLE, LOOSE_LABELS):
+            if family == "title" and policy in (LABELS, LOOSE_LABELS):
+                continue
+            calls += 1
+            found, name = _found(typed, entries, policy)
+            offered = [o.label for o in found.options]
+            if name is not None and name != meant:
+                wrong.append((family, typed, name, found.chosen.tier))
+            if family == "signed":
+                slips += [(typed, o.label) for o in found.options if o.tier in NEAR_TIERS]
+            if there and name != meant and meant not in offered:
+                lost.append((family, typed, meant, offered))
+            right[family] += name == meant
+    return calls, wrong, slips, lost, right
+
+
+def test_what_only_looks_like_the_name_is_never_chosen_whatever_the_policy():
+    calls, wrong, slips, lost, right = forced(2512, 3_000)
+    assert wrong == [] and slips == [] and lost == [] and calls == 14_000
+    # when both are there and the typing says which one, it is still chosen; two of the same words are asked about
+    assert all(right[family] > 100 for family in ("ordinal", "signed", "trailing sign")), right
+
+
 # ── codes, second names, and the name the asker wrote ────────────────────────────────────────
 
 def test_a_code_or_a_second_name_never_wins_in_silence_over_a_name_with_those_words():

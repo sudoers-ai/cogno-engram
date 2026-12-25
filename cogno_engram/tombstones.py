@@ -103,7 +103,8 @@ class ScopeTombstones(Protocol):
 
     async def mark(self, scope: str, *, purged_at: float) -> None:
         """Record that ``scope`` was purged at ``purged_at``. A scope purged twice keeps the LATER
-        instant: that is the one a writer has to clear."""
+        instant: that is the one a writer has to clear. A blank scope is a ``ValueError``: it names
+        nobody, so a purge that reached here with one has marked nothing and must not think it did."""
         ...
 
     async def get(self, scope: str) -> "Optional[Tombstone]":
@@ -325,6 +326,8 @@ class InMemoryScopeTombstones:
         self._marks: "dict[str, float]" = {}
 
     async def mark(self, scope: str, *, purged_at: float) -> None:
+        if not scope or not scope.strip():
+            raise ValueError("scope must be a non-empty string (a mark names whom it protects)")
         self._marks[scope] = max(self._marks.get(scope, 0.0), float(purged_at))
 
     async def get(self, scope: str) -> "Optional[Tombstone]":

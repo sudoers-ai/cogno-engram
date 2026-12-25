@@ -413,10 +413,11 @@ a promise to delete that runs only when something else is switched on is not kep
 
 ## Erasure: leave a mark, and ask before every late write
 
-Implement `tombstones.ScopeTombstones` over a table with `scope` as its primary key. Two rules are
-easy to lose in SQL: `mark` keeps the LATER instant (`GREATEST(...)` in the upsert), and `forget`
-deletes by the list AND the cut (`WHERE scope = ANY(%s) AND purged_at < %s`), because a new purge may
-rewrite a mark between the finding and the deleting.
+Implement `tombstones.ScopeTombstones` over a table with `scope` as its primary key. Three rules are
+easy to lose in SQL: `mark` refuses a blank scope with a `ValueError`, it keeps the LATER instant
+(`GREATEST(...)` in the upsert), and `forget` deletes by the list AND the cut
+(`WHERE scope = ANY(%s) AND purged_at < %s`), because a new purge may rewrite a mark between the
+finding and the deleting.
 
 ```python
 from cogno_engram import tombstones as tb

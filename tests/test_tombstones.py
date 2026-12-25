@@ -99,6 +99,14 @@ def test_an_instant_is_read_as_utc_when_it_names_no_zone():
     assert (as_epoch(5), as_epoch("6.5"), as_epoch(None), as_epoch("yesterday")) == (5.0, 6.5, None, None)
 
 
+@pytest.mark.parametrize("blank", ["", "  ", "\n", None])
+async def test_a_mark_names_whom_it_protects(blank):
+    marks = InMemoryScopeTombstones()
+    with pytest.raises(ValueError, match="scope"):
+        await marks.mark(blank, purged_at=100.0)
+    assert await marks.expired(older_than=1e12) == []
+
+
 # ── marks nobody can read ────────────────────────────────────────────────────────────────
 
 async def test_marks_that_cannot_be_read_do_not_stop_the_write_and_the_line_names_the_class(caplog):

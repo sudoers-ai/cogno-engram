@@ -41,7 +41,7 @@ path (`from cogno_engram import names`).
   `purged_since(marks, scope, since=...)` is the question every writer asks before it commits, and
   `turn_began` / `purged_during_turn` ask it for a writer too deep to be handed the instant. A mark
   speaks for a limited time and is deleted by name (`sweep_forever`). The port, `ScopeTombstones`,
-  is implemented by the caller; the in-memory one is here.
+  is implemented by the caller; the in-memory one is here. Marking a blank scope is a `ValueError`.
 
 ## Unreleased — two indexes no query needs are gone
 

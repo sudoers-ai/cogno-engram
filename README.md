@@ -329,7 +329,7 @@ if await tombstones.purged_since(marks, scope, since=turn_started_at):
 `since` is when the WRITER's work began, so somebody who comes back is remembered from the next
 message on. A mark speaks for `ttl_s` (seven days). Marks that cannot be read do not stop a write,
 and say so. `marks` is your store of them (`ScopeTombstones`: `mark`, `get`, `expired`, `forget`);
-`tombstones.InMemoryScopeTombstones()` is the one for tests.
+`tombstones.InMemoryScopeTombstones()` is the one for tests. Marking a blank scope is a `ValueError`.
 
 ### Can this database answer? — `cogno_engram.schema_probe`
 

@@ -74,6 +74,15 @@ veja `cogno/core/logging.py` no host como referência.
   `carrier=copy|trail|directory` and the class of the error; nothing was deleted), and
   `graph_edge_not_judged` (DEBUG: the relation did not enter). A reason is a word of
   `map_upkeep.REFUSALS`.
+- **Portraits** (`portraits`): a line never says whose portrait it is, who asked for it, or a word of it.
+  `portrait_gate_failed` (WARNING: `gate=role|quota|guard|pii|texts|rows|scope|holder`, what the caller
+  brought raised, and `error=` is its class; the answer was then a «no»), `portrait_model_failed` (WARNING:
+  `kind=relations|profile` and the class of the error, because the message of one may quote the prompt),
+  `portrait_answer_refused` (WARNING: `kind=`, `attempt=`, `reason=` is a word of
+  `portraits.ANSWER_REFUSALS`, and `detail=` is counts and the codes of the caller's own table of
+  relations, never a word the model wrote), `portrait_usage_lost` (WARNING: the ledger failed, and the
+  tokens were spent) and `portrait_forget_incomplete` (WARNING: `holders=`, `left=`, `removed=`; the
+  erasure has to be asked again).
 - **`retrieval` logs nothing.** `search_record` is one search as numbers and codes, and it is for the
   caller's trace, which has an access rule and a deadline. It is never a log line: a code is a digest a
   short id can be guessed from.

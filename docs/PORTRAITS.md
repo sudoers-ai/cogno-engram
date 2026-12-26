@@ -1,0 +1,147 @@
+# Portraits of a person — `cogno_engram.portraits`
+
+A company that talks to somebody for months ends up knowing a lot about them. This package has a model write two things from it:
+
+| Portrait | What it says | From what |
+| --- | --- | --- |
+| `RelationPortraits` | one paragraph about who the person is related to | their edges in the knowledge graph |
+| `ProfilePortraits` | how the person communicates, in the sections you choose | the signals noted on their turns, counted, and the recaps of their last sessions |
+
+It is the most personal thing a company can keep about somebody. So **what is missing or cannot be read is a «no»**, everywhere, and nothing here writes a portrait to a database or a log. The caller brings the model, the prompts, the words of each language, the lists and the ledger. Nothing runs by itself, and no environment variable is read.
+
+## One request, step by step
+
+1. `company`, `person` and `actor` (who asks, and who pays) are named. A blank one is refused.
+2. `may_read(role, company, person, kind)` is asked, before anything is read and on every request, also when the portrait was kept. Only the literal `True` lets the role in.
+3. `read(company, person)` brings the rows. They say whose they are, and rows of anybody else are refused.
+4. With nothing to tell, the answer is a `Portrait` that is `False`, and it cost nothing. One that was kept from the same rows is served. One that somebody else is already waiting for is waited for.
+5. Every text a person wrote goes through `guard(text, place)`. With no guard, or one that fails, **none** of them goes to the model, and `withheld` says so.
+6. `quota(company, actor, kind)` is asked before every call of the model. Then the model writes, and `on_usage` is told, before anybody looks at the answer: a refused one costs the same.
+7. The answer is read against what it may hold. It is a whole portrait or it is nothing: what the model wrote is in no exception, no log and no field.
+
+## Wiring it
+
+`PortraitParts` is what both portraits need. The first three have no default, and may be `None`: then nobody reads, no model runs, and no text of a person goes to a prompt.
+
+```python
+from cogno_engram import portraits
+
+parts = portraits.PortraitParts(
+    may_read=portraits.only_roles("MANAGER"),
+    quota=quota,                    # (company, actor, kind) -> QuotaAnswer, True or False
+    guard=guard,                    # (text, place) -> the text a prompt may carry
+    model_for=model_for,            # (company, limits) -> an object with `await generate(system, prompt)`
+    on_usage=on_usage,              # (Usage) -> None; `portraits.unmetered` keeps no ledger
+    shelf=portraits.PortraitShelf(ttl_s=900),
+)
+```
+
+| Argument | What it answers | When it fails, or answers something else |
+| --- | --- | --- |
+| `may_read` | the literal `True` | `role_refused` |
+| `quota` | `QuotaAnswer(allowed, limits, note)`, or `True`/`False` | `quota_unreadable`: no model runs. `False` is `quota_refused`, and `note` comes back on the exception |
+| `guard` | the text a prompt may carry. `place` is `IN_SENTENCE` (their name in a sentence of the prompt), `IN_FACT` or `IN_RECAP` | nothing a person wrote is sent |
+| `model_for` | the model, with a name in `model`; its `generate` answers `(text, tokens in, tokens out)` | `model_failed` |
+| `on_usage` | nothing | the portrait is delivered, and `spend.recorded` is `False` |
+
+Four of these have a named stand-in for a caller that does the work elsewhere, and each is unsafe on its own: `any_role`, `no_quota`, `as_written` (a guard that guards nothing) and `unmetered`.
+
+`fresh_every_s` is how soon a fresh portrait may be asked for again: sooner than that, the kept one is served with the flag `fresh_throttled`. `share_in_flight=False` pays for each of two requests that come at the same time.
+
+## The paragraph about relations
+
+```python
+words = portraits.RelationWords(
+    phrases={"WORKS_AT": ("works at", "is employed by"), "SIBLING_OF": ("is a sibling of",)},
+    pair="{one} and {other} are linked", contact="the person", loose=("are linked",),
+    openers=("the", "also"), articles=("the",))
+wording = portraits.FactsWording(
+    language="en", phrases={"WORKS_AT": "works at", "SIBLING_OF": "is a sibling of"}, contact="the person",
+    link="is linked to", joined=" and ", uncertain="Not certain: ", one_more="And 1 more.", more="And {n} more.")
+texts = {"en": portraits.RelationTexts(
+    portraits.Prompt(system="Write one paragraph in {language}, in lower case except for the names.",
+                     user="Facts about {contact}:\n{data}"), "English", words, wording)}
+
+relations = portraits.RelationPortraits(parts, texts_for=texts.get)
+portrait = await relations.write(company="acme", person="p-17", role="MANAGER", actor="kim", language="en",
+                                 read=read_relations)
+```
+
+`read_relations` answers a `RelationRows`: the edges around the person, grouped by relation, with the sense of each one seen from their side.
+
+**The model may not add anybody.** The alphabet of the paragraph is closed, and it is closed by code, after the model wrote:
+
+* a **name** is a run of capitals, and has to be a run of words inside ONE label the model was sent. «Ana Vale» made of «Ana Prado» and «Rui Vale» is refused;
+* a **relation**, as its code or in words of `phrases`, has to be one the facts hold;
+* the facts sent back as JSON are not a paragraph.
+
+It reads capitals, so the prompt has to ask for lower case except for the names; the ordinary capitals are put back afterwards. `openers` are the words that may open a sentence with a capital all the same.
+
+A refused answer is asked for again when `RelationRules(attempts=2)`, and then **the paragraph is written by code from the same facts**. `written_by` says who wrote it, `model` or `code`, and `refused` why. Only a model's is kept.
+
+## The profile
+
+```python
+rules = portraits.ProfileRules(
+    sections=("observed", "approach", "limits"), clinical_stems=("anxi", "depress", "diagnos"),
+    unscanned=frozenset({"limits"}), recaps=3)
+profiles = portraits.ProfilePortraits(
+    parts, texts_for=profile_texts.get, scope_of=scope_of, labels=labels, rules=rules, find_pii=find_pii)
+history = portraits.stored_history(store, scope_of=scope_of, turns=50, sessions=10)
+profile = await profiles.write(company="acme", person="p-17", role="MANAGER", actor="kim", language="en",
+                               read=history)
+```
+
+`stored_history` reads a `MemoryStore` of this library: the traces and the sessions of ONE scope. `scope_of` is asked again by the portrait, and a row of another scope refuses all of them (`foreign_rows`).
+
+A turn counts by its `trace`, a mapping with `ner` (`sentiment`, `parole`, `intent`, `temporal`, `speech_act`, `modality`, `pii_risk`), `id` (`goal_status`, `emotional_override`) and `superego` (`adjustments`). `SignalLabels` holds the closed list of each. A label that is not in it is not counted.
+
+The answer has to be a JSON object with **every** section and a text in each. A key that is not a section is dropped and counted (`unknown_sections_dropped:1`). The text is then refused when it holds a figure that is not in the data, a word of a diagnosis, or personal data (`find_pii`, where only the literal `False` means «none»).
+
+| Option of `ProfileRules` | What it accepts | Why it is off |
+| --- | --- | --- |
+| `take_incomplete=True` | a section missing, too long (it is cut) or that is no text | whoever reads half a profile does not know that it is half |
+| `take_flagged=True` | a figure nobody counted, a clinical word, personal data. They are only flagged | the reader may not look at the flags |
+
+`RelationRules(cut_long_text=True)` is the same for a paragraph: a sentence that is cut may say the opposite of the whole one.
+
+## When there is no portrait
+
+`PortraitRefused` has a `reason` of the closed list `REFUSALS`, a `detail` in counts, and `spend` when a model was asked. Its text never quotes a name, an id or what a model wrote, and the exception it came from is not chained to it.
+
+| `reason` | What happened |
+| --- | --- |
+| `company_missing`, `person_missing`, `actor_missing` | that argument names nobody |
+| `role_refused` | nobody vouched for the role |
+| `quota_refused`, `quota_unreadable` | the quota said no, or said nothing that is an answer |
+| `language_unknown` | `texts_for` has no texts for it |
+| `rows_unreadable`, `foreign_rows` | the rows could not be read, or are of somebody else |
+| `model_failed` | the model raised, or there is none |
+| `not_readable`, `empty`, `incomplete`, `too_long`, `flagged`, `pii_unreadable` | the answer is not a whole profile |
+| `not_prose`, `unknown_name`, `unknown_relation` | the answer is not a paragraph of these facts. It is never raised: it is in `refused` |
+| `forgotten` | the person was forgotten while it was being written |
+
+## How long it is kept
+
+`PortraitShelf` is memory of one process, for `ttl_s` seconds and never for more than a day. A portrait is kept under the company, the person and a digest of what it was made of, so a change of the graph, of the prompt or of the last turn is another portrait. Every call lets go of what is too old; `sweep()` does it for a process that is asked nothing.
+
+## Forgetting a person
+
+```python
+done = await portraits.forget_person(company="acme", person="p-17",
+                                     holders={"relations": relations, "profiles": profiles})
+if not done:
+    ask_again_later(done.state, done.left)
+```
+
+Each holder is asked to forget, and then how many it still holds. A request that is going is stopped, ends as `forgotten`, and keeps nothing.
+
+| `state` | It is | What it means |
+| --- | --- | --- |
+| `complete` | **`True`** | every holder said it has nothing |
+| `partly` | `False` | something went, and something may be left: `left` names the holders |
+| `failed` | `False` | nothing is known to have gone |
+
+* **Only `complete` is done.** Ask again until it is.
+* **Erase the rows first**: the traces, the sessions and the edges (`purge_scope`, `map_upkeep.erase_contact`). A portrait asked for between the two would be written from them.
+* **Every process has its own shelf.** Give `holders` one entry for each, with a `forget` and a `held` that reach it. One that does not answer is `left`.

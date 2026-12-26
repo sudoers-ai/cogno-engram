@@ -1,0 +1,139 @@
+# Looking after a knowledge graph — `cogno_engram.map_upkeep`
+
+An extraction adds to the graph every day, and nothing it adds leaves by itself. After some months the graph holds prices and hours typed as things, one label under three types, relations a model made up from its own reply, and people who asked to be forgotten. This package is what takes out:
+
+| Module | What it does |
+| --- | --- |
+| `cleanup` | one clean-up of a company's graph: simulate, apply, undo |
+| `limit` | how many subjects each persona keeps, and what leaves past that |
+| `purge` | the relations and the nodes one contact leaves, for the erasure of that person |
+| `verdict` | «this relation is wrong» or «right», said by a person |
+| `said` | the proof the others share: what one message of a person says |
+| `preview` | a count of what the personas' own rules would do. It changes nothing |
+| `undo_rows` | the copy, in a table beside the graph |
+
+Nothing here opens a database, reads an environment variable or runs by itself. The caller brings the connection, the trail and the directory of contacts.
+
+## The order of every deletion
+
+1. The graph is locked, when nodes may leave. Whoever writes it waits; readers go on.
+2. It is decided which rows leave or change. A clean-up is **rehearsed**: the real run, rolled back.
+3. Those rows are **copied**, and the copy is **read back** and compared with the graph, row by row.
+4. The **trail** writes its line.
+5. The rows leave. If they are not exactly the ones that were copied, all of it is rolled back.
+
+The five are one transaction. A copy or a trail that is absent, that raises, or that does not confirm what it wrote **refuses the change**, as `UpkeepRefused` with one of the `REFUSALS`. There is no switch for it. The one deletion that keeps no copy is an erasure, and the caller says the word: `erasure=True`, on the functions of `purge`. The trail is still written first.
+
+A company is always named. A blank scope is refused, and every statement carries it. The expiry of the copies is the exception: it asks for a date alone.
+
+## Wiring it
+
+`connect` opens one connection for a call, in autocommit and with rows as tuples:
+
+```python
+@asynccontextmanager
+async def connect():
+    async with await psycopg.AsyncConnection.connect(DSN, autocommit=True) as conn:
+        yield conn
+```
+
+The trail is asked **before** the deletion and on the same connection, so that the line and the change commit together. Only the literal `True` means that it wrote:
+
+```python
+import json
+from cogno_engram.map_upkeep.verdict import ACTION_VERDICT
+
+class Trail:
+    async def record(self, conn, entry):
+        await conn.execute(
+            "INSERT INTO graph_trail (scope, action, actor, target, detail) VALUES (%s, %s, %s, %s, %s)",
+            (entry.scope, entry.action, entry.actor, entry.target, json.dumps(dict(entry.detail))))
+        return True
+
+    async def marked_right(self, conn, scope):
+        """The relations whose LAST verdict was «right»."""
+        rows = await (await conn.execute(
+            "SELECT target, detail FROM graph_trail WHERE scope = %s AND action = %s ORDER BY id",
+            (scope, ACTION_VERDICT))).fetchall()
+        last = {target: detail["status"] for target, detail in rows}
+        return {int(target.rpartition(":")[2]) for target, status in last.items() if status == "accepted"}
+```
+
+The rest says what the numbers are, who the contacts are and how a message is read:
+
+```python
+import re
+from cogno_engram.map_upkeep import (CleanupParts, CleanupRules, ContactScopes, GraphCleanup, ProofRules,
+                                     UndoRows)
+
+class Directory:
+    async def names(self, conn, scope):
+        return {"ada": "Ada Quill"}          # contact id -> the name of their own
+
+    async def shared_names(self, conn, scope):
+        return 0                             # full names that more than one contact has
+
+cleanup = GraphCleanup(connect, CleanupParts(
+    rules=CleanupRules(loose_days=30, undo_days=30, plan_minutes=60, sample=5),
+    copy=UndoRows("graph_copy"), trail=Trail(), directory=Directory(),
+    scopes=ContactScopes(prefix=lambda scope: scope + "/", contact_of=lambda scope: scope.partition("/")[2]),
+    proof=ProofRules(media_mark=re.compile(r"\[attachment read:"))))
+
+shown = await cleanup.simulate("acme")                       # changes nothing
+done = await cleanup.apply("acme", shown["code"], actor="kim")
+back = await cleanup.undo("acme", actor="kim")
+```
+
+What a part left out costs:
+
+| Left out | What happens |
+| --- | --- |
+| `trail` | nothing runs, a simulation included: the trail is what says which relations a person marked right |
+| `copy` | a simulation runs; nothing is applied and nothing is undone |
+| `directory`, `scopes` or `proof` | no relation between people leaves for not having been said |
+| `directory` | no person is merged with a node of the same name |
+
+`apply` asks for the code of a simulation. It carries the two totals, the minute and a digest of what the run does, so a person confirms numbers and gets those numbers: anything else is `plan_changed`.
+
+## What was said, and what cannot be told
+
+A relation between two people stays when one message of the contact it came from writes both ends, whole. The one who is speaking is excused: «Ben Osei is my cousin» proves a relation between her and him. The answer has three values, and only «no» deletes:
+
+```python
+from cogno_engram.map_upkeep.said import Ends, ProofRules
+
+rules = ProofRules(media_mark=None)
+message = Ends.message("Ben Osei is my cousin", rules)
+Ends("Ada Quill", "Ben Osei", "Ada Quill", rules).said_in(message)    # True: she is the one speaking
+Ends("Carla Moss", "Ben Osei", "Ada Quill", rules).said_in(message)   # False
+Ends("Ada", "Ben Osei", "Ada Quill", rules).said_in(message)          # None: is «Ada» her?
+```
+
+`media_mark` has no default. What a model read off a photo is often stored in the same text as what the person typed, and nobody said it: give the pattern that finds where it begins, or `None` to state that messages hold only what people typed.
+
+`judge_unreadable=True` turns two of the «cannot be told» into «no»: a speaker with no name in the directory, and an end with no word in it. A clean-up then deletes those relations.
+
+`said_filter` applies the same proof where a relation enters, as the `edge_filter` of an extraction.
+
+## Names
+
+Every function that compares a name takes `search_name`, a callable of the shape of [`names.search_name`](NAMES.md) with its policy bound: `search_name(query, [(id, label), …], said="")`, read by its `chosen` and its `options`. Without it, only the same text is the same name. What a search only **offers** is never deleted, merged or judged: it counts as «cannot be told». `verdict.find` only reads, so it shows what the search offers.
+
+## The limit
+
+`Marks(prefix, company)` are the keys, in a relation's attributes, that say which persona learned it, and that it is the company's. `LimitRules` says which node types are subjects: a person or an animal is refused. `trim` runs once; `NightlyLimit.step()` is one round of a loop of yours, inside its hours and once a night per company. It runs only while `armed()` answers the literal `True`. A limit is a whole number from 1 up. What was taken comes back with `cleanup.undo(…, family=LIMIT)`: raise the limit first, or the next night takes it again.
+
+## Erasing a person
+
+```python
+from cogno_engram.map_upkeep import purge_contact_edges, purge_contact_nodes
+
+async def forget(conn, scope, contact, name, trail, copy):
+    await purge_contact_edges(conn, scope, contact, trail=trail, actor="kim", erasure=True)
+    await purge_contact_nodes(conn, scope, contact, name=name, trail=trail, actor="kim", erasure=True)
+    await copy.forget_contact(conn, scope, [contact], name=name)
+```
+
+The third step is not optional: a clean-up made last week has a copy of what they told. `UndoRows.expire` deletes the copies past their days, and `expiry_rider` puts it on the loop of `tombstones.sweep_forever`.
+
+Pass `name=""` when another contact has the same name, alone or inside a longer one. Then no node is «their own», and only what carries their id leaves.

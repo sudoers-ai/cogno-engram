@@ -317,7 +317,7 @@ async def test_a_stamped_node_with_no_relation_but_the_ones_only_they_read_goes(
 @pytest.mark.parametrize("name,kinds", [("Ada Quill", {"PERSON", "CONCEPT", "ORG"}), ("Ada", {"PERSON"}),
                                         ("Ada-Quill", {"PERSON"}), ("Bo", {"PERSON"}), ("A", set()),
                                         ("  ", set()), ("", set()), (None, set())],
-                         ids=repr)
+                         ids=lambda value: ("+".join(sorted(value)) or "no type") if isinstance(value, set) else repr(value))
 async def test_a_whole_name_is_theirs_under_any_type_and_one_word_only_as_a_person(name, kinds):
     graph = Graph()
     for kind in ("PERSON", "CONCEPT", "ORG"):

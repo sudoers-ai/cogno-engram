@@ -65,7 +65,7 @@ from typing import TYPE_CHECKING, Any, Optional, Protocol
 
 from cogno_engram.fold_migration import merge_fold_collisions
 from cogno_engram.graph_durability import is_non_entity, is_value_label
-from cogno_engram.map_upkeep._common import (BUSY, COPY_FAILED, EDGES, NODES, NOTHING_TO_UNDO,
+from cogno_engram.map_upkeep._common import (BUSY, COPY_FAILED, EDGES, EMPTIED, NODES, NOTHING_TO_UNDO,
                                              PLAN_CHANGED, PLAN_EXPIRED, PLAN_MISSING, TABLES, UNREADABLE,
                                              Connect, Touched, Trail, TrailEntry, UndoCopy, UpkeepRefused,
                                              carrier_failed, epoch, fetch, is_whole, keep_first, lock_graph,
@@ -579,7 +579,8 @@ async def undo(conn: Any, scope: str, parts: CleanupParts, *, actor: str,
                family: str = CLEANUP) -> "dict[str, Any]":
     """Put back the rows of the LAST run of ``family`` kept for this company: a clean-up, a night of the
     personas' limit (:data:`LIMIT`) or a purge that kept a copy (:data:`PURGE`). None undoes
-    another's."""
+    another's. A node that an erasure emptied is a node that is gone: neither what it was called nor a
+    relation of it comes back."""
     scope, copy, trail = required_scope(scope), needs_copy(parts.copy), needs_trail(parts.trail)
     if family not in FAMILIES:
         raise ValueError(f"not a family of runs; expected one of {FAMILIES}")
@@ -592,6 +593,8 @@ async def undo(conn: Any, scope: str, parts: CleanupParts, *, actor: str,
             raise UpkeepRefused(NOTHING_TO_UNDO)
         # The rows that were only changed go first: they give back the type a deleted one needs.
         nodes, edges = [await _kept(copy, conn, scope, run, table) for table in TABLES]
+        emptied = {i for i, in await fetch(
+            conn, f"SELECT id FROM knowledge_nodes WHERE scope = %s AND label = {EMPTIED}", (scope,))}
         for gone, row in nodes:
             taken = await fetch(
                 conn, "SELECT id FROM knowledge_nodes WHERE scope = %s AND id <> %s "
@@ -600,6 +603,8 @@ async def undo(conn: Any, scope: str, parts: CleanupParts, *, actor: str,
             if taken:
                 if gone:
                     same[row["id"]] = taken[0][0]
+                continue
+            if row["id"] in emptied:
                 continue
             done["nodes"] += await _put(conn, NODES, row, insert=gone)
         for gone, row in edges:
@@ -611,7 +616,7 @@ async def undo(conn: Any, scope: str, parts: CleanupParts, *, actor: str,
                 conn, "SELECT id FROM knowledge_edges WHERE scope = %s AND source_id = %s "
                       "AND target_id = %s AND relation = %s AND id <> %s",
                 (scope, row["source_id"], row["target_id"], row["relation"], row["id"]))
-            if len(stored) == len(ends) and not taken:
+            if len(stored) == len(ends) and not taken and not emptied & set(ends):
                 done["edges"] += await _put(conn, EDGES, row, insert=gone, marks=family == LIMIT)
         out = {**done, "not_restored": len(nodes) + len(edges) - done["nodes"] - done["edges"]}
         await record_first(trail, conn, TrailEntry(scope, ACTION_UNDO, actor, "knowledge_graph", out))

@@ -200,6 +200,11 @@ _FOREIGN = (
     "WHERE n.scope = %s AND e.scope <> %s")
 
 
+#: The label of a node that an erasure emptied (:func:`~cogno_engram.map_upkeep.purge.erase_contact`): its own
+#: id, and nothing of whom it was about.
+EMPTIED = "'#' || id::text"
+
+
 async def refuse_foreign(conn: Any, scope: str) -> None:
     if any(count for count, in await fetch(conn, _FOREIGN, (scope,) * 4)):
         raise UpkeepRefused(FOREIGN_ROWS, "a relation of another scope hangs on a node of this one")

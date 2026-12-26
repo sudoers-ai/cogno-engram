@@ -7,7 +7,8 @@ place), so it cascades with nothing.
 
 * :func:`erase_contact`: everything ONE contact left in one company, in ONE transaction: the relations
   only they may read, the node with their name, their id in the nodes they stamped and the rows of the undo
-  copy that name them. All of it leaves or none of it does, and the answer (:class:`Erasure`) says which.
+  copy that name them. All of it leaves or none of it does, and the answer (:class:`Erasure`) says which. A
+  node of theirs that a relation of ANOTHER company hangs on is emptied instead of deleted.
 * :func:`list_audiences` finds what is left by a prefix (a read) and :func:`write_list` writes it, one
   audience per line; :func:`purge_listed` deletes the audiences ON THAT LIST and nothing else, and
   counts before and after.
@@ -31,10 +32,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from cogno_engram.map_upkeep._common import (BAD_LIST, BUSY, COPY_MISSING, EDGES, NODES, PLAN_CHANGED,
-                                             Touched, Trail, TrailEntry, UndoCopy, UpkeepRefused, fetch,
-                                             forget_in, keep_first, lock_graph, needs_copy, needs_trail, or_busy,
-                                             record_first, required_scope)
+from cogno_engram.map_upkeep._common import (BAD_LIST, BUSY, COPY_MISSING, EDGES, EMPTIED, NODES,
+                                             PLAN_CHANGED, Touched, Trail, TrailEntry, UndoCopy,
+                                             UpkeepRefused, fetch, forget_in, keep_first, lock_graph,
+                                             needs_copy, needs_trail, or_busy, record_first, required_scope)
 from cogno_engram.map_upkeep.cleanup import PURGE, new_run
 from cogno_engram.map_upkeep.said import SearchName, name_is
 from cogno_engram.map_upkeep.undo_rows import contact_ids, finds_something_only
@@ -157,9 +158,9 @@ async def _edges_of(conn: Any, scope: str, audiences: "list[str]") -> "list[int]
 
 # ── everything one contact left ──────────────────────────────────────────────────────────
 
-COMPLETE, INCOMPLETE = "complete", "incomplete"
+COMPLETE = "complete"
 #: The closed list of what an erasure answers.
-STATES = (COMPLETE, INCOMPLETE, BUSY)
+STATES = (COMPLETE, BUSY)
 
 #: The relations of ANOTHER scope that hang on these nodes of this one, each with the node it hangs on.
 _FOREIGN_ON = (
@@ -173,11 +174,11 @@ _FOREIGN_ON = (
 class Erasure:
     """What :func:`erase_contact` did. ``state`` is the answer, one of :data:`STATES`:
 
-    * ``complete``: nothing the call was told to look for is left, also when there was nothing;
-    * ``incomplete``: all of it left but ``kept_nodes`` nodes with their name, which relations of ANOTHER
-      company hang on: a node takes its relations with it, and those are not this company's to delete. They
-      stay without the person's stamp and without a relation of this company. Asking again changes nothing:
-      somebody has to look at the ``foreign_relations`` first;
+    * ``complete``: nothing the call was told to look for can be read in this company, also when there was
+      nothing. ``kept_nodes`` of their nodes may still be there, EMPTIED, because relations of ANOTHER company
+      hang on them: a node takes its relations with it, and those are not this company's to delete. Such a
+      shell is called ``#`` and its own id, has no attribute, no vector and no relation of this company, and
+      keeps its id, its type and its dates. Asking again does not find it;
     * ``busy``: somebody was writing the graph. NOTHING left, and all of it has to be asked again.
 
     The counts describe what left and are never the answer: zero relations is a person who told nothing, or
@@ -192,7 +193,7 @@ class Erasure:
     unstamped: int = 0
     #: Rows of the undo copy that named them.
     copies: int = 0
-    #: What remains of an ``incomplete`` one: the nodes, and the relations of others that hold them there.
+    #: The shells: nodes of theirs that were emptied, and the relations of others that hold them there.
     kept_nodes: int = 0
     foreign_relations: int = 0
 
@@ -222,11 +223,12 @@ async def erase_contact(conn: Any, scope: str, contacts: "Sequence[str]", *, nam
     * the person's OWN node, the one of this company called ``name``, whatever its stamp or with none,
       and its relations with it. An extraction sometimes types a person as a concept, an object or an
       organization: a ``name`` of two words or more is theirs under any type, a single word («Rosa», and
-      «Rosa ´», whose accent landed on no letter) only as a ``PERSON``. One that a relation of another
-      company hangs on stays, and the answer is ``incomplete``;
+      «Rosa ´», whose accent landed on no letter) only as a ``PERSON``;
     * the nodes stamped with them (``attributes.identity_id``) that are left without relations. The stamp
       says whose turn wrote the node last, never whom the node is ABOUT, so one that has relations is the
       company's vocabulary: it stays, and loses the stamp;
+    * of a node of either kind that a relation of ANOTHER company hangs on, everything but the row: it is
+      emptied, and counted in ``kept_nodes``;
     * the rows of ``copy`` that name them (``UndoCopy.forget_contact``): a clean-up made last week has a
       copy of what they told. The table of the copy is created when it is not there yet.
 
@@ -283,20 +285,23 @@ async def _erase(conn: Any, scope: str, ids: "list[str]", called: str, copy: Und
         foreign = await fetch(conn, _FOREIGN_ON, (scope, nodes, scope) * 2)
         held = {node for node, _ in foreign}      # they would take a row of another company with them
         linked = {node for _, *ends in touching for node in ends}
-        gone, kept = (own | (stamped - linked)) - held, own & held
-        unstamp = stamped - gone
+        leaving = own | (stamped - linked)
+        gone, shells, unstamp = leaving - held, leaving & held, stamped - leaving
         edges = told | {i for i, *ends in touching if own & set(ends)}
         await _leave(conn, scope, {NODES: {i: True for i in gone}, EDGES: {i: True for i in edges}}, copy=None,
                      trail=trail, entry=TrailEntry(scope, ACTION_CONTACT, actor, "knowledge_graph", {
                          "nodes": len(gone), "edges": len(edges), "unstamped": len(unstamp),
-                         "kept_nodes": len(kept)}))
+                         "kept_nodes": len(shells)}))
+        if shells:
+            await conn.execute(f"UPDATE knowledge_nodes SET label = {EMPTIED}, attributes = '{{}}'::jsonb, "
+                               "embedding = NULL WHERE scope = %s AND id = ANY(%s)", (scope, sorted(shells)))
         if unstamp:
             await conn.execute("UPDATE knowledge_nodes SET attributes = attributes - 'identity_id' "
                                "WHERE scope = %s AND id = ANY(%s)", (scope, sorted(unstamp)))
         copies = await forget_in(copy, conn, scope, ids, name=called, id_pattern=id_pattern,
                                  search_name=search_name)
-    return Erasure(INCOMPLETE if kept else COMPLETE, len(edges), len(gone), len(unstamp), copies, len(kept),
-                   len({edge for node, edge in foreign if node in kept}))
+    return Erasure(COMPLETE, len(edges), len(gone), len(unstamp), copies, len(shells),
+                   len({edge for node, edge in foreign if node in shells}))
 
 
 def _is_theirs(stamp: str, ids: "list[str]", id_pattern: "Optional[str]") -> bool:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import stat
@@ -11,7 +12,7 @@ import pytest
 from cogno_engram.map_upkeep import PURGE, Erasure, UndoRows, UpkeepRefused, cleanup, erase_contact, purge_listed
 from cogno_engram.map_upkeep.purge import audience_pattern, check_list, list_audiences, read_list, write_list
 
-from map_upkeep_support import (COPY_TABLE, BrokenCopy, Graph, LinesTrail, LockNotAvailable, parts, right,
+from map_upkeep_support import (COPY_TABLE, BrokenCopy, Graph, LinesTrail, LockNotAvailable, canon, parts, right,
                                 same_folded)
 
 COPY = UndoRows(COPY_TABLE)
@@ -107,9 +108,9 @@ async def test_a_fault_at_any_statement_never_leaves_half_a_person():
 
 
 def test_a_count_of_zero_is_not_the_answer():
-    assert Erasure("complete") and not Erasure("busy") and not Erasure("incomplete", kept_nodes=1)
+    assert Erasure("complete") and Erasure("complete", kept_nodes=1) and not Erasure("busy")
     assert Erasure("complete") != 0 != Erasure("busy")
-    for state in ("done", "", None, 0, True):
+    for state in ("done", "incomplete", "", None, 0, True):
         with pytest.raises(ValueError):
             Erasure(state)
 
@@ -383,37 +384,79 @@ async def test_a_search_that_gives_no_answer_erases_nobody():
 
 
 async def test_a_relation_of_another_company_that_is_not_on_their_nodes_stops_nothing():
-    """It hangs on somebody else's node, or on one they only stamped, which is not «their own»."""
-    for on in ("ben", "bare"):
-        graph, p = await whole()
-        graph.edge(graph.node("Chess", scope="globex"), "NEAR", p[on], scope="globex")
-        theirs = [graph.rows_of_the_graph()[N][-1], graph.rows_of_the_graph()[E][-1]]
-        out = await erase(graph, name="Ada Quill")
-        kept = on == "bare"                                # a node with a relation is somebody's word: it stays
-        assert out == Erasure("complete", relations=2, nodes=2 - kept, unstamped=1 + kept, copies=4)
-        assert p["own"] not in graph.nodes and (p["bare"] in graph.nodes) is kept
-        assert [graph.rows_of_the_graph()[N][-1], graph.rows_of_the_graph()[E][-1]] == theirs
+    graph, p = await whole()
+    graph.edge(graph.node("Chess", scope="globex"), "NEAR", p["ben"], scope="globex")
+    theirs = [graph.rows_of_the_graph()[N][-1], graph.rows_of_the_graph()[E][-1]]
+    assert await erase(graph, name="Ada Quill") == Erasure("complete", relations=2, nodes=2, unstamped=1, copies=4)
+    assert not {p["own"], p["bare"]} & set(graph.nodes)
+    assert [graph.rows_of_the_graph()[N][-1], graph.rows_of_the_graph()[E][-1]] == theirs
+
+
+def of_node(graph, node):
+    """Everything of one node but its dates."""
+    return graph.one("SELECT id, scope, label, node_type, attributes, embedding FROM knowledge_nodes WHERE id = ?", node)
+
+
+async def pinned(node, flip=False):
+    """:func:`whole`, where two relations of another company hang on one node, which says all it can of the person."""
+    graph, p = await whole()
+    graph.db.execute("UPDATE knowledge_nodes SET attributes = ? WHERE id = ?", (canon(
+        {"identity_id": "ada", "aliases": ["Adinha"], "phone": "555-0100", "note": "lives at 12 Elm Street"}), p[node]))
+    away = graph.node("Chess", scope="globex")
+    return graph, p, [graph.edge(*((p[node], r, away) if flip else (away, r, p[node])), scope="globex")
+                      for r in ("NEAR", "AT")]
 
 
 @pytest.mark.parametrize("flip", [False, True], ids=["target", "source"])
-async def test_their_own_node_that_another_company_uses_stays_and_the_answer_says_it_is_there(flip):
-    """All the rest of the person leaves, and the row of the other company does not."""
-    graph, p = await whole()
-    graph.db.execute("UPDATE knowledge_nodes SET attributes = '{\"identity_id\":\"ada\"}' WHERE id = ?", (p["own"],))
-    away = graph.node("Chess", scope="globex")
-    foreign = [graph.edge(*((p["own"], r, away) if flip else (away, r, p["own"])), scope="globex")
-               for r in ("NEAR", "AT")]
+async def test_a_node_of_theirs_that_another_company_uses_is_emptied_and_the_person_is_gone(flip):
+    """It stays for the row of the other company, with nothing of whom it was about."""
+    graph, p, foreign = await pinned("own", flip)
     out = await erase(graph, name="Ada Quill")
-    assert out == Erasure("incomplete", relations=2, nodes=1, unstamped=2, copies=4, kept_nodes=1, foreign_relations=2)
-    assert not out and not out.complete
+    assert out == Erasure("complete", relations=2, nodes=1, unstamped=1, copies=4, kept_nodes=1, foreign_relations=2)
+    assert out and out.complete and graph.ids(E, "globex") == foreign and len(graph.edges) == 1
     assert graph.nodes == [p["own"], p["word"], p["ben"], p["other"], p["loose"]]
-    assert graph.ids(E, "globex") == foreign and graph.copied() and len(graph.edges) == 1
-    assert graph.one("SELECT attributes FROM knowledge_nodes WHERE id = ?", p["own"]) == ({},)
+    assert of_node(graph, p["own"]) == (p["own"], "acme", f"#{p['own']}", "PERSON", {}, None)
+    assert not re.search("ada|quill|555|elm", json.dumps(graph.rows_of_the_graph(), default=str), re.I)
+    assert graph.one("SELECT detail FROM trail_lines") == ({"nodes": 1, "edges": 2, "unstamped": 1, "kept_nodes": 1},)
     before = graph.rows_of_the_graph()
-    assert await erase(graph, name="Ada Quill") == Erasure("incomplete", kept_nodes=1, foreign_relations=2)
-    assert graph.rows_of_the_graph() == before
-    graph.db.execute("DELETE FROM knowledge_edges WHERE scope = 'globex'")
-    assert await erase(graph, name="Ada Quill") == Erasure("complete", nodes=1)
+    assert await erase(graph, name="Ada Quill") == Erasure("complete") and graph.rows_of_the_graph() == before
+
+
+async def test_a_node_they_only_stamped_that_another_company_uses_is_emptied_too():
+    """With no name to look for (somebody else has it), the stamp alone says that the node is theirs."""
+    graph, p, foreign = await pinned("bare")
+    graph.db.execute("UPDATE knowledge_nodes SET label = 'Ada Quill', node_type = 'ORG' WHERE id = ?", (p["bare"],))
+    out = await erase(graph)
+    assert out == Erasure("complete", relations=1, unstamped=1, copies=3, kept_nodes=1, foreign_relations=2)
+    assert of_node(graph, p["bare"]) == (p["bare"], "acme", f"#{p['bare']}", "ORG", {}, None)
+    assert of_node(graph, p["own"])[2] == "Ada Quill" and graph.ids(E, "globex") == foreign
+
+
+async def test_a_word_of_the_company_that_another_one_uses_only_loses_the_stamp():
+    graph, p, _ = await pinned("word")
+    out = await erase(graph)
+    assert (out.state, out.unstamped, out.kept_nodes, out.foreign_relations) == ("complete", 1, 0, 0)
+    assert of_node(graph, p["word"])[2:5] == ("Pottery", "CONCEPT", {
+        "aliases": ["Adinha"], "phone": "555-0100", "note": "lives at 12 Elm Street"})
+
+
+async def test_an_undo_gives_nothing_back_to_a_node_that_was_emptied():
+    """A clean-up of last week changed the node, and a purge took what somebody else told of it. The node is still there,
+    so the two copies would find it."""
+    graph = Graph()
+    ada = graph.node("Ada Quill", "PERSON")
+    graph.edge(ada, "TREATED_AT", graph.node("Clinic"), audience="identity:ben", why="a cough")
+    await COPY.prepare(graph)
+    await COPY.keep(graph, "acme", "1", N, {ada: False})
+    await listed(graph, "identity:ben", prefix="ben", copy=COPY)
+    graph.db.execute("UPDATE knowledge_nodes SET attributes = '{\"identity_id\":\"ada\"}' WHERE id = ?", (ada,))
+    graph.edge(graph.node("Chess", scope="globex"), "NEAR", ada, scope="globex")
+    assert (await erase(graph)).kept_nodes == 1
+    before = graph.rows_of_the_graph()
+    assert await cleanup.undo(graph, "acme", parts(), actor="kim") == {"nodes": 0, "edges": 0, "not_restored": 1}
+    assert await cleanup.undo(graph, "acme", parts(), actor="kim", family=PURGE) == {
+        "nodes": 0, "edges": 0, "not_restored": 1}
+    assert graph.rows_of_the_graph() == before and of_node(graph, ada)[2] == f"#{ada}"
 
 
 async def test_everything_is_read_under_the_lock_of_the_graph():

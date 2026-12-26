@@ -34,7 +34,7 @@ from typing import Any, Optional
 from cogno_engram.map_upkeep._common import (BAD_LIST, BUSY, COPY_MISSING, EDGES, NODES, PLAN_CHANGED,
                                              Touched, Trail, TrailEntry, UndoCopy, UpkeepRefused, fetch,
                                              forget_in, keep_first, lock_graph, needs_copy, needs_trail, or_busy,
-                                             record_first, refuse_foreign, required_scope)
+                                             record_first, required_scope)
 from cogno_engram.map_upkeep.cleanup import PURGE, new_run
 from cogno_engram.map_upkeep.said import SearchName, name_is
 from cogno_engram.map_upkeep.undo_rows import contact_ids, finds_something_only
@@ -157,9 +157,16 @@ async def _edges_of(conn: Any, scope: str, audiences: "list[str]") -> "list[int]
 
 # ── everything one contact left ──────────────────────────────────────────────────────────
 
-COMPLETE = "complete"
+COMPLETE, INCOMPLETE = "complete", "incomplete"
 #: The closed list of what an erasure answers.
-STATES = (COMPLETE, BUSY)
+STATES = (COMPLETE, INCOMPLETE, BUSY)
+
+#: The relations of ANOTHER scope that hang on these nodes of this one, each with the node it hangs on.
+_FOREIGN_ON = (
+    "SELECT n.id, e.id FROM knowledge_nodes n JOIN knowledge_edges e ON e.source_id = n.id "
+    "WHERE n.scope = %s AND n.id = ANY(%s) AND e.scope <> %s UNION "
+    "SELECT n.id, e.id FROM knowledge_nodes n JOIN knowledge_edges e ON e.target_id = n.id "
+    "WHERE n.scope = %s AND n.id = ANY(%s) AND e.scope <> %s")
 
 
 @dataclass(frozen=True)
@@ -167,10 +174,14 @@ class Erasure:
     """What :func:`erase_contact` did. ``state`` is the answer, one of :data:`STATES`:
 
     * ``complete``: nothing the call was told to look for is left, also when there was nothing;
+    * ``incomplete``: all of it left but ``kept_nodes`` nodes with their name, which relations of ANOTHER
+      company hang on: a node takes its relations with it, and those are not this company's to delete. They
+      stay without the person's stamp and without a relation of this company. Asking again changes nothing:
+      somebody has to look at the ``foreign_relations`` first;
     * ``busy``: somebody was writing the graph. NOTHING left, and all of it has to be asked again.
 
-    The counts describe a ``complete`` one and are never the answer: zero relations is a person who told
-    nothing, or a person who is all still there. So the value itself is true only when it is complete:
+    The counts describe what left and are never the answer: zero relations is a person who told nothing, or
+    a person who is all still there. So the value itself is true only when it is complete:
     ``if not await erase_contact(…)`` is the person who has to be tried again."""
     state: str
     #: Relations that left: the ones only they may read, and the ones of their own node.
@@ -181,6 +192,9 @@ class Erasure:
     unstamped: int = 0
     #: Rows of the undo copy that named them.
     copies: int = 0
+    #: What remains of an ``incomplete`` one: the nodes, and the relations of others that hold them there.
+    kept_nodes: int = 0
+    foreign_relations: int = 0
 
     def __post_init__(self) -> None:
         if self.state not in STATES:
@@ -208,7 +222,8 @@ async def erase_contact(conn: Any, scope: str, contacts: "Sequence[str]", *, nam
     * the person's OWN node, the one of this company called ``name``, whatever its stamp or with none,
       and its relations with it. An extraction sometimes types a person as a concept, an object or an
       organization: a ``name`` of two words or more is theirs under any type, a single word («Rosa», and
-      «Rosa ´», whose accent landed on no letter) only as a ``PERSON``;
+      «Rosa ´», whose accent landed on no letter) only as a ``PERSON``. One that a relation of another
+      company hangs on stays, and the answer is ``incomplete``;
     * the nodes stamped with them (``attributes.identity_id``) that are left without relations. The stamp
       says whose turn wrote the node last, never whom the node is ABOUT, so one that has relations is the
       company's vocabulary: it stays, and loses the stamp;
@@ -247,7 +262,6 @@ async def _erase(conn: Any, scope: str, ids: "list[str]", called: str, copy: Und
     named = len(called.strip()) >= 2              # one letter is not somebody's name
     async with conn.transaction():
         await lock_graph(conn)                    # a relation written meanwhile would leave with its node
-        await refuse_foreign(conn, scope)
         told = set(await _edges_of(conn, scope, [audience_for(i) for i in ids]))
         rows = await fetch(
             conn, "SELECT n.id, n.label, n.node_type, n.attributes->>'identity_id' FROM knowledge_nodes n "
@@ -258,25 +272,31 @@ async def _erase(conn: Any, scope: str, ids: "list[str]", called: str, copy: Und
             theirs = {label: name_is(search_name, called, label) is True
                       for label in {r[1] for r in rows if named and (full or r[2] == "PERSON")}}
             own = {r[0] for r in rows if (full or r[2] == "PERSON") and theirs.get(r[1])}
-            return own, {r[0] for r in rows if r[3] is not None and _is_theirs(r[3], ids, id_pattern)} - own
+            return own, {r[0] for r in rows if r[3] is not None and _is_theirs(r[3], ids, id_pattern)}
 
         own, stamped = await asyncio.to_thread(decide)
+        nodes = sorted(own | stamped)
         touching = [r for r in await fetch(
             conn, "SELECT id, source_id, target_id FROM knowledge_edges WHERE scope = %s "
                   "AND (source_id = ANY(%s) OR target_id = ANY(%s)) ORDER BY id",
-            (scope, sorted(own | stamped), sorted(own | stamped))) if r[0] not in told]
-        unstamp = stamped & {node for _, *ends in touching for node in ends}
-        gone = own | (stamped - unstamp)
+            (scope, nodes, nodes)) if r[0] not in told]
+        foreign = await fetch(conn, _FOREIGN_ON, (scope, nodes, scope) * 2)
+        held = {node for node, _ in foreign}      # they would take a row of another company with them
+        linked = {node for _, *ends in touching for node in ends}
+        gone, kept = (own | (stamped - linked)) - held, own & held
+        unstamp = stamped - gone
         edges = told | {i for i, *ends in touching if own & set(ends)}
         await _leave(conn, scope, {NODES: {i: True for i in gone}, EDGES: {i: True for i in edges}}, copy=None,
                      trail=trail, entry=TrailEntry(scope, ACTION_CONTACT, actor, "knowledge_graph", {
-                         "nodes": len(gone), "edges": len(edges), "unstamped": len(unstamp)}))
+                         "nodes": len(gone), "edges": len(edges), "unstamped": len(unstamp),
+                         "kept_nodes": len(kept)}))
         if unstamp:
             await conn.execute("UPDATE knowledge_nodes SET attributes = attributes - 'identity_id' "
                                "WHERE scope = %s AND id = ANY(%s)", (scope, sorted(unstamp)))
         copies = await forget_in(copy, conn, scope, ids, name=called, id_pattern=id_pattern,
                                  search_name=search_name)
-    return Erasure(COMPLETE, len(edges), len(gone), len(unstamp), copies)
+    return Erasure(INCOMPLETE if kept else COMPLETE, len(edges), len(gone), len(unstamp), copies, len(kept),
+                   len({edge for node, edge in foreign if node in kept}))
 
 
 def _is_theirs(stamp: str, ids: "list[str]", id_pattern: "Optional[str]") -> bool:

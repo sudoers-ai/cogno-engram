@@ -141,19 +141,20 @@ async def forget(conn, scope, contact, name, trail, copy):
     open_requests.add((scope, contact))
     erased = await erase_contact(conn, scope, [contact], name=name, copy=copy, trail=trail, actor="kim",
                                  search_name=search_name, id_pattern=id_inside(contact))
-    if erased:                                   # not «it answered»: a busy graph answers too
+    if erased:                                   # not «it answered»: busy and incomplete answer too
         open_requests.discard((scope, contact))
     return erased
 ```
 
-The four things a person leaves go in **one transaction**: the relations only they may read, the node with their name, their id in the nodes they stamped, and the rows of the undo copy that name them (a clean-up made last week has a copy of what they told). All of them leave or none does. The answer is an `Erasure`, and its `state` is the only thing that says which:
+The four things a person leaves go in **one transaction**: the relations only they may read, the node with their name, their id in the nodes they stamped, and the rows of the undo copy that name them (a clean-up made last week has a copy of what they told). All of them leave or none does, with one exception, and it is said. The answer is an `Erasure`, and its `state` is the only thing that says which:
 
 | `state` | What it means |
 | --- | --- |
 | `complete` | nothing that was looked for is left. The counts (`relations`, `nodes`, `unstamped`, `copies`) say what there was, and all of them may be zero |
+| `incomplete` | a relation of **another company** hangs on the node with their name. That node stays (`kept_nodes`), because it would take a row of the other company with it; all the rest left. Asking again changes nothing: somebody looks at the `foreign_relations` first |
 | `busy` | somebody was writing the graph. **Nothing left**, and the person has to be asked for again |
 
-An `Erasure` is true only when it is `complete`: in the example, a person whose erasure found the graph busy stays in `open_requests`, to be asked for again. Any other refusal is an `UpkeepRefused`, as everywhere here, and it means the same: nothing left.
+An `Erasure` is true only when it is `complete`: in the example, any other answer leaves the person in `open_requests`. Any other refusal is an `UpkeepRefused`, as everywhere here, and it means that nothing left.
 
 The two rules are what makes it whole. `search_name` finds the node an extraction wrote with other accents, other capitals or two spaces, and the same words in another order; `id_pattern` finds the id inside a longer stamp and in the rest of a copied row, where a node may quote it. Without them only the same text is theirs, what is written otherwise **stays**, and `complete` cannot say so: it answers for what it was told to look for. Two spellings with different accents («Zoé» and «Zoè») are a question for `search_name`, so that node stays too.
 

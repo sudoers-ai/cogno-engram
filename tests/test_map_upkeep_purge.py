@@ -107,7 +107,7 @@ async def test_a_fault_at_any_statement_never_leaves_half_a_person():
 
 
 def test_a_count_of_zero_is_not_the_answer():
-    assert Erasure("complete") and not Erasure("busy")
+    assert Erasure("complete") and not Erasure("busy") and not Erasure("incomplete", kept_nodes=1)
     assert Erasure("complete") != 0 != Erasure("busy")
     for state in ("done", "", None, 0, True):
         with pytest.raises(ValueError):
@@ -167,7 +167,8 @@ async def test_the_relations_of_one_contact_leave_and_no_other():
     assert graph.edges == [e["acme", n] for n in (2, 3, 4, 5)] and len(graph.ids(E, "globex")) == 6
     assert graph.rows_of_the_graph()[N] == before          # the company's own nodes stay
     assert graph.one("SELECT scope, action, actor, target, detail FROM trail_lines") == (
-        "acme", "graph.erase_contact", "kim", "knowledge_graph", {"edges": 2, "nodes": 0, "unstamped": 0})
+        "acme", "graph.erase_contact", "kim", "knowledge_graph", {"edges": 2, "nodes": 0, "unstamped": 0,
+                                                                     "kept_nodes": 0})
     assert (await erase(graph)).relations == 0
 
 
@@ -290,7 +291,7 @@ async def test_their_node_goes_a_bare_stamp_goes_and_the_companys_loses_the_stam
     assert graph.one("SELECT attributes FROM knowledge_nodes WHERE id = ?", p["other"]) == ({"identity_id": "ben"},)
     assert graph.one("SELECT attributes FROM knowledge_nodes WHERE id = ?", theirs) == ({"identity_id": "ada"},)
     assert graph.one("SELECT action, detail FROM trail_lines") == (
-        "graph.erase_contact", {"nodes": 2, "edges": 1, "unstamped": 1})
+        "graph.erase_contact", {"nodes": 2, "edges": 1, "unstamped": 1, "kept_nodes": 0})
 
 
 async def test_a_stamped_node_whose_only_relation_leaves_with_their_node_is_the_companys():
@@ -381,13 +382,38 @@ async def test_a_search_that_gives_no_answer_erases_nobody():
     assert graph.everything() == before and "ada" not in said
 
 
-async def test_a_node_of_theirs_with_a_relation_of_another_company_stops_it():
-    graph = Graph()
-    own = graph.node("Ada Quill", "PERSON")
-    graph.edge(graph.node("Chess", scope="globex"), "NEAR", own, scope="globex")
-    before = graph.everything()
-    await refused("foreign_rows", erase(graph, name="Ada Quill"))
-    assert graph.everything() == before
+async def test_a_relation_of_another_company_that_is_not_on_their_nodes_stops_nothing():
+    """It hangs on somebody else's node, or on one they only stamped, which is not «their own»."""
+    for on in ("ben", "bare"):
+        graph, p = await whole()
+        graph.edge(graph.node("Chess", scope="globex"), "NEAR", p[on], scope="globex")
+        theirs = [graph.rows_of_the_graph()[N][-1], graph.rows_of_the_graph()[E][-1]]
+        out = await erase(graph, name="Ada Quill")
+        kept = on == "bare"                                # a node with a relation is somebody's word: it stays
+        assert out == Erasure("complete", relations=2, nodes=2 - kept, unstamped=1 + kept, copies=4)
+        assert p["own"] not in graph.nodes and (p["bare"] in graph.nodes) is kept
+        assert [graph.rows_of_the_graph()[N][-1], graph.rows_of_the_graph()[E][-1]] == theirs
+
+
+@pytest.mark.parametrize("flip", [False, True], ids=["target", "source"])
+async def test_their_own_node_that_another_company_uses_stays_and_the_answer_says_it_is_there(flip):
+    """All the rest of the person leaves, and the row of the other company does not."""
+    graph, p = await whole()
+    graph.db.execute("UPDATE knowledge_nodes SET attributes = '{\"identity_id\":\"ada\"}' WHERE id = ?", (p["own"],))
+    away = graph.node("Chess", scope="globex")
+    foreign = [graph.edge(*((p["own"], r, away) if flip else (away, r, p["own"])), scope="globex")
+               for r in ("NEAR", "AT")]
+    out = await erase(graph, name="Ada Quill")
+    assert out == Erasure("incomplete", relations=2, nodes=1, unstamped=2, copies=4, kept_nodes=1, foreign_relations=2)
+    assert not out and not out.complete
+    assert graph.nodes == [p["own"], p["word"], p["ben"], p["other"], p["loose"]]
+    assert graph.ids(E, "globex") == foreign and graph.copied() and len(graph.edges) == 1
+    assert graph.one("SELECT attributes FROM knowledge_nodes WHERE id = ?", p["own"]) == ({},)
+    before = graph.rows_of_the_graph()
+    assert await erase(graph, name="Ada Quill") == Erasure("incomplete", kept_nodes=1, foreign_relations=2)
+    assert graph.rows_of_the_graph() == before
+    graph.db.execute("DELETE FROM knowledge_edges WHERE scope = 'globex'")
+    assert await erase(graph, name="Ada Quill") == Erasure("complete", nodes=1)
 
 
 async def test_everything_is_read_under_the_lock_of_the_graph():

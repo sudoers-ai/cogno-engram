@@ -357,6 +357,50 @@ def test_the_object_of_an_answer_is_the_one_with_the_most_keys():
     assert reply.json_object('x{"a": 1}') == reply.json_object(' {"a": 1} ') == {"a": 1}
 
 
+def test_a_value_is_looked_for_only_where_one_may_begin():
+    """Everything a value may begin with is passed over whole, and a letter beside it is prose."""
+    whole = '-5 -0.5e3 -Infinity Infinity NaN true false null 12 "a {b}" [1, {"c": 1}] - -x tru nul Inf 01 '
+    assert reply.json_object(whole) is None
+    assert reply.json_object(whole + '{"a": [1, {"b": 2}]} x') == {"a": [1, {"b": 2}]}
+
+
+def test_an_answer_with_a_hundred_that_open_nothing_is_read_and_one_with_more_is_not():
+    assert reply.json_object("[x " * 100 + '{"a": 1}') == {"a": 1}
+    assert reply.json_object("[x " * 101 + '{"a": 1}') is None and reply.json_object('{"a": 1}' + "[x " * 101) is None
+
+
+class Counting(json.JSONDecoder):
+    """The decoder, with what it went over written down. It takes any nesting, as the one of a newer Python does:
+    where this one gives up, it goes to the end of the text and finds that nothing was closed."""
+
+    steps = 0
+
+    def raw_decode(self, text, idx=0):
+        try:
+            value, end = super().raw_decode(text, idx)
+        except RecursionError:
+            end = len(text)
+            raise json.JSONDecodeError("Expecting value", text, end) from None
+        except json.JSONDecodeError as exc:
+            end = len(text) if exc.msg.startswith("Unterminated") else exc.pos + 1
+            raise
+        finally:
+            Counting.steps += end - idx
+        return value, end
+
+
+@pytest.mark.parametrize("unit", ["[", '{"a":', '["a",', '"\\', "x", "[1] ", '"a\n'],
+                         ids=["lists", "objects", "lists with a text", "quotes", "prose", "whole lists", "broken texts"])
+def test_twice_the_answer_is_twice_the_work_and_not_four_times(unit, monkeypatch):
+    monkeypatch.setattr(reply.json, "JSONDecoder", Counting)
+    work = []
+    for size in (4000, 8000, 16_000):
+        Counting.steps = 1
+        assert reply.json_object((unit * size)[:size]) is None
+        work.append(Counting.steps)
+    assert work[1] <= 2.1 * work[0] and work[2] <= 2.1 * work[1], work
+
+
 def test_an_envelope_is_one_key_of_the_list_with_a_text():
     assert reply.open_envelope(' {"Message": "hi"} ') == "hi"
     for closed in ('{"note": "hi"}', '{"text": "hi", "a": "b"}', '{"text": 5}', '{"text": " "}', '{"text": "hi"} x',

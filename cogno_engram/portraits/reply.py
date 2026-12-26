@@ -6,13 +6,19 @@ import json
 import re
 from typing import Any, Optional
 
-__all__ = ["MAX_REPLY_CHARS", "json_object", "live_marks", "open_envelope", "strip_thinking",
-           "unfinished_thinking"]
+__all__ = ["MAX_FALSE_STARTS", "MAX_REPLY_CHARS", "json_object", "live_marks", "open_envelope",
+           "strip_thinking", "unfinished_thinking"]
 
 #: An answer longer than this is not read at all. A portrait is a page at most, and every step below may
 #: have to look at a text more than once.
 MAX_REPLY_CHARS = 20_000
 
+#: How many braces, brackets and quotes that open nothing are looked at. Each of them may read to the end of the
+#: answer before it is found to be none, so without a limit a run of them costs the square of its length.
+MAX_FALSE_STARTS = 100
+
+#: Where a JSON value may begin. Every other character is prose, and is not tried.
+_VALUE = re.compile(r'[{\["]|-?[0-9]|true|false|null|NaN|-?Infinity')
 _THINKING = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.DOTALL | re.IGNORECASE)
 _TAG = re.compile(r"</?think(?:ing)?>", re.IGNORECASE)
 #: An address, a link and a tag: what a page or a mail program makes live. No portrait holds one.
@@ -60,18 +66,19 @@ def open_envelope(text: str) -> "Optional[str]":
 
 def json_object(text: str) -> "Optional[dict[str, Any]]":
     """The JSON object of an answer, or ``None``. A model may write around it, or write an empty one first:
-    the object with the most keys is the answer, the first of them on a tie."""
+    the object with the most keys is the answer, the first of them on a tie. An answer with more than
+    :data:`MAX_FALSE_STARTS` that open nothing is not read."""
     decoder = json.JSONDecoder()
     found: "list[dict[str, Any]]" = []
-    at = 0
-    while at < len(text):
-        if text[at] in " \t\r\n,":
-            at += 1
-            continue
+    at = false_starts = 0
+    while (start := _VALUE.search(text, at)) is not None:
         try:
-            value, at = decoder.raw_decode(text, at)
-        except json.JSONDecodeError:
-            at += 1                               # not a value here: prose around the object
+            value, at = decoder.raw_decode(text, start.start())
+        except json.JSONDecodeError:              # it opens nothing: what follows it may
+            false_starts += 1
+            if false_starts > MAX_FALSE_STARTS:
+                return None
+            at = start.start() + 1
             continue
         except (ValueError, RecursionError):      # a number or a nesting no reader takes
             return None

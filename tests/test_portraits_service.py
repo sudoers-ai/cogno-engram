@@ -911,6 +911,69 @@ async def test_nothing_is_asked_after_a_person_was_forgotten(kind, step):
     assert asked[-1] == step and model.seen == [] and len(desk.shelf) == 0
 
 
+class Net(Model):
+    """A provider: its tokens are spent as soon as it answers. ``stubborn`` finishes what it began when it is told
+    to stop, and answers."""
+
+    def __init__(self, said, stubborn):
+        super().__init__()
+        self.said, self.stubborn, self.at, self.model = said, stubborn, asyncio.Event(), "net"
+
+    async def generate(self, system, prompt):
+        await asyncio.sleep(0)
+        self.at.set()                                 # the test goes on now, before whoever waits for this answer
+        if self.stubborn:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                pass
+        return self.said
+
+
+@KINDS
+@pytest.mark.parametrize("stubborn", [False, True], ids=["it had just answered", "it answers all the same"])
+async def test_an_answer_that_comes_while_the_person_is_forgotten_is_paid_for(kind, stubborn):
+    net = Net((good(kind), 100, 20), stubborn)
+    desk = Desk(kind=kind, model_for=lambda *a: net)
+    writing = asyncio.ensure_future(desk.write(rows(kind)))
+    await net.at.wait()
+    assert await p.forget_person(company="acme", person="p-17", holders={"desk": desk.engine})
+    refused = await refusal(writing)
+    assert (refused.reason, refused.spend) == ("forgotten", p.Spend("kim", "net", 100, 20, calls=1, answered=1))
+    assert desk.used == [p.Usage(kind, "acme", "kim", "net", 100, 20)] and len(desk.shelf) == 0
+
+
+@KINDS
+async def test_an_answer_that_came_when_the_caller_gave_up_is_paid_for(kind):
+    net = Net((good(kind), 100, 20), stubborn=False)
+    desk = Desk(kind=kind, model_for=lambda *a: net)
+    writing = asyncio.ensure_future(desk.write(rows(kind)))
+    await net.at.wait()
+    writing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await writing
+    assert desk.used == [p.Usage(kind, "acme", "kim", "net", 100, 20)]
+    assert len(desk.shelf) == desk.shelf.held("acme", "p-17") == 0
+
+
+@KINDS
+async def test_an_answer_of_no_shape_that_comes_then_is_not_paid_for_and_changes_nothing(kind):
+    for gives_up in (False, True):
+        net = Net("only a text", stubborn=False)
+        desk = Desk(kind=kind, model_for=lambda *a: net)
+        writing = asyncio.ensure_future(desk.write(rows(kind)))
+        await net.at.wait()
+        if gives_up:
+            writing.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await writing
+        else:
+            assert await desk.engine.forget("acme", "p-17") == 1
+            refused = await refusal(writing)
+            assert (refused.reason, refused.spend.calls, refused.spend.answered) == ("forgotten", 1, 0)
+        assert desk.used == []
+
+
 @pytest.mark.parametrize("personal", [False, True], ids=["a good answer", "a refused one"])
 async def test_a_person_forgotten_while_their_answer_is_read_is_forgotten(personal):
     """The check of personal data is the caller's, and the last step before something is kept."""

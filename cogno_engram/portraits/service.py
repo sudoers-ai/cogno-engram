@@ -69,7 +69,8 @@ class PortraitParts:
     #: ``(text, place)`` → the text a prompt may carry.
     guard: "Optional[Guard]"
     model_for: ModelFor
-    #: Told of every answer of a model, the refused ones too: they cost the same.
+    #: Told of every answer of a model, the refused ones too, and the ones that came while the person was being
+    #: forgotten: they cost the same.
     on_usage: OnUsage
     #: Where portraits are kept. The two kinds may share one.
     shelf: PortraitShelf
@@ -114,18 +115,25 @@ class _Errand:
         if self.void:
             raise _Void
 
-    async def wait(self, step: "Awaitable[Any]") -> Any:
-        """What ``step`` answers, unless the person is forgotten meanwhile."""
+    async def wait(self, step: "Awaitable[Any]",
+                   came: "Optional[Callable[[Any], Awaitable[None]]]" = None) -> Any:
+        """What ``step`` answers, unless the person is forgotten meanwhile. ``came`` is told of every answer that
+        came, and before anything else is decided: it was spent, also when the person was forgotten or the caller
+        gave up in the same moment. It does not raise."""
         task = asyncio.ensure_future(step)
         self._step = task
         try:
             answer = await task
         except (asyncio.CancelledError, Exception):
+            if came is not None and task.done() and not task.cancelled() and task.exception() is None:
+                await came(task.result())         # it had answered, and it is the caller that gave up
             if self.void:                         # whatever the step made of being stopped
                 raise _Void from None
             raise                                 # it failed by itself, or it is the caller that gave up
         finally:
             self._step = None
+        if came is not None:
+            await came(answer)
         self.check()
         return answer
 
@@ -347,22 +355,29 @@ class _Desk(Generic[_Texts]):
         """The answer, already paid for, or ``None``. Whatever a model raises may quote the prompt it was sent,
         so its class is all that is kept of it."""
         name = str(getattr(model, "model", "") or "unknown")
+        said: "list[Any]" = []
+
+        async def came(answer: Any) -> None:
+            try:
+                text, tokens_in, tokens_out = answer
+            except Exception as exc:              # noqa: BLE001 — an answer of another shape is none
+                self._model_failed(exc)
+                return
+            asked, answered = whole_or_none(tokens_in), whole_or_none(tokens_out)
+            usage = Usage(self.kind, work.blank.company, ledger.spent.actor, name, asked or 0, answered or 0,
+                          measured=asked is not None and answered is not None)
+            ledger.answered(usage, await report_usage(self._parts.on_usage, usage))
+            said.append(text)
         ledger.calling(name)
-        answer: Any = None
         try:
-            answer = await errand.wait(answer_of(model.generate, work.system, work.prompt))
-            text, tokens_in, tokens_out = answer
+            await errand.wait(answer_of(model.generate, work.system, work.prompt), came)
         except _Void:
             raise
         except Exception as exc:                  # noqa: BLE001 — every failure of a model is one reason
             self._model_failed(exc)
+        if not said:
             return None
-        came, went = whole_or_none(tokens_in), whole_or_none(tokens_out)
-        usage = Usage(self.kind, work.blank.company, ledger.spent.actor, name, came or 0, went or 0,
-                      measured=came is not None and went is not None)
-        ledger.answered(usage, await report_usage(self._parts.on_usage, usage))
-        errand.check()
-        return text if isinstance(text, str) else ""
+        return said[0] if isinstance(said[0], str) else ""
 
     def _model_failed(self, exc: BaseException) -> None:
         logger.warning("stage=portraits event=portrait_model_failed kind=%s error=%s", self.kind,

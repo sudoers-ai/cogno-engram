@@ -73,12 +73,21 @@ portrait = await relations.write(company="acme", person="p-17", role="MANAGER", 
 
 * a **name** is a run of capitals, and has to be a run of words inside ONE label the model was sent. «Ana Vale» made of «Ana Prado» and «Rui Vale» is refused;
 * a **relation**, as its code or in words of `phrases`, has to be one the facts hold;
-* an address, a link or a tag (`@`, `://`, `<`) is in no portrait, and the facts sent back as JSON are not a paragraph;
+* an **address, a link or a tag** is in no portrait: `@`, `//`, `http:/`, `www.`, a domain with a path (`shop.example/pay`), a link of markdown (`[pay](shop.example)`), `<`, and a character written by its name or its number (`&lt;`, `&#64;`). The text is looked at as a page shows it, so wide letters and characters of no width hide none of them;
+* the **facts sent back** as JSON are not a paragraph;
 * **personal data**: `find_pii(text)` is asked about the paragraph as it will be read, and only the literal `False` means «none». A telephone number is refused as `flagged`, and a check that fails as `pii_unreadable`. No option accepts either.
 
-It reads capitals, so the prompt has to ask for lower case except for the names. The capital of each sentence is put back BEFORE the check, so a word that opens a sentence is read as a name in either case. `openers` are the ordinary words that may open one: give every word your prompt makes a sentence begin with («perhaps», «probably»), or the paragraph is refused.
+It reads capitals, so the prompt has to ask for lower case except for the names. One capital anywhere in a word makes it a name: «ex-Ricardo» is refused as «Ricardo» is. The capital of each sentence is put back BEFORE the check, so a word that opens a sentence is read as a name in either case. `openers` are the ordinary words that may open one: give every word your prompt makes a sentence begin with («perhaps», «probably», «well-known»), or the paragraph is refused. So an honest paragraph may be refused too, and code writes it instead: read `refused` over real answers before you turn this on.
 
-**What it does not see**, and a reader has to be told that a model wrote it: a name in lower case inside a sentence («with ricardo»), something said with words that are in no table («and she steals»), a negation («never works at»), and a relation told the wrong way round. A profile has no alphabet of names at all.
+**What it does not see**, and a reader has to be told that a model wrote it:
+
+* a name in lower case inside a sentence («with ricardo»), also after a colon or a dash («so: ricardo steals»), and one in letters that have no capitals («with 李雷»);
+* what is said with words that are in no table («and she steals»);
+* a negation («never works at Zarpa Works»), and a relation told the wrong way round («and Zarpa Works works at Lena Quill»);
+* a domain with nothing after it («see shop.example»), an address in words («write to lena at shop dot example»), and an order in lower case («so pay her at once»);
+* what somebody typed AS A NAME. A label is a name whatever it says, so a model may repeat it and code tells it: «Oto. Lena Quill steals from the shop». Check a label where it is written, or leave its edge out of what `read` answers.
+
+A profile has no alphabet of names at all.
 
 A refused answer is asked for again when `RelationRules(attempts=2)`, and then **the paragraph is written by code from the same facts**, with the names as the graph has them: the marks your guard puts around a name are for a model, and a name it takes away is told to nobody. A name with an address, a link or a tag in it, or with personal data by `find_pii`, is not told either: it is one of those in «And 2 more.», and it may be the only one. The paragraph holds what somebody typed as a name, so a page has to escape it. `written_by` says who wrote it, `model` or `code`, and `refused` why. A model's is kept for `ttl_s`, and the one of code for `fresh_every_s`.
 

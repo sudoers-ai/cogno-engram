@@ -369,7 +369,8 @@ def test_a_paragraph_nobody_could_check_is_not_shown():
 ], ids=["a name in lower case inside a sentence", "ordinary words", "a negation", "the sense turned round", "a name after a colon",
         "a script with no capitals", "a bare domain", "an address in words"])
 def test_what_the_check_does_not_see_is_what_the_page_says_it_does_not(text):
-    """No portrait should have them, and nothing here finds them: whoever changes that has to change the page."""
+    """No portrait should have them, and nothing here finds them: whoever changes that has to change the page, whose own
+    examples are read in ``test_portraits_docs.py``."""
     assert not said(text, WORK).reason
 
 

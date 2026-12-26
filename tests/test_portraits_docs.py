@@ -8,11 +8,14 @@ from pathlib import Path
 
 from cogno_engram import portraits as p
 from cogno_engram.adapters.in_memory import InMemoryStore
+from cogno_engram.portraits import relations
 from cogno_engram.portraits.forgetting import STATES
 
-from portraits_support import LABELS, PROFILE_TEXTS, Model, edge, group, no_pii, profile_answer, scope_of, turn
+from portraits_support import (LABEL, LABELS, PROFILE_TEXTS, WORDS, Model, edge, group, no_pii, profile_answer,
+                               scope_of, turn)
 
-PAGE = (Path(__file__).resolve().parents[1] / "docs" / "PORTRAITS.md").read_text(encoding="utf-8")
+ROOT = Path(__file__).resolve().parents[1]
+PAGE = (ROOT / "docs" / "PORTRAITS.md").read_text(encoding="utf-8")
 BLOCKS = re.findall(r"```python\n(.*?)```", PAGE, re.S)
 
 
@@ -81,3 +84,34 @@ def test_the_page_says_every_refusal_every_state_and_every_part():
 def test_the_page_names_only_what_there_is():
     for name in set(re.findall(r"portraits\.([A-Za-z_]+)", PAGE)):
         assert name in p.__all__, name
+
+
+def said(text, *groups):
+    facts, _ = relations.edge_facts([group("WORKS_AT", edge("Zarpa Works", kind="ORG")), *groups], max_edges=9)
+    return relations.read_paragraph(text, relations.vocabulary(facts, LABEL, WORDS), WORDS, no_pii, max_chars=900)
+
+
+def between(start, end, page=PAGE):
+    assert page.count(start) == 1, start
+    return page.partition(start)[2].partition(end)[0]
+
+
+def test_every_mark_the_page_says_is_refused_is_refused():
+    marks = re.findall(r"`([^`]+)`", between("* an **address, a link or a tag**", "\n"))
+    assert len(marks) == 9
+    assert [said(f"lena works at Zarpa Works, see {mark}.").reason for mark in marks] == ["not_prose"] * 9
+
+
+def test_everything_the_page_says_the_check_does_not_see_goes_through():
+    """Whoever closes one of these has to take it out of the page."""
+    limits = re.findall("«([^»]+)»", between("**What it does not see**", "\n\nA refused answer"))
+    *plain, name = limits
+    assert len(plain) == 9 and [said(f"lena works at Zarpa Works, {limit}.").reason for limit in plain] == [""] * 9
+    assert said(f"lena knows {name}.", group("KNOWS", edge(name))).reason == "" and "steals" in name
+
+
+def test_the_changelog_says_the_same_limits_and_the_same_marks():
+    log = " ".join(between("## Unreleased — portraits of a person", "\n## ", (ROOT / "CHANGELOG.md").read_text("utf-8")).split())
+    for limit in ("lower case inside a sentence", "«and she steals»", "a negation", "the wrong way round", "typed as a name",
+                  "a domain with nothing after it", "`www.`", "a link of markdown", "a domain with a path"):
+        assert limit in log, limit

@@ -168,7 +168,8 @@ def test_no_text_of_a_person_is_in_the_repr_of_anything():
         p.QuotaAnswer(False, limits=word, note=word), relations.EdgeFact(word, word, word, 0.9, "out", word, False),
         relations.Vocabulary(*[frozenset({word})] * 4), relations.Closure((), (word,), (word,)),
         relations.Paragraph(text=word), service._Flight(refused=word), service._Recap(NOW, NOW, word),
-        service._Work(word, (word,), system=word, prompt=word, label=word, shown=word), profile.Sections(texts={"observed": word}, flags=(word,)),
+        service._Work(word, (word,), system=word, prompt=word, facts=[word], label=word, plain=[word], name=word),
+        profile.Sections(texts={"observed": word}, flags=(word,)),
         shelf.Kept(shelf.Refusal("acme", word, "flagged"), 1.0),
     ]
     assert [type(thing).__name__ for thing in things if word in f"{thing!r} {thing}"] == []

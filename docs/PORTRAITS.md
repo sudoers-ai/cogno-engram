@@ -79,7 +79,7 @@ It reads capitals, so the prompt has to ask for lower case except for the names.
 
 **What it does not see**, and a reader has to be told that a model wrote it: a name in lower case inside a sentence («with ricardo»), something said with words that are in no table («and she steals»), a negation («never works at»), and a relation told the wrong way round. A profile has no alphabet of names at all.
 
-A refused answer is asked for again when `RelationRules(attempts=2)`, and then **the paragraph is written by code from the same facts**. `written_by` says who wrote it, `model` or `code`, and `refused` why. A model's is kept for `ttl_s`, and the one of code for `fresh_every_s`.
+A refused answer is asked for again when `RelationRules(attempts=2)`, and then **the paragraph is written by code from the same facts**, with the names as the graph has them: the marks your guard puts around a name are for a model, and a name it takes away is told to nobody. It holds what somebody typed as a name, so a page has to escape it. `written_by` says who wrote it, `model` or `code`, and `refused` why. A model's is kept for `ttl_s`, and the one of code for `fresh_every_s`.
 
 ## The profile
 
@@ -125,7 +125,7 @@ The answer has to be a JSON object with **every** section and a text in each. A 
 
 ## How long it is kept
 
-`PortraitShelf` is memory of one process, for `ttl_s` seconds and never for more than a day. A portrait is kept under the company, the person, the rules, the language and the SHA-256 of the exact text the model was sent. So whatever changes that text, a recap or an old turn that was erased as much as a new one, is another portrait, and what a reader with another role may not read is not in the one they are given. Every call lets go of what is too old; `sweep()` does it for a process that is asked nothing.
+`PortraitShelf` is memory of one process, for `ttl_s` seconds and never for more than a day. A portrait is kept under the company, the person, the rules, the language and the SHA-256 of the exact text the model was sent. So whatever changes that text, a recap or an old turn that was erased as much as a new one, is another portrait, and what a reader with another role may not read is not in the one they are given. A guard has to answer the same for the same text: one that adds a new number every time makes every request pay. Every call lets go of what is too old; `sweep()` does it for a process that is asked nothing.
 
 A profile that was kept, or waited for, goes through `find_pii` again before it is handed out, by the engine that hands it out. When that one finds personal data in it, or cannot tell, the reader is refused (`flagged`, `pii_unreadable`) and nothing is spent. The kept one stays where it is until it is too old or a fresh one takes its place.
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import random
 import traceback
@@ -381,6 +382,55 @@ async def test_what_was_not_guarded_goes_to_no_model_and_it_is_said(guard, why):
     assert "ignore" not in desk.model.seen[0][1]
     out = await Desk(profile_answer(), kind=p.PROFILE, guard=guard).write(history_of(turn(1)))
     assert out.withheld == ()                      # there was nothing to withhold
+
+
+GUARDS = {"brackets": bracketed, "marks": lambda text, place: f"<<untrusted {place}>>{text}<<end>>",
+          "quotes": lambda text, place: json.dumps(text), "other spaces": lambda text, place: f"  {text}\n"}
+
+
+@pytest.mark.parametrize("guard", list(GUARDS))
+async def test_the_marks_of_the_guard_are_for_a_model_and_not_for_a_reader(guard):
+    """Whichever way the paragraph comes to be written by code: a refused answer, a model that is down, one that is
+    remembered and one that was waited for."""
+    others = (*GROUPS, group("KNOWS", edge("Ivo  Lobo", own="Bram", mine=False), edge("Nadir", sure=0.1)))
+    text = BY_CODE_TEXT + " Bram knows Ivo Lobo. Not certain: Lena Quill knows Nadir."
+    for answer in ("Ricardo.", RuntimeError("down")):
+        desk = Desk(answer, guard=GUARDS[guard])
+        first = await desk.write(relations_of(*others))
+        again = await desk.write(relations_of(*others))
+        assert [(out.written_by, out.paragraph, out.cached) for out in (first, again)] == [
+            ("code", text, False), ("code", text, True)]
+        assert first.digest == (await Desk("x").write(relations_of(*others))).digest
+        assert desk.model.seen[0][1].count(GUARDS[guard]("Nadir", p.IN_FACT).strip().replace('"', '\\"')) == 1
+    desk = slow_desk(p.RELATIONS, "Ricardo.", guard=GUARDS[guard])
+    both = [asyncio.ensure_future(desk.write(relations_of(*others))) for _ in range(2)]
+    await settle()
+    desk.model.open.set()
+    assert [out.paragraph for out in await asyncio.gather(*both)] == [text, text]
+
+
+@pytest.mark.parametrize("taken, text", [
+    ("Lena Quill", "The person works at Zarpa Works. Bram knows Ivo."),
+    ("Bram", "Lena Quill works at Zarpa Works. Lena Quill is linked to Ivo."),
+    ("Ivo", "Lena Quill works at Zarpa Works. And one more."),
+], ids=["the person", "the other side", "a name of a fact"])
+async def test_a_name_the_guard_takes_away_is_told_to_nobody(taken, text):
+    desk = Desk("Ricardo.", guard=lambda name, place: " " if name == taken else f"[{name}]")
+    out = await desk.write(relations_of(GROUPS[0], group("KNOWS", edge("Ivo", own="Bram", mine=False))))
+    assert (out.written_by, out.paragraph) == ("code", text) and taken not in desk.model.seen[0][1]
+
+
+async def test_the_name_of_the_person_is_part_of_what_a_portrait_is_kept_under():
+    """Also when no text the model reads says it: the paragraph of code does, and the check of the names."""
+    texts = replace(RELATION_TEXTS["en"], prompt=p.Prompt("Tell it.", "{data}"))
+    desk = Desk("Ricardo.", "Ricardo.")
+    engine = p.RelationPortraits(desk.engine._parts, texts_for=lambda language: texts)
+    edges = group("KNOWS", edge("Ivo", own="Bram", mine=False), edge("Oto", own="Bram", mine=False))
+    for label in ("Lena Quill", "Lena Prado"):
+        out = await engine.write(company=COMPANY, person=PERSON, role="MANAGER", actor=ACTOR, language="en",
+                                 read=relations_of(edges, label=label))
+        assert not out.cached
+    assert desk.model.seen[0] == desk.model.seen[1]
 
 
 async def test_a_name_the_guard_takes_away_is_no_fact():

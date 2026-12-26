@@ -150,9 +150,12 @@ class _Work:
     texts: Any = None
     system: str = ""
     prompt: str = ""
+    #: What the model reads, guarded: the paragraph is checked against these.
     facts: "Sequence[EdgeFact]" = ()
     label: str = ""
-    shown: str = ""
+    #: The same as the graph has them, for the paragraph code writes: a guard's marks are for a model.
+    plain: "Sequence[EdgeFact]" = ()
+    name: str = ""
     dropped: int = 0
 
 
@@ -420,14 +423,16 @@ class RelationPortraits(_Desk[RelationTexts]):
         safe, why = guarded(self._parts.guard, [
             (rows.label, IN_SENTENCE), (rows.label, IN_FACT),
             *((text, IN_FACT) for fact in facts for text in (fact.other, fact.self_label))])
-        shown, label = " ".join(rows.label.split()), rows.label
+        plain, name, label, shown = facts, " ".join(rows.label.split()), rows.label, ""
         if not why:
             shown, label, *names = safe
-            told = [replace(fact, other=other, self_label=own)
-                    for fact, other, own in zip(facts, names[::2], names[1::2]) if other.strip()]
+            told = [(fact, other, own) for fact, other, own in zip(facts, names[::2], names[1::2]) if other.strip()]
             dropped += len(facts) - len(told)
-            facts = told
-        digest = relations.facts_digest(facts)
+            facts = [replace(fact, other=other, self_label=own) for fact, other, own in told]
+            # a name the guard took away is told to nobody; the others are told to a reader as they are
+            plain = [replace(fact, self_label=fact.self_label if own.strip() else "") for fact, _, own in told]
+            name = name if shown.strip() else ""
+        digest = relations.facts_digest(plain)
         total = whole_or_none(rows.total)
         blank = Portrait(
             kind=RELATIONS, company=company, person=person, written_by=BY_NOBODY, language=language,
@@ -441,8 +446,9 @@ class RelationPortraits(_Desk[RelationTexts]):
             data = relations.prompt_data(facts, label, texts.words, low_confidence=rules.low_confidence)
             system, prompt = texts.prompt.render(
                 texts.language, contact=shown, data=json.dumps(data, ensure_ascii=False, indent=1))
-        key = (RELATIONS, rules, language, digest, digest_of(label, shown), digest_of(system, prompt))
-        return _Work(blank, key, texts, system, prompt, facts=facts, label=label, shown=shown, dropped=dropped)
+        key = (RELATIONS, rules, language, digest, digest_of(rows.label, label), digest_of(system, prompt))
+        return _Work(blank, key, texts, system, prompt, facts=facts, label=label, plain=plain, name=name,
+                     dropped=dropped)
 
     async def _generate(self, work: _Work, errand: _Errand, ledger: _Ledger) -> Portrait:
         blank, rules, texts = work.blank, self._rules, work.texts
@@ -472,7 +478,7 @@ class RelationPortraits(_Desk[RelationTexts]):
         return replace(
             blank, written_by=BY_CODE, language=texts.wording.language, refused=tuple(refused),
             paragraph=relations.facts_paragraph(
-                work.facts, work.shown, texts.wording, low_confidence=rules.low_confidence,
+                work.plain, work.name, texts.wording, low_confidence=rules.low_confidence,
                 max_chars=rules.max_chars, dropped=work.dropped),
             spend=ledger.told())
 

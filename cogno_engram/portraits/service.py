@@ -4,7 +4,8 @@ Every request goes the same way, and each step can only stop it:
 
 1. the company, the person and who asks are named, and the ROLE is let in. Nothing was read yet;
 2. the rows are read, and have to be the ones of that person of that company;
-3. a portrait kept from the same rows is served. One that is being written is waited for, not paid for twice;
+3. a portrait kept from the same text is served, after it was checked for this reader. One that is being
+   written is waited for, not paid for twice;
 4. what a person wrote goes through the guard, or does not go to the model;
 5. the QUOTA is asked, then the model, and the answer is paid for whatever it says;
 6. the answer is read, and is a portrait or is nothing. Only a portrait is kept.
@@ -19,7 +20,6 @@ import json
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from hashlib import sha256
 from typing import Any, Generic, Optional, TypeVar
 
 from cogno_engram.portraits import profile, relations
@@ -28,8 +28,8 @@ from cogno_engram.portraits._common import (ACTOR_MISSING, BY_CODE, BY_MODEL, BY
                                             LANGUAGE_UNKNOWN, MODEL_FAILED, PERSON_MISSING, PROFILE,
                                             QUOTA_REFUSED, QUOTA_UNREADABLE, RELATIONS, ROWS_UNREADABLE, Guard,
                                             MayRead, OnUsage, Portrait, PortraitRefused, Quota, Read, Spend,
-                                            Usage, answer_of, ask_quota, gate_failed, guarded, logger, number,
-                                            report_usage, require_reader, required, switch, whole_or_none)
+                                            Usage, answer_of, ask_quota, digest_of, gate_failed, guarded, logger,
+                                            number, report_usage, require_reader, required, switch, whole_or_none)
 from cogno_engram.portraits.history import ScopeOf, scope_for
 from cogno_engram.portraits.profile import FindPii, History, ProfileRules, ProfileTexts, SignalLabels
 from cogno_engram.portraits.relations import EdgeFact, RelationRows, RelationRules, RelationTexts
@@ -254,19 +254,23 @@ class _Desk(Generic[_Texts]):
     async def _generate(self, work: _Work, errand: _Errand, ledger: "_Ledger") -> Portrait:
         raise NotImplementedError
 
+    def _shown(self, portrait: Portrait) -> Portrait:
+        """A portrait that was written for an earlier request, as this reader may have it, or a refusal."""
+        return portrait
+
     async def _serve(self, work: _Work, errand: _Errand, ledger: "_Ledger", fresh: bool) -> Portrait:
         company, person = work.blank.company, work.blank.person
         while True:
             kept = self._shelf.get(company, person, work.key)
             if kept is not None and (not fresh or kept.age < self._parts.fresh_every_s):
                 flags = kept.portrait.flags + ((FRESH_THROTTLED,) if fresh else ())
-                return replace(kept.portrait, flags=flags, cached=True, spend=None)
+                return self._shown(replace(kept.portrait, flags=flags, cached=True, spend=None))
             flight = self._flights.get((company, person, *work.key))
             if flight is None:
                 return await self._lead(work, errand, ledger)
             await errand.wait(flight.landed.wait())
             if flight.portrait is not None:
-                return replace(copy.deepcopy(flight.portrait), cached=True, spend=None)
+                return self._shown(replace(copy.deepcopy(flight.portrait), cached=True, spend=None))
             if flight.refused is not None:        # the same failure, and not the same bill
                 raise PortraitRefused(flight.refused.reason, flight.refused.detail)
 
@@ -333,6 +337,7 @@ class _Desk(Generic[_Texts]):
                        type(exc).__name__)
 
     def _answer_refused(self, reason: str, detail: str, attempt: int) -> None:
+        """``attempt`` is 0 for a portrait that was written before, and is refused to one more reader."""
         logger.warning("stage=portraits event=portrait_answer_refused kind=%s reason=%s attempt=%d detail=%s",
                        self.kind, reason, attempt, detail or "-")
 
@@ -402,14 +407,13 @@ class RelationPortraits(_Desk[RelationTexts]):
                     "total": len(facts) + dropped if total is None else total})
         if not facts:
             return _Work(replace(blank, withheld=()), ())
-        named = sha256(repr((label, shown)).encode("utf-8", "surrogatepass")).hexdigest()
-        work = _Work(blank, (RELATIONS, rules, language, texts.prompt.digest, digest, named), texts, facts=facts,
-                     label=label, shown=shown, dropped=dropped)
+        system = prompt = ""
         if not why:
             data = relations.prompt_data(facts, label, texts.words, low_confidence=rules.low_confidence)
-            work.system, work.prompt = texts.prompt.render(
+            system, prompt = texts.prompt.render(
                 texts.language, contact=shown, data=json.dumps(data, ensure_ascii=False, indent=1))
-        return work
+        key = (RELATIONS, rules, language, digest, digest_of(label, shown), digest_of(system, prompt))
+        return _Work(blank, key, texts, system, prompt, facts=facts, label=label, shown=shown, dropped=dropped)
 
     async def _generate(self, work: _Work, errand: _Errand, ledger: _Ledger) -> Portrait:
         blank, rules, texts = work.blank, self._rules, work.texts
@@ -488,8 +492,17 @@ class ProfilePortraits(_Desk[ProfileTexts]):
         if not signals.turns:
             return _Work(blank, ())
         system, prompt = texts.prompt.render(texts.language, turns=signals.turns, data=signals.data())
-        return _Work(blank, (PROFILE, rules, language, texts.prompt.digest, profile.newest_turn(rows.turns),
+        # the signals too: a portrait hands them out, and they hold the hours that the prompt does not say
+        read = digest_of(system, prompt, json.dumps(signals.to_dict(), ensure_ascii=False))
+        return _Work(blank, (PROFILE, rules, language, read, profile.newest_turn(rows.turns),
                              whole_or_none(rows.asked), why), texts, system, prompt)
+
+    def _shown(self, portrait: Portrait) -> Portrait:
+        said = profile.still_shown(portrait.sections, portrait.flags, self._rules, self._find_pii)
+        if said.reason:
+            self._answer_refused(said.reason, said.detail, 0)
+            raise PortraitRefused(said.reason, said.detail)
+        return replace(portrait, flags=said.flags)
 
     async def _generate(self, work: _Work, errand: _Errand, ledger: _Ledger) -> Portrait:
         why, quota = await self._allowed(errand, work.blank.company, ledger)

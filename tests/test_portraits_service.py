@@ -14,7 +14,7 @@ import pytest
 from cogno_engram import portraits as p
 
 from portraits_support import (ACTOR, COMPANY, GROUPS, LABEL, LABELS, NOW, PARAGRAPH, PERSON, PROFILE_TEXTS,
-                               RELATION_TEXTS, RULES, Desk, Model, bracketed, edge, group, history_of, no_pii,
+                               RELATION_TEXTS, RULES, WORDS, Desk, Model, bracketed, edge, group, history_of, no_pii,
                                profile_answer, recap, relations_of, scope_of, sections, turn)
 
 BY_CODE_TEXT = "Lena Quill works at Zarpa Works. Oto Prado teaches Lena Quill."
@@ -402,6 +402,139 @@ async def test_another_turn_and_another_count_of_turns_are_another_profile():
     assert (await desk.write(history_of(turn(2), turn(1)))).cached
     assert not (await desk.write(history_of(turn(1), turn(2), turn(3)))).cached
     assert not (await desk.write(history_of(turn(1), turn(2), asked=60))).cached
+
+
+DEBT, MOOD = recap("told us about a debt"), {"valence_ema": 0.5, "n": 9}
+
+
+@pytest.mark.parametrize("before, after", [
+    (history_of(turn(1), recaps=(DEBT,)), history_of(turn(1))),
+    (history_of(turn(1), recaps=(DEBT,)), history_of(turn(1), recaps=(recap("told us about a boat"),))),
+    (history_of(turn(1, ner={"sentiment": "ANGRY"}), turn(2)), history_of(turn(2))),
+    (history_of(turn(1, ner={"sentiment": "ANGRY"}), turn(2)), history_of(turn(1), turn(2))),
+    (history_of(turn(1), baseline=MOOD), history_of(turn(1))),
+    (history_of(turn(1), turn(2)), history_of(turn(1, at=turn(0).created_at), turn(2))),
+], ids=["a recap", "a recap that was corrected", "an earlier turn", "what an earlier turn was noted with", "their neutral",
+        "the hour of an earlier turn"])
+async def test_what_was_erased_or_changed_is_told_no_more(before, after):
+    """The last turn is the same in all of them."""
+    desk = Desk(profile_answer(observed="asked about a debt."), profile_answer(), kind=p.PROFILE,
+                may_read=p.only_roles("MANAGER", "AGENT"))
+    first = await desk.write(before)
+    assert (await desk.write(before)).cached
+    for role in ("AGENT", "MANAGER"):                 # the first is another reader, who brings what they may read
+        now = await desk.write(after, role=role)
+        assert (now.cached, now.sections["observed"]) == (role == "MANAGER", "writes in a formal way.")
+        assert now.signals != first.signals and "debt" not in str(now.signals.to_dict())
+    assert len(desk.model.seen) == 2
+
+
+async def test_whoever_waits_for_another_reader_s_portrait_had_to_bring_the_same_text():
+    desk = slow_desk(p.PROFILE, profile_answer(observed="asked about a debt."), profile_answer(),
+                     may_read=p.only_roles("MANAGER", "AGENT"))
+    asked = [asyncio.ensure_future(desk.write(read, role=role)) for role, read in (
+        ("MANAGER", history_of(turn(1), recaps=(DEBT,))), ("AGENT", history_of(turn(1))))]
+    await settle()
+    desk.model.open.set()
+    _, agent = await asyncio.gather(*asked)
+    assert (agent.cached, agent.signals.sessions, len(desk.used)) == (False, [], 2)
+
+
+async def test_a_profile_is_kept_for_its_rules_its_language_its_prompt_and_why_a_recap_did_not_go():
+    """Each of them alone, with the same rows and over the same shelf."""
+    desk, read = Desk(kind=p.PROFILE), history_of(turn(1), recaps=(recap("asked for 3 boxes"),))
+    desk.model.then = profile_answer()
+
+    async def cached(*, rules=RULES, texts_for=PROFILE_TEXTS.get, language="en", read=read, **over):
+        engine = p.ProfilePortraits(replace(desk.engine._parts, **over), texts_for=texts_for, scope_of=scope_of,
+                                    labels=LABELS, rules=rules, find_pii=no_pii)
+        out = await engine.write(company=COMPANY, person=PERSON, role="MANAGER", actor=ACTOR, language=language, read=read)
+        assert out.language == language
+        return out.cached, out.withheld
+    assert [await cached(), await cached()] == [(False, ()), (True, ())]
+    assert await cached(rules=replace(RULES, section_chars=999)) == (False, ())
+    same = lambda language: PROFILE_TEXTS["en"]       # noqa: E731 — the texts of any language are the same bytes
+    assert [await cached(texts_for=same), await cached(texts_for=same, language="pt")] == [(True, ()), (False, ())]
+    system = {"en": replace(PROFILE_TEXTS["en"], prompt=p.Prompt("Another text.", PROFILE_TEXTS["en"].prompt.user))}
+    assert await cached(texts_for=system.get) == (False, ())
+    # with the recap withheld the model reads what it reads of a person who has none
+    assert await cached(guard=None) == (False, ("recaps:no_guard",))
+    assert await cached(guard=lambda *a: None) == (False, ("recaps:guard_failed",))
+    assert await cached(guard=None, read=history_of(turn(1))) == (False, ())
+    assert await cached(guard=None) == (True, ("recaps:no_guard",))
+
+
+async def test_a_turn_with_no_moment_is_another_turn_all_the_same():
+    desk = Desk(profile_answer(), profile_answer(), kind=p.PROFILE)
+    for n in (1, 2):
+        assert not (await desk.write(history_of(replace(turn(n), created_at=None)))).cached
+
+
+async def test_a_paragraph_is_kept_under_what_the_model_read_and_not_only_under_the_facts():
+    """The words of the table, and which side of the line a confidence is on, are not in the digest of the facts."""
+    desk, texts = Desk(*[PARAGRAPH] * 2, *["lena works at Zarpa Works."] * 2), dict(RELATION_TEXTS)
+    engine = p.RelationPortraits(desk.engine._parts, texts_for=texts.get)
+    asked = dict(company=COMPANY, person=PERSON, role="MANAGER", actor=ACTOR, language="en")
+    assert not (await engine.write(read=relations_of(), **asked)).cached
+    texts["en"] = replace(texts["en"], words=replace(WORDS, phrases={**WORDS.phrases, "TEACHES": ("trains", "teaches")}))
+    assert not (await engine.write(read=relations_of(), **asked)).cached
+    for sure in (0.60001, 0.59999):                   # one digest: it rounds to four figures
+        read = relations_of(group("WORKS_AT", edge("Zarpa Works", sure=sure)))
+        out = await engine.write(read=read, **asked)
+        assert (out.cached, f'"certain": {str(sure > 0.6).lower()}' in desk.model.seen[-1][1]) == (False, True)
+
+
+STRICT = pytest.mark.parametrize("answer, reason, detail", [
+    (True, "flagged", "figures=0 clinical=0 pii=1"), (None, "flagged", "figures=0 clinical=0 pii=1"),
+    (RuntimeError("Lena Quill"), "pii_unreadable", ""),
+], ids=["there is some", "it says nothing", "nobody could check"])
+
+
+def answering(*answers):
+    """A ``find_pii`` that says each in turn."""
+    left = list(answers)
+
+    def find_pii(text):
+        assert text == "lives in a lane. be brief. it is a small sample."
+        answer = left.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    return find_pii
+
+
+@STRICT
+async def test_a_kept_profile_is_checked_for_personal_data_again_for_each_reader(answer, reason, detail, caplog):
+    """By whoever hands it out: here another engine over the same shelf, which knows what the first one did not."""
+    said = profile_answer(observed="lives in a lane.")
+    keeps = Desk(said, kind=p.PROFILE, find_pii=answering(False, False))
+    strict = Desk(kind=p.PROFILE, shelf=keeps.shelf, find_pii=answering(answer, False))
+    await keeps.write(history_of())
+    with caplog.at_level(logging.WARNING):
+        refused = await refusal(strict.write(history_of()))
+    assert (refused.reason, refused.detail, refused.spend) == (reason, detail, None) and strict.quota == []
+    assert caplog.records[-1].getMessage() == (f"stage=portraits event=portrait_answer_refused kind=profile "
+                                               f"reason={reason} attempt=0 detail={detail or '-'}")
+    assert (await strict.write(history_of())).cached and (await keeps.write(history_of())).cached
+
+
+@STRICT
+async def test_a_profile_that_was_waited_for_is_checked_for_the_one_who_waited(answer, reason, detail):
+    desk = slow_desk(p.PROFILE, profile_answer(observed="lives in a lane."), find_pii=answering(False, answer))
+    both = [asyncio.ensure_future(desk.write(history_of())) for _ in range(2)]
+    await settle()
+    desk.model.open.set()
+    first, second = await asyncio.gather(*both, return_exceptions=True)
+    assert first.sections["observed"] == "lives in a lane." and (second.reason, second.detail) == (reason, detail)
+
+
+async def test_a_caller_that_takes_a_flagged_text_is_told_of_the_personal_data_once():
+    keeps, seen = replace(RULES, take_flagged=True), []
+    for answers in ((False, True, True), (True, True, False)):
+        desk = Desk(profile_answer(observed="lives in a lane."), kind=p.PROFILE, rules=keeps, find_pii=answering(*answers))
+        seen.append([(await desk.write(history_of())).flags for _ in range(3)])
+    flag = ("pii:flagged_in_output",)
+    assert seen == [[(), flag, flag], [flag, flag, flag]]
 
 
 @KINDS

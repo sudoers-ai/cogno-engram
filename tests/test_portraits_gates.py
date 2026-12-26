@@ -188,9 +188,9 @@ def test_a_portrait_of_nothing_is_false():
 
 # ── the prompt ───────────────────────────────────────────────────────────────────────────
 
-def test_the_digest_changes_with_either_text_and_with_where_one_ends():
-    texts = [p.Prompt("a", "b{data}"), p.Prompt("ab", "{data}"), p.Prompt("a", "{data}b"), p.Prompt("", "ab{data}")]
-    assert len({text.digest for text in texts}) == 4 and p.Prompt("a", "b{data}").digest == texts[0].digest
+def test_the_digest_changes_with_every_text_and_with_where_one_ends():
+    texts = [("a", "bc"), ("ab", "c"), ("", "abc"), ("abc",), ("abc", ""), ("a", "cb"), ("a", "b\ud800")]
+    assert len({c.digest_of(*text) for text in texts}) == len(texts) and c.digest_of("a", "bc") == c.digest_of("a", "bc")
 
 
 def test_a_model_reads_the_caller_s_bytes_and_nothing_is_added():

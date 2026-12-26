@@ -78,8 +78,8 @@ veja `cogno/core/logging.py` no host como referência.
   `portrait_gate_failed` (WARNING: `gate=role|quota|guard|pii|texts|rows|scope|holder`, what the caller
   brought raised, and `error=` is its class; the answer was then a «no»), `portrait_model_failed` (WARNING:
   `kind=relations|profile` and the class of the error, because the message of one may quote the prompt),
-  `portrait_answer_refused` (WARNING: `kind=`, `attempt=`, `reason=` is a word of
-  `portraits.ANSWER_REFUSALS`, and `detail=` is counts and the codes of the caller's own table of
+  `portrait_answer_refused` (WARNING: `kind=`, `attempt=`, which is 0 for a kept portrait that was refused to
+  one more reader, `reason=` is a word of `portraits.ANSWER_REFUSALS`, and `detail=` is counts and the codes of the caller's own table of
   relations, never a word the model wrote), `portrait_usage_lost` (WARNING: the ledger failed, and the
   tokens were spent) and `portrait_forget_incomplete` (WARNING: `holders=`, `left=`, `removed=`; the
   erasure has to be asked again).

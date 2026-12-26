@@ -320,10 +320,12 @@ class Prompt:
     def render(self, language: str, **values: Any) -> "tuple[str, str]":
         return self.system.format(language=language), self.user.format(**values)
 
-    @property
-    def digest(self) -> str:
-        """Which texts these are. A portrait kept under other ones is not served again."""
-        return sha256(f"{len(self.system)}:{self.system}{self.user}".encode("utf-8", "surrogatepass")).hexdigest()
+
+def digest_of(*texts: str) -> str:
+    """Which texts these are, each told apart from the next. A portrait is kept under the text it was written
+    from: one byte of it that changes, or that was erased, is another portrait."""
+    whole_text = "".join(f"{len(text)}:{text}" for text in texts)
+    return sha256(whole_text.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _fields(text: str) -> "set[str]":

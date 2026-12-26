@@ -34,7 +34,7 @@ from cogno_engram.textfold import fold
 
 __all__ = [
     "FindPii", "History", "ProfileRules", "ProfileTexts", "Sections", "SignalLabels", "Signals", "aggregate",
-    "clinical", "figures_in", "newest_turn", "read_profile", "ungrounded",
+    "clinical", "figures_in", "newest_turn", "read_profile", "still_shown", "ungrounded",
 ]
 
 
@@ -435,17 +435,37 @@ def read_profile(answer: str, signals: Signals, rules: ProfileRules, find_pii: F
 def _checked(texts: "dict[str, str]", flags: "list[str]", signals: Signals, rules: ProfileRules,
              find_pii: FindPii) -> Sections:
     figures, stems = ungrounded(texts, signals), clinical(texts, rules)
-    held: Any = None
-    try:
-        held = find_pii(" ".join(texts.values()))
-    except Exception as exc:                      # noqa: BLE001 — a text nobody could check is not shown
-        gate_failed("pii", exc)
+    personal = _holds_personal_data(texts, find_pii)
+    if personal is None:
         return Sections(reason=PII_UNREADABLE)
-    personal = held is not False
     if (figures or stems or personal) and rules.take_flagged is not True:
         return Sections(reason=FLAGGED,
                         detail=f"figures={len(figures)} clinical={len(stems)} pii={int(personal)}")
     flags += [f"ungrounded_figure:{figure}" for figure in figures] + [f"clinical_term:{s}" for s in stems]
     if personal:
-        flags.append("pii:flagged_in_output")
+        flags.append(_PERSONAL)
     return Sections(texts=texts, flags=tuple(flags))
+
+
+_PERSONAL = "pii:flagged_in_output"
+
+
+def _holds_personal_data(texts: "Mapping[str, str]", find_pii: FindPii) -> "Optional[bool]":
+    """What ``find_pii`` says of the whole text, or ``None`` when nobody could check it."""
+    try:
+        return find_pii(" ".join(texts.values())) is not False
+    except Exception as exc:                      # noqa: BLE001 — a text nobody could check is not shown
+        gate_failed("pii", exc)
+        return None
+
+
+def still_shown(texts: "Mapping[str, str]", flags: "tuple[str, ...]", rules: ProfileRules,
+                find_pii: FindPii) -> Sections:
+    """A profile that was written before, about to be handed to one more reader. It is checked for personal data
+    again, by the check of whoever hands it out: the one that let it be kept may have known less."""
+    personal = _holds_personal_data(texts, find_pii)
+    if personal is None:
+        return Sections(reason=PII_UNREADABLE)
+    if personal and rules.take_flagged is not True:
+        return Sections(reason=FLAGGED, detail="figures=0 clinical=0 pii=1")
+    return Sections(texts=texts, flags=flags + ((_PERSONAL,) if personal and _PERSONAL not in flags else ()))

@@ -134,8 +134,8 @@ open_requests = set()                            # who asked to be forgotten and
 
 def id_inside(contact):
     """The id inside a longer text, never as a part of another id. A short one may be an ordinary word."""
-    whole = rf"(?<![0-9A-Za-z_]){re.escape(contact)}(?![0-9A-Za-z_-])"
-    return whole if len(contact) >= 6 else None
+    who = contact.strip()
+    return rf"(?<![0-9A-Za-z_]){re.escape(who)}(?![0-9A-Za-z_-])" if len(who) >= 6 else None
 
 async def forget(conn, scope, contact, name, trail, copy):
     open_requests.add((scope, contact))

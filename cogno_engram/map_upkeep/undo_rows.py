@@ -162,9 +162,11 @@ def _graph_table(table: str) -> str:
 
 def contact_ids(contacts: object) -> "list[str]":
     """The spellings of ONE contact's id, or a refusal: a blank one names nobody, and its audience is every
-    relation the company has not classified."""
-    ids = [u for u in dict.fromkeys(contacts) if isinstance(u, str) and u.strip()] \
+    relation the company has not classified. The spaces around an id are not a part of it («ada » pasted
+    from a list is «ada»), and what was typed stays a spelling too."""
+    given = [u for u in contacts if isinstance(u, str) and u.strip()] \
         if isinstance(contacts, Iterable) and not isinstance(contacts, (str, bytes)) else []
+    ids = list(dict.fromkeys(spelling for u in given for spelling in (u.strip(), u)))
     if not ids:
         raise UpkeepRefused(CONTACT_MISSING, "a contact is named by the list of their ids")
     return ids

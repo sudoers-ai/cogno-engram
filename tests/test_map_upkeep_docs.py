@@ -97,6 +97,15 @@ async def test_the_erasure_of_the_page_finds_what_is_written_otherwise_and_what_
     assert waiting == {("acme", who)} and names["open_requests"] == set()
 
 
+async def test_an_id_pasted_with_a_space_erases_the_same_person_on_the_page():
+    graph, copy, who = Graph(), UndoRows("graph_copy"), "acme/zoe.quill"
+    await copy.prepare(graph)
+    ids = [graph.node("Chess", identity_id=f"room~{who}"), graph.node("Judo", identity_id=who)]
+    await copy.keep(graph, "acme", "1", "knowledge_nodes", dict.fromkeys(ids, True))
+    out = await (await run(BLOCKS[4], {}))["forget"](graph, "acme", f"{who} ", "", LinesTrail(), copy)
+    assert out == Erasure("complete", nodes=2, copies=2) and graph.nodes == [] and graph.copied() == []
+
+
 async def test_a_short_id_of_the_page_is_not_looked_for_inside_a_text():
     graph, copy = Graph(), UndoRows("graph_copy")
     await copy.prepare(graph)

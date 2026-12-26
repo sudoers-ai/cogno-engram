@@ -179,6 +179,15 @@ async def test_every_spelling_of_their_one_id_is_theirs():
     assert e["acme", 3] in graph.edges and not {one, two} & set(graph.nodes)
 
 
+@pytest.mark.parametrize("typed", [" ada ", "ada ", "ada\n", "\tada"], ids=ascii)
+async def test_the_spaces_around_an_id_are_not_a_part_of_it(typed):
+    async def left(contacts):
+        graph, _ = await whole()
+        return await erase(graph, contacts, name="Ada Quill"), graph.rows_of_the_graph(), graph.copied()
+
+    assert await left([typed]) == await left(["ada"]) and (await left([typed]))[0].copies == 4
+
+
 async def test_an_erasure_writes_the_trail_first_and_keeps_no_copy():
     graph, _ = await whole()
     graph.db.execute(f"DELETE FROM {COPY_TABLE}")

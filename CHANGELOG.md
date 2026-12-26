@@ -9,8 +9,13 @@ One function and one table more in `cogno_engram.names`. Nothing that was there 
 - **`asked_and_left_out(text, names)`**: the names a text wrote, in two lists. «North support, without counting
   Finance 2» asks for the first and leaves out the second. A name after a pause, where the list of what is left out may
   have ended, is in neither: the caller asks. A comparison («spent less in») and «more or less» leave nothing out.
-- **`LEAVES_OUT`**: the words that leave a name out, in Portuguese, Spanish and English. A sentence that does it with
-  other words («everything but A») is read as asking for the name: `docs/NAMES.md` lists the known cases.
+- **`LEAVES_OUT`**: the words that leave a name out, in Portuguese, Spanish and English.
+- The phrases that leave a name out only with the words around them: «everything but A», «apart from A», «other than A»,
+  «com exceção do A», «quitando A», «no quiero A», «leave A out» and its like in the three languages. The same words
+  that leave nothing out keep their reading: «I like A but B is cheaper», «nothing but A», «don't leave A out», «no, A».
+- A colon or a parenthesis before the name («except: A»), a noun between («sem o time A»), «&» and «and also» between two
+  names, «don’t» with any apostrophe, and names with an `@` or an accent for an apostrophe. `docs/NAMES.md` lists what is
+  still read the wrong way, and why.
 
 ## Unreleased — portraits of a person, written by a model and refused by code
 

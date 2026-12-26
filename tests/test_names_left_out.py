@@ -132,7 +132,8 @@ def test_accents_marks_emoji_and_punctuation_do_not_hide_a_name(name, typed):
     assert names.name_tokens(f"sem {typed}!"[start:end]) == names.name_tokens(name)
 
 
-@pytest.mark.parametrize("nothing", [None, 0, 2, 2.5, b"without North support", [], {}, object()])
+@pytest.mark.parametrize("nothing", [None, 0, 2, 2.5, b"without North support", [], {}, object()],
+                         ids=["none", "zero", "int", "float", "bytes", "list", "dict", "object"])
 def test_what_is_not_a_string_is_blank_and_nothing_raises(nothing):
     assert asked_and_left_out(nothing, BOTH) == ([], [])
     assert asked_and_left_out("without North support", nothing) == ([], [])

@@ -6,7 +6,7 @@ import ast
 import re
 from pathlib import Path
 
-from cogno_engram.map_upkeep import UndoRows
+from cogno_engram.map_upkeep import Erasure, UndoRows
 
 from map_upkeep_support import SESSION, Graph, LinesTrail, LockNotAvailable
 
@@ -73,3 +73,34 @@ async def test_the_erasure_of_the_page_is_all_or_nothing_when_the_graph_is_being
         answer = raised
     assert graph.everything() == before
     assert getattr(answer, "state", None) == "busy" and not answer
+
+
+async def test_the_erasure_of_the_page_finds_what_is_written_otherwise_and_what_quotes_the_id():
+    """A node with other capitals and two spaces, a stamp that holds the id, and copied rows that quote it."""
+    graph, copy, who = Graph(), UndoRows("graph_copy"), "acme/zoe.quill"
+    own = graph.node("ZOE  QUILL", "PERSON", identity_id="ben")
+    stamped = graph.node("Chess", identity_id=f"room~{who}")
+    quoting = graph.node("Judo", note=f"asked by {who} in May")
+    others = [graph.node("Zoe Quillan", "PERSON"), graph.node("Yoga", identity_id=f"{who}-2"),
+              graph.node("Tango", note="acme/zoexquill")]
+    await copy.prepare(graph)
+    await copy.keep(graph, "acme", "1", "knowledge_nodes", dict.fromkeys(graph.nodes, True))
+    names = await run(BLOCKS[4], {})
+    graph.before.append(("LOCK TABLE", LockNotAvailable()))
+    assert (await names["forget"](graph, "acme", who, "Zoé Quill", LinesTrail(), copy)).state == "busy"
+    waiting = set(names.get("open_requests", ()))
+    assert own in graph.nodes
+    erased = await names["forget"](graph, "acme", who, "Zoé Quill", LinesTrail(), copy)
+    assert (erased.state, erased.nodes, erased.copies) == ("complete", 2, 3)
+    assert graph.nodes == [quoting, *others] and stamped not in graph.nodes
+    assert [i for _, i, _ in graph.copied()] == others
+    assert waiting == {("acme", who)} and names["open_requests"] == set()
+
+
+async def test_a_short_id_of_the_page_is_not_looked_for_inside_a_text():
+    graph, copy = Graph(), UndoRows("graph_copy")
+    await copy.prepare(graph)
+    ids = [graph.node("Chess", note="ada likes it"), graph.node("Judo", identity_id="room~ada")]
+    await copy.keep(graph, "acme", "1", "knowledge_nodes", dict.fromkeys(ids, True))
+    out = await (await run(BLOCKS[4], {}))["forget"](graph, "acme", "ada", "", LinesTrail(), copy)
+    assert out == Erasure("complete") and graph.nodes == ids and len(graph.copied()) == 2

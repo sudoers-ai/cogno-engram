@@ -126,10 +126,24 @@ Every function that compares a name takes `search_name`, a callable of the shape
 ## Erasing a person
 
 ```python
+import re
 from cogno_engram.map_upkeep import erase_contact
+from cogno_engram.names import search_name
+
+open_requests = set()                            # who asked to be forgotten and is still there
+
+def id_inside(contact):
+    """The id inside a longer text, never as a part of another id. A short one may be an ordinary word."""
+    whole = rf"(?<![0-9A-Za-z_]){re.escape(contact)}(?![0-9A-Za-z_-])"
+    return whole if len(contact) >= 6 else None
 
 async def forget(conn, scope, contact, name, trail, copy):
-    return await erase_contact(conn, scope, [contact], name=name, copy=copy, trail=trail, actor="kim")
+    open_requests.add((scope, contact))
+    erased = await erase_contact(conn, scope, [contact], name=name, copy=copy, trail=trail, actor="kim",
+                                 search_name=search_name, id_pattern=id_inside(contact))
+    if erased:                                   # not «it answered»: a busy graph answers too
+        open_requests.discard((scope, contact))
+    return erased
 ```
 
 The four things a person leaves go in **one transaction**: the relations only they may read, the node with their name, their id in the nodes they stamped, and the rows of the undo copy that name them (a clean-up made last week has a copy of what they told). All of them leave or none does. The answer is an `Erasure`, and its `state` is the only thing that says which:
@@ -139,7 +153,9 @@ The four things a person leaves go in **one transaction**: the relations only th
 | `complete` | nothing that was looked for is left. The counts (`relations`, `nodes`, `unstamped`, `copies`) say what there was, and all of them may be zero |
 | `busy` | somebody was writing the graph. **Nothing left**, and the person has to be asked for again |
 
-An `Erasure` is true only when it is `complete`, so `if not await forget(…)` is a person who is still there. Any other refusal is an `UpkeepRefused`, as everywhere here, and it means the same: nothing left.
+An `Erasure` is true only when it is `complete`: in the example, a person whose erasure found the graph busy stays in `open_requests`, to be asked for again. Any other refusal is an `UpkeepRefused`, as everywhere here, and it means the same: nothing left.
+
+The two rules are what makes it whole. `search_name` finds the node an extraction wrote with other accents, other capitals or two spaces, and the same words in another order; `id_pattern` finds the id inside a longer stamp and in the rest of a copied row, where a node may quote it. Without them only the same text is theirs, what is written otherwise **stays**, and `complete` cannot say so: it answers for what it was told to look for. Two spellings with different accents («Zoé» and «Zoè») are a question for `search_name`, so that node stays too.
 
 `UndoRows.expire` deletes the copies past their days, and `expiry_rider` puts it on the loop of `tombstones.sweep_forever`.
 

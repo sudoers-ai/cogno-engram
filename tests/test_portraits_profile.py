@@ -265,10 +265,12 @@ HIDDEN = "<think>she lies, i will not say it</think>"
     (profile_answer(limits=f"it is a {HIDDEN} small sample."), ("cot_stripped",)),
     (profile_answer(approach=["<think>she lies", "</think>be brief."]), ("cot_stripped",)),
     (json.dumps({"reply": HIDDEN + profile_answer()}), ("cot_stripped", "json_unwrapped")),
+    ("<THINK>she lies</THINK>" + json.dumps({"reply": profile_answer()}), ("cot_stripped", "json_unwrapped")),
     (json.dumps({"reply": profile_answer(observed=f"{HIDDEN}writes in a formal way.")}), ("cot_stripped", "json_unwrapped")),
-], ids=["in a section", "in the middle of one", "over two lines", "in the envelope", "in a section in an envelope"])
+], ids=["in a section", "in the middle of one", "over two lines", "in the envelope", "before the envelope",
+        "in a section in an envelope"])
 def test_thinking_that_was_escaped_is_taken_out_when_it_can_be_read(answer, flags):
-    out = read(escaped(answer))
+    out = read(escaped(answer) if answer.startswith("{") else answer)
     assert (dict(out.texts), out.flags) == (sections(), flags)
 
 
@@ -392,6 +394,7 @@ def test_the_object_of_an_answer_is_the_one_with_the_most_keys():
 def test_a_value_is_looked_for_only_where_one_may_begin():
     """Everything a value may begin with is passed over whole, and a letter beside it is prose."""
     whole = '-5 -0.5e3 -Infinity Infinity NaN true false null 12 "a {b}" [1, {"c": 1}] - -x tru nul Inf 01 '
+    assert reply.json_object('[{"a": 1}') == {"a": 1}
     assert reply.json_object(whole) is None and reply.json_object('the text "{}" holds none') is None
     assert reply.json_object(whole + '{"a": [1, {"b": 2}]} x') == {"a": [1, {"b": 2}]}
 

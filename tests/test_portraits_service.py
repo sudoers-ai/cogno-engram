@@ -1018,7 +1018,24 @@ async def test_an_answer_that_came_when_the_caller_gave_up_is_paid_for(kind):
 
 
 @KINDS
-async def test_an_answer_of_no_shape_that_comes_then_is_not_paid_for_and_changes_nothing(kind):
+async def test_whoever_gives_up_when_the_rows_just_came_has_given_up(kind):
+    came = asyncio.Event()
+
+    async def read(company, person):
+        await asyncio.sleep(0)
+        came.set()                                    # the test goes on now, before whoever waits for the rows
+        return await rows(kind)(company, person)
+    desk = Desk(good(kind), kind=kind)
+    writing = asyncio.ensure_future(desk.write(read))
+    await came.wait()
+    writing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await writing
+    assert desk.model.seen == [] and desk.shelf.held("acme", "p-17") == 0
+
+
+@KINDS
+async def test_an_answer_of_no_shape_that_comes_then_is_not_paid_for_and_changes_nothing(kind, caplog):
     for gives_up in (False, True):
         net = Net("only a text", stubborn=False)
         desk = Desk(kind=kind, model_for=lambda *a: net)
@@ -1033,6 +1050,9 @@ async def test_an_answer_of_no_shape_that_comes_then_is_not_paid_for_and_changes
             refused = await refusal(writing)
             assert (refused.reason, refused.spend.calls, refused.spend.answered) == ("forgotten", 1, 0)
         assert desk.used == []
+        assert [record.getMessage().split(" error=")[0] for record in caplog.records] == [
+            f"stage=portraits event=portrait_model_failed kind={kind}"]
+        caplog.clear()
 
 
 @pytest.mark.parametrize("personal", [False, True], ids=["a good answer", "a refused one"])

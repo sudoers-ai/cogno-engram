@@ -46,6 +46,22 @@ async def test_what_is_under_the_scope_does_not_take_the_place_of_the_person_s_t
     assert {row.scope for row in history.turns} <= {"acme/p-17"}
 
 
+async def test_it_reads_no_more_when_it_has_what_it_was_asked_for():
+    store, asked = await busy_store(9, 2), []
+
+    class Counted:
+        async def admin_traces(self, scope, **page):
+            asked.append(page)
+            return await store.admin_traces(scope, **page)
+    for turns, pages in ((3, [{"limit": 3}, {"limit": 1000, "offset": 3}]), (20, [{"limit": 20}])):
+        assert len((await p.stored_history(Counted(), scope_of=scope_of, turns=turns)("acme", "p-17")).turns) == min(turns, 9)
+        assert asked == pages
+        asked.clear()
+    store._traces = [row for row in store._traces if row.scope == "acme/p-17"]
+    assert len((await p.stored_history(Counted(), scope_of=scope_of, turns=3)("acme", "p-17")).turns) == 3
+    assert asked == [{"limit": 3}]                    # a full page of the person's own: there may be more, and none is wanted
+
+
 async def test_a_reading_that_stops_before_the_end_says_so_and_so_does_the_portrait(monkeypatch):
     monkeypatch.setattr(reader, "MAX_TRACES_READ", 60)
     answers = {}

@@ -52,7 +52,7 @@ _CUT = re.compile(r"[-_'’]")
 # leave the names on its two sides as one longer name.
 _TAKEN_OUT = "\x00"
 _SENTENCE_START = re.compile(r"(^|[.!?]\s+)([^\W\d_])", re.UNICODE)
-_OPENER = re.compile(r"(?:^|[.!?;:]\s+)([^\W\d_]+)(?=\s|,)", re.UNICODE)
+_OPENER = re.compile(r"(?:^|[.!?;:]\s+)([^\W\d_]+(?:['’-][^\W\d_]+)*)(?=\s|,)", re.UNICODE)
 #: The shape of a code of the graph, a relation or a type of node: capitals, with or without underscores.
 _CODE = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*\b")
 
@@ -439,13 +439,14 @@ class Closure:
 
 def capitalised_runs(text: str) -> "list[tuple[str, ...]]":
     """The runs of capitalised words with nothing but spaces between them, folded, in order. «Rui Vale» is
-    one run; a comma or a word in lower case ends it."""
+    one run; a comma or a word in lower case ends it. A capital anywhere in a word makes it one: «ex-Rui» says
+    a name as much as «Rui» does."""
     runs: "list[tuple[str, ...]]" = []
     current: "list[str]" = []
     end = -1
     for match in _WORD.finditer(text):
         word = match.group()
-        capital = word[:1].isupper()
+        capital = any(letter.isupper() for letter in word)
         if current and not (capital and not text[end:match.start()].strip()):
             runs.append(tuple(current))
             current = []

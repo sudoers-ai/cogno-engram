@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -162,8 +163,11 @@ def test_what_is_in_the_facts_is_let_through(text):
     ("Ricardo works at Zarpa Works.", ("ricardo",)), ("The Ricardo works at Zarpa Works.", ("ricardo",)),
     ("May Quill teaches Lena.", ("may quill",)), ("she knows Also.", ("also",)),
     ("Lena, Prado Oto and Bram, and Bram.", ("prado oto", "bram")),
+    ("she knows ex-Ricardo.", ("ex-ricardo",)), ("she knows d'Ricardo.", ("d'ricardo",)),
+    ("she knows lenaRicardo and rIcardo.", ("lenaricardo", "ricardo")), ("ex-Ricardo Prado teaches her.", ("ex-ricardo prado",)),
 ], ids=["nobody", "two people made one", "two people made one again", "across labels", "opens the sentence",
-        "after an opener", "an opener somebody is called", "an opener in the middle", "each once"])
+        "after an opener", "an opener somebody is called", "an opener in the middle", "each once",
+        "a capital after a hyphen", "a capital after an apostrophe", "a capital inside a word", "with a name after it"])
 def test_a_name_that_is_nobody_s_is_refused(text, names):
     found = r.closure(text, vocab_of(*GROUPS), WORDS)
     assert (found.ok, found.reasons, found.names) == (False, (UNKNOWN_NAME,), names)
@@ -237,6 +241,16 @@ def test_an_opener_inside_a_label_keeps_its_capital_unless_it_is_an_article():
     assert r.closure("Also Ivo.", vocab, WORDS).names == ("also ivo",)
     assert r.closure("Also knows The Also Club.", vocab, WORDS).ok
     assert r.closure("The Club.", vocab, WORDS).ok          # «the» is undone, and «Club» is in the label
+
+
+def test_a_word_with_a_hyphen_or_an_apostrophe_may_open_a_sentence_and_a_name_in_it_may_not():
+    words = replace(WORDS, openers=(*WORDS.openers, "well-known", "it's"))
+    vocab = r.vocabulary(facts_of(WORK, SCHOOL), LABEL, words)
+    for text in ("Well-known, Lena works at Zarpa Works. It's here.", "Lena works at Zarpa Works. Well-known, Oto Prado teaches her."):
+        assert r.closure(text, vocab, words).ok
+        assert r.closure(text, vocab_of(WORK, SCHOOL), WORDS).names == (("well-known", "it's") if text[0] == "W" else ("well-known",))
+    assert r.closure("The-Ricardo works at Zarpa Works.", vocab, words).names == ("the-ricardo",)
+    assert r.closure("Well-Ricardo works at Zarpa Works.", vocab, words).names == ("well-ricardo",)
 
 
 def test_an_opening_word_of_a_form_is_an_opener_and_one_that_is_a_name_stays():

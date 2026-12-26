@@ -212,6 +212,8 @@ async def refuse_foreign(conn: Any, scope: str) -> None:
 
 #: ``lock_not_available`` and ``deadlock_detected``: somebody else was writing, and nothing is wrong.
 _BUSY_STATES = frozenset({"55P03", "40P01"})
+#: ``in_failed_sql_transaction``: an earlier error lost this one, and nothing more is done in it.
+_LOST = "25P02"
 
 
 def is_busy(exc: BaseException) -> bool:
@@ -246,6 +248,19 @@ def carrier_failed(carrier: str, reason: str, exc: BaseException) -> UpkeepRefus
     return UpkeepRefused(reason)
 
 
+async def still_open(conn: Any, carrier: str, reason: str) -> None:
+    """Refuse when the server has given this transaction up. A carrier writes on the connection of the change,
+    and one that met an error there and kept it to itself leaves a transaction that can no longer commit: its
+    COMMIT is a ROLLBACK that raises nothing, and a change that did not happen would be answered as done. Any
+    statement tells; this one asks for nothing else. It is asked after each carrier, the last one included."""
+    try:
+        await conn.execute("SELECT 1")
+    except Exception as exc:
+        if getattr(exc, "sqlstate", None) != _LOST:
+            raise                                 # it is not of the carrier
+        raise carrier_failed(carrier, reason, exc) from None
+
+
 async def keep_first(copy: UndoCopy, conn: Any, scope: str, run: str, touched: Touched) -> None:
     """Write the copy of every row about to leave or change, and READ IT BACK. It has to hold those rows
     and no other, each equal to the one in the graph; anything else is ``copy_failed``."""
@@ -258,6 +273,7 @@ async def keep_first(copy: UndoCopy, conn: Any, scope: str, run: str, touched: T
         raise carrier_failed("copy", COPY_FAILED, exc) from None
     if held != touched:
         raise UpkeepRefused(COPY_FAILED, "the copy does not hold the rows that were about to leave")
+    await still_open(conn, "copy", COPY_FAILED)
 
 
 async def forget_in(copy: UndoCopy, conn: Any, scope: str, contacts: "Sequence[str]", *, name: str,
@@ -273,6 +289,7 @@ async def forget_in(copy: UndoCopy, conn: Any, scope: str, contacts: "Sequence[s
         raise carrier_failed("copy", COPY_FAILED, exc) from None
     if not is_whole(gone, 0, 2 ** 63 - 1):
         raise UpkeepRefused(COPY_FAILED, "the copy did not say how many rows of the contact it had")
+    await still_open(conn, "copy", COPY_FAILED)
     return gone
 
 
@@ -284,6 +301,7 @@ async def record_first(trail: Trail, conn: Any, entry: TrailEntry) -> None:
         raise carrier_failed("trail", TRAIL_FAILED, exc) from None
     if written is not True:
         raise UpkeepRefused(TRAIL_FAILED, "the trail did not say that it wrote the line")
+    await still_open(conn, "trail", TRAIL_FAILED)
 
 
 async def marked_right(trail: Trail, conn: Any, scope: str) -> "set[int]":
@@ -296,6 +314,7 @@ async def marked_right(trail: Trail, conn: Any, scope: str) -> "set[int]":
         raise carrier_failed("trail", UNREADABLE, exc) from None
     if ids is None or not all(is_whole(i, 0, 2 ** 63 - 1) for i in ids):
         raise UpkeepRefused(UNREADABLE, "the verdicts of the trail are not ids of relations")
+    await still_open(conn, "trail", UNREADABLE)
     return ids
 
 

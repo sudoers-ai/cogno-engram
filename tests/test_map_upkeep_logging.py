@@ -13,6 +13,8 @@ import pytest
 from cogno_engram.map_upkeep import REFUSALS, UpkeepRefused, _common
 from cogno_engram.map_upkeep._common import epoch, is_whole, marked_right
 
+from map_upkeep_support import Graph
+
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "cogno_engram" / "map_upkeep"
 _CALLS = {"debug", "info", "warning", "error", "exception", "critical"}
@@ -73,7 +75,7 @@ def statements():
                 yield text
 
 
-def test_every_statement_names_the_company_but_the_five_that_cannot():
+def test_every_statement_names_the_company_but_the_six_that_cannot():
     """Also where the ids it is given are the company's already: one that lost it would still pass every other test."""
     named = re.compile(r"WHERE ((\w\.)?scope|(c\.)?\{\}) = %s( AND |\)| ORDER BY |$)|r\.scope = %s AND "
                        r"|t\.scope = r\.scope$")
@@ -83,6 +85,7 @@ def test_every_statement_names_the_company_but_the_five_that_cannot():
         "AND starts_with(scope, %s) AND btrim(user_input) <> ''",           # the prefix of the company's contacts
         "INSERT INTO {} ({}) SELECT {} FROM {} ON CONFLICT DO NOTHING",     # a row of the copy, checked before
         "SELECT b.id, n.id IS NULL {}", "SELECT {} {} ORDER BY b.id",       # the company's rows, set apart before
+        "SELECT 1",                                                         # is the transaction still open?
         "DELETE FROM {} WHERE created_at < to_timestamp(%s) "               # the copies past their days
         "AND created_at < now() - make_interval(secs => %s)"}
 
@@ -108,8 +111,8 @@ async def test_the_ids_somebody_marked_right_are_ids_of_a_table(ids, good):
         async def marked_right(self, conn, scope):
             return ids
     if good:
-        assert await marked_right(Answers(), None, "acme") == ids
+        assert await marked_right(Answers(), Graph(), "acme") == ids
     else:
         with pytest.raises(UpkeepRefused) as refused:
-            await marked_right(Answers(), None, "acme")
+            await marked_right(Answers(), Graph(), "acme")
         assert refused.value.reason == "unreadable"

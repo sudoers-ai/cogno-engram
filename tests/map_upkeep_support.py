@@ -6,7 +6,8 @@ Postgres spellings the statements use are rewritten into SQLite's. No server, no
 on a real Postgres is NOT proved here.
 
 It also keeps every statement (``log``), can fail or act before one of them (``before``), and opens one connection per
-call (``connect``). Every name and label is invented."""
+call (``connect``). A statement that fails inside a transaction loses it, as in the server: nothing else runs in it, and
+its COMMIT undoes everything and says nothing. Every name and label is invented."""
 
 from __future__ import annotations
 
@@ -151,14 +152,19 @@ class Cursor:
         return self._rows
 
 
+class LostTransaction(Exception):
+    """What a driver raises for anything asked of a transaction that an earlier error lost."""
+    sqlstate = "25P02"
+
+
 class Graph:
-    """The connection. ``clock`` is what ``now()`` answers."""
+    """The connection. ``clock`` is what ``now()`` answers, and ``lost`` whether an error lost the open transaction."""
 
     def __init__(self) -> None:
         self.clock, self.log, self.opened, self.open = NOW, [], 0, 0
         self.before: "list[tuple[str, Any]]" = []
         self.fault: "tuple[int, BaseException] | None" = None     # (how many statements from here, what it raises)
-        self._depth = 0
+        self._depth, self.lost = 0, False
         self.db = sqlite3.connect(":memory:", isolation_level=None, detect_types=sqlite3.PARSE_DECLTYPES)
         for (name, arity), function in _FUNCTIONS.items():
             self.db.create_function(name, arity, function, deterministic=True)
@@ -170,6 +176,15 @@ class Graph:
     # ── what the package calls ──
 
     async def execute(self, sql: str, params: Any = ()) -> Cursor:
+        if self.lost:
+            raise LostTransaction
+        try:
+            return self._execute(sql, params)
+        except Exception:
+            self.lost = self._depth > 0
+            raise
+
+    def _execute(self, sql: str, params: Any) -> Cursor:
         flat = " ".join(sql.split())
         self.log.append(flat)
         if self.fault is not None:
@@ -205,8 +220,11 @@ class Graph:
         kept = False
         try:
             yield
-            kept = not force_rollback
+            if self.lost and self._depth > 1 and not force_rollback:
+                raise LostTransaction                      # a savepoint is not released; a COMMIT says nothing
+            kept = not force_rollback and not self.lost
         finally:
+            self.lost = False
             if kept and self._depth == 1:
                 for table in COLUMNS:
                     self.db.execute(f"DROP TABLE IF EXISTS temp.before_{table}")

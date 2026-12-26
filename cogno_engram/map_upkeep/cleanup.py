@@ -70,7 +70,8 @@ from cogno_engram.map_upkeep._common import (BUSY, COPY_FAILED, EDGES, EMPTIED, 
                                              Connect, Touched, Trail, TrailEntry, UndoCopy, UpkeepRefused,
                                              carrier_failed, epoch, fetch, is_whole, keep_first, lock_graph,
                                              marked_right, needs_copy, needs_trail, numbers_only, or_busy,
-                                             record_first, refuse_foreign, required_scope, still_marked)
+                                             record_first, refuse_foreign, required_scope, still_marked,
+                                             still_open)
 from cogno_engram.map_upkeep.said import Ends, ProofRules, is_sameness
 from cogno_engram.map_upkeep.undo_rows import MAX_DAYS, identifier
 from cogno_engram.textfold import fold
@@ -412,6 +413,7 @@ async def _shared_names(conn: Any, scope: str, directory: "Optional[Directory]")
         raise carrier_failed("directory", UNREADABLE, exc) from None
     if not is_whole(shared, 0, 2 ** 63 - 1):
         raise UpkeepRefused(UNREADABLE, "the directory answered something that is not a count")
+    await still_open(conn, "directory", UNREADABLE)
     return shared
 
 
@@ -622,6 +624,7 @@ async def undo(conn: Any, scope: str, parts: CleanupParts, *, actor: str,
         await record_first(trail, conn, TrailEntry(scope, ACTION_UNDO, actor, "knowledge_graph", out))
         if await copy.drop(conn, scope, run) != len(nodes) + len(edges):
             raise UpkeepRefused(COPY_FAILED, "the run that left the copy is not the one that was put back")
+        await still_open(conn, "copy", COPY_FAILED)
     return out
 
 

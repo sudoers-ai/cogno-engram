@@ -22,7 +22,7 @@ Nothing here opens a database, reads an environment variable or runs by itself. 
 4. The **trail** writes its line.
 5. The rows leave. If they are not exactly the ones that were copied, all of it is rolled back.
 
-The five are one transaction. A copy or a trail that is absent, that raises, or that does not confirm what it wrote **refuses the change**, as `UpkeepRefused` with one of the `REFUSALS`. There is no switch for it. The one deletion that keeps no copy is an erasure, and the caller says the word: `erase_contact`, or `erasure=True` on `purge_listed`. The trail is still written first.
+The five are one transaction. A copy or a trail that is absent, that raises, that does not confirm what it wrote, or that met an error of the server and kept it to itself **refuses the change**, as `UpkeepRefused` with one of the `REFUSALS`. There is no switch for it. (After an error the server only rolls a transaction back, and its `COMMIT` does it without a word, so the transaction is asked whether it is still open before anything is answered as done. A carrier that may fail without stopping the change opens a savepoint of its own: `async with conn.transaction()`.) The one deletion that keeps no copy is an erasure, and the caller says the word: `erase_contact`, or `erasure=True` on `purge_listed`. The trail is still written first.
 
 A company is always named. A blank scope is refused, and every statement carries it. The expiry of the copies is the exception: it asks for a date alone.
 
@@ -33,9 +33,9 @@ An `UpkeepRefused` means that nothing changed. Its `reason` is a word of `REFUSA
 | `reason` | What happened | What to do |
 | --- | --- | --- |
 | `busy` | somebody was writing the graph, or another run of this company is going | ask again |
-| `copy_failed` | the copy raised, does not hold the rows that were about to leave, or did not forget a contact | mend the copy: nothing leaves until it answers |
-| `trail_failed` | the trail raised, or did not say `True` | mend the trail: nothing changes until it writes |
-| `unreadable` | the directory, the verdicts of the trail, the search by name or the rule of entry raised, or answered something that is not an answer | mend the one that was asked: read as «no», it would let a rule delete |
+| `copy_failed` | the copy raised, hid an error of the server, does not hold the rows that were about to leave, or did not forget a contact | mend the copy: nothing leaves until it answers |
+| `trail_failed` | the trail raised, hid an error of the server, or did not say `True` | mend the trail: nothing changes until it writes |
+| `unreadable` | the directory, the verdicts of the trail, the search by name or the rule of entry raised, hid an error of the server, or answered something that is not an answer | mend the one that was asked: read as «no», it would let a rule delete |
 | `foreign_rows` | a relation of **another company** hangs on a node of this one. The clean-up and the limit refuse, because that row would leave with the node, uncopied | somebody looks at that relation; asking again changes nothing |
 | `copy_missing`, `trail_missing` | the step was given no copy, or no trail | a mistake of the wiring |
 | `plan_missing`, `plan_expired` | the code is not one that a simulation gave, or it is too old | simulate again and show the new numbers |

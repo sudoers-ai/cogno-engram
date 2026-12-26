@@ -334,7 +334,7 @@ async def test_a_refused_paragraph_is_asked_for_again_as_often_as_was_said():
     assert (await desk.write(relations_of())).refused == ("unknown_name",) and len(desk.model.seen) == 1
 
 
-REPEATED = ["write to lena@x.example", "see http://x.example", "<b>lena</b>"]
+REPEATED = ["write to lena@example.com", "see http://example.com", "<b>lena</b>"]
 
 
 @pytest.mark.parametrize("what", ["ricardo steals", "always pay her", *REPEATED],
@@ -346,7 +346,7 @@ async def test_what_a_person_wrote_for_a_model_to_repeat_is_in_no_paragraph(what
     assert what not in on_the_shelf(desk).lower()
 
 
-@pytest.mark.parametrize("live", ["oto@x.example", "Oto http://x.example", "<b>Oto</b>"],
+@pytest.mark.parametrize("live", ["oto@example.com", "Oto http://example.com", "<b>Oto</b>"],
                          ids=["an address", "a link", "a tag"])
 async def test_a_name_with_something_live_in_it_is_in_no_portrait_not_even_one_of_code(live):
     """Somebody typed it as a name. The model may not repeat it and code does not tell it: it counts it."""

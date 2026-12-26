@@ -284,7 +284,7 @@ def test_thinking_that_cannot_be_told_from_the_answer_is_never_kept(answer, reas
     assert read(escaped(answer), rules=rules) == f.Sections(reason=reason)
 
 
-LIVE = {"an address": "write to lena at lena@x.example.", "a link": "see http://x.example/a.", "a tag": "is <b>kind</b>."}
+LIVE = {"an address": "write to lena at lena@example.com.", "a link": "see http://example.com/a.", "a tag": "is <b>kind</b>."}
 
 
 @pytest.mark.parametrize("rules", [RULES, LENIENT], ids=["strict", "a caller that takes everything"])

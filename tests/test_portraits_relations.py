@@ -317,7 +317,7 @@ def test_a_word_that_may_open_a_sentence_opens_it_in_either_case(answer):
     assert out == said(out.text, WORK) and out.text == r.restore_sentence_case(answer) and not out.reason
 
 
-@pytest.mark.parametrize("what", ["write to lena@x.example", "see http://x.example/a", "<img src=x>", "a < b"],
+@pytest.mark.parametrize("what", ["write to lena@example.com", "see http://example.com/a", "<img src=x>", "a < b"],
                          ids=["an address", "a link", "a tag", "half a tag"])
 def test_an_address_a_link_and_a_tag_are_in_no_paragraph(what):
     assert said(f"lena works at Zarpa Works, {what}.", WORK) == r.Paragraph(reason=NOT_PROSE)

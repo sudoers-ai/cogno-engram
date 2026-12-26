@@ -12,7 +12,8 @@ One function and one table more in `cogno_engram.names`. Nothing that was there 
 - **`LEAVES_OUT`**: the words that leave a name out, in Portuguese, Spanish and English.
 - The phrases that leave a name out only with the words around them: «everything but A», «apart from A», «other than A»,
   «com exceção do A», «quitando A», «no quiero A», «leave A out» and its like in the three languages. The same words
-  that leave nothing out keep their reading: «I like A but B is cheaper», «nothing but A», «don't leave A out», «no, A».
+  that leave nothing out keep their reading: «I like A but B is cheaper», «nothing but A», «don't leave A out», «no, A»,
+  «don't exclude A», «nothing except A», «not only A».
 - A colon or a parenthesis before the name («except: A»), a noun between («sem o time A»), «&» and «and also» between two
   names, «don’t» with any apostrophe, and names with an `@` or an accent for an apostrophe. `docs/NAMES.md` lists what is
   still read the wrong way, and why.

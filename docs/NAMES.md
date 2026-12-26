@@ -124,7 +124,7 @@ asked_and_left_out("everything except North support and Finance 2", rooms) # ([]
 asked_and_left_out("without North support, Finance 2 spent how much?", rooms)  # ([], ["North support"])
 ```
 
-- **Left out**: a word of `LEAVES_OUT` («without», «except», «sem», «sin») comes before the name with only function words between; or a phrase does (the table below); or the name is joined to one that is left out («without A & B», «without A and also B»); or a «not», the Spanish «no» or the Portuguese «fora» (out) closes over it («A no, B»); or it stands inside «leave … out».
+- **Left out**: a word of `LEAVES_OUT` («without», «except», «sem», «sin») comes before the name with only function words between; or a phrase does (the table below); or the name is joined to one that is left out («without A & B», «without A / B», «without A and also B»); or a «not», the Spanish «no» or the Portuguese «fora» (out) closes over it («A no, B»); or it stands inside «leave … out».
 - **Asked for**: any other written name.
 - **In neither list**: a name after a pause, when what was left out may or may not go on. The caller MUST ask about it: compare the two lists with `names_written_in` to know that there is one.
 
@@ -143,6 +143,10 @@ The words that leave a name out also stand in sentences that leave nothing out, 
 | «quitando A» | «¿quién está quitando A?», and the Portuguese «quitando o A» (paying it off) |
 | «except: A», «exceto (o A)», «todos menos: A» | «não: A», «gastou menos: A ou B?», «quem ficou de fora: A» |
 | «sem o time A» (a team) | «without the time A spent» |
+| «exclude A», «sem A», «não inclua A» | «don't exclude A», «não ignore o A», «not without A» |
+| «everything except A», «todos menos o A» | «nothing except A», «ninguém menos o A», «quem gastou menos o A ou o B?» |
+| «not A», «A não» | «not only A», «não só o A», «why not A?», and A in «A not counting B» |
+| «quiero A y no B» leaves B out | «A, no B» puts B in neither list: in Portuguese it is «in the B» |
 
 A colon or a parenthesis lets the word before it through only when it introduces the name and that word can do nothing but leave out. «Don’t» is read with any of the apostrophes that phones and foreign keyboards write. A name with an `@`, and a name with a character that the fold opens into a separator («O´Neil», with an acute accent), are read as `names_written_in` reads them.
 
@@ -158,7 +162,7 @@ A colon or a parenthesis lets the word before it through only when it introduces
 - «the others don't know who spent apart from A»: a «not» before such a phrase, with no word for «all», is taken for «nothing apart from A»;
 - a noun of no table between («sem a loja A»), or a pause that is no colon and no parenthesis («except... A»).
 
-**And the other way round**, a name that is asked for and comes back as LEFT OUT: «not only A», «don't exclude A», «nothing except A», «A not counting B» without a comma, and «I checked everything but A is wrong», which only a comma tells from «everything but A».
+**And the other way round**, a name that is asked for and comes back as LEFT OUT: «não quero sem o A» and «no report without A», where the «not» is not beside the other word; «don't show any group except A» and «no other group except A», where the word for nothing is not beside the «except»; «is it not A?» and «quem está ignorando o A?», questions; «salvo no A» (saved in A); and «I checked everything but A is wrong», which only a comma tells from «everything but A».
 
 A name that `names_written_in` does not find is in neither list. In a text with an `@`, a mark that touches a name hides it («without A, write to ana@example.com»); and so does the «¿» of «¿A?».
 

@@ -345,8 +345,9 @@ _TOO = frozenset({"also", "tambem", "tambien"})
 #: Words that ASK for what follows them: «not A but B», «não é o A, é o B» (it is not A, it is B).
 _ASKS = frozenset({"é", "eh", "sim", "mas", "so", "somente", "apenas", "quero", "queria", "only", "but", "want", "is",
                    "quiero", "quería", "quisiera"})
-#: Where a sentence pauses: a mark, or a dash between spaces. The dash of «north-sales» is none.
-_PAUSE = re.compile(r"[,;:.!?…()\n]|\s[\-\u2013\u2014]\s")
+#: Where a sentence pauses: a mark, or a dash between spaces. The dash of «north-sales» is none, and
+#: neither is the dot that begins a name («without .net»).
+_PAUSE = re.compile(r"[,;:!?…()\n]|(?<!\s)\.|\.(?=\s)|\s[\-\u2013\u2014]\s")
 #: What may stand beside a colon or an opening parenthesis that only INTRODUCES the name («except: A»).
 _QUIET = frozenset(" \t\r\n\"«»“”-")
 #: The words that still leave out when the colon follows them at once. Not «menos» («quem gastou menos: A
@@ -391,6 +392,26 @@ _INSTEAD = frozenset({"em", "en"})
 #: «Quitando» leaves nothing out when somebody IS doing it («¿quién está quitando A?»), nor before a
 #: Portuguese article, where it pays a debt off («quitando o A»).
 _DOING, _PAID_OFF = frozenset("esta estan estoy estou estao".split()), frozenset({"o", "os", "as"})
+#: With a «not» right before them, these want the name in: «don't exclude A», «sem ignorar o A», «not
+#: without A».
+_DENIABLE = frozenset((
+    "tirando tire tira retirando retire excluindo exclua exclui excluir descontando desconte "
+    "desconsiderando desconsidere desconsidera desconsiderar ignorando ignore ignora ignorar excluyendo "
+    "quitando excluding exclude ignoring without sem sin").split())
+#: After a word for NOTHING these ask for the name alone: «nothing except A», «ninguém menos o A», «nada
+#: sem o A».
+_EXCEPTS = frozenset("exceto excepto menos salvo fora afora sem sin except without".split())
+_NONE_OF = frozenset({"nenhum", "nenhuma", "ningun", "ninguna"})
+#: «Not only A» asks for A, and for more.
+_NOT, _ONLY = frozenset({"not", "nao"}), frozenset({"only", "so", "somente", "apenas"})
+#: «A não inclua o B», «A not counting B»: before another name, the «not» is of that one.
+_COUNTING = frozenset((
+    "contar conte contando incluir inclua incluindo considerar considere considerando somar some somando "
+    "count counting include including").split())
+#: «Quem gastou menos o A ou o B?»: who spent less.
+_WHO = frozenset("quem qual quais quien quienes cual cuales".split())
+#: «Quiero A y no B», «A pero no B».
+_AND_NO = frozenset({"y", "pero"})
 #: The apostrophe of «don’t» as phones and foreign keyboards write it.
 _APOSTROPHE = re.compile("[\u2019\u2018\u02bc\u00b4`]")
 
@@ -491,6 +512,7 @@ def asked_and_left_out(text: Any, names: "Iterable[Any]") -> "tuple[list[str], l
     begins: "dict[int, int]" = {}               # where a written name ends: where does it begin?
     for start, end, _ in found:
         begins[end] = min(start, begins.get(end, start))
+    starts = {start for start, _, _ in found}
     words = said.plain
     free = list(words)                          # the same words, blank where they are part of a name
     for start, end, _ in found:
@@ -526,6 +548,25 @@ def asked_and_left_out(text: Any, names: "Iterable[Any]") -> "tuple[list[str], l
                     and not (portuguese and free[k] == "no")):
                 return True
         return False
+
+    def nothing_except(i: int) -> bool:
+        """Whether word ``i``, an «except», comes right after a word for nothing («nada, exceto o A» too)."""
+        if (i and set(gaps[i]) <= {",", " "} and free[i - 1] in _NOTHING
+                and words[i] not in {"sem", "sin", "without"}):
+            return True
+        before, second = near(i), near(i, 2)
+        return (before in _NOTHING | _NONE_OF or before in _BETWEEN and second in _NONE_OF
+                or second == "no" and (before == "one" or before in _ALL_OF)
+                or before in _ANY and nothing_else(i))
+
+    def of_the_next(i: int) -> bool:
+        """Whether only function words, and none that joins, stand between word ``i`` and a name after it:
+        in «A fora e B» the «fora» is still of A."""
+        while i < len(words) and not pause[i] and "/" not in gaps[i] and i not in starts:
+            if words[i] in _JOINS or not may_stand_between(i):
+                return False
+            i += 1
+        return i in starts and not pause[i] and "/" not in gaps[i]
 
     def phrase(i: int) -> "Optional[bool]":
         """Whether the phrase that ends at word ``i`` leaves out what follows it. None: it is no phrase."""
@@ -585,8 +626,10 @@ def asked_and_left_out(text: Any, names: "Iterable[Any]") -> "tuple[list[str], l
             return framed[end]
         # What closes over the name: «A fora», «A deve ficar de fora» (A should stay out), «A não».
         after = [w for w in words[end:end + 4] if w not in {"fica", "fique", "ficar", "deve", "de", "esta"}]
-        if end < len(words) and not pause[end] and after and (
-                after[0] == "fora" or after[0] in {"nao", "not"}
+        if end < len(words) and not pause[end] and after and not (
+                (words[end] == "fora" or words[end] in _NOT and words[min(end + 1, len(words) - 1)] in _COUNTING)
+                and of_the_next(end + 1)) and (
+                after[0] == "fora" or after[0] in _NOT
                 and (end + 1 == len(words) or pause[end + 1] or words[end + 1] in _BETWEEN | {"entra"})):
             return True
         # The Spanish one, «A no, B». «A no?» asks for a yes, and «A no…» is a Portuguese «A in the…».
@@ -596,7 +639,7 @@ def asked_and_left_out(text: Any, names: "Iterable[Any]") -> "tuple[list[str], l
                     end + 1 == len(words) or pause[end + 1] or words[end + 1] in _NO_COUNTS):
                 return True
         # What comes before it, word by word, up to a pause, another name or a word of no table.
-        joined = asks = introduced = False
+        joined, asks, introduced = "/" in gaps[start], False, False
         for j in range(start, 0, -1):
             if pause[j]:
                 if j in ends or asks or joined or not _introduces(gaps[j]):
@@ -614,6 +657,17 @@ def asked_and_left_out(text: Any, names: "Iterable[Any]") -> "tuple[list[str], l
             if left is not None:
                 return left
             if word == "quitando" and (near(j - 1) in _DOING or words[j] in _PAID_OFF or nothing_else(j - 1)):
+                return False
+            if word == "no" and j > 1:
+                if near(j - 1) in _AND_NO:
+                    return True
+                if pause[j - 1] and j - 1 in ends and not pause[j]:     # «A, no B»: Spanish «not», or «in the»
+                    return None
+            if (word in _DENIABLE and near(j - 1) != word and negated(j - 1) or word in _EXCEPTS and nothing_except(j - 1)
+                    or word == "menos" and near(j - 1, 2) in _WHO
+                    and near(j - 1) not in _BETWEEN | _ALSO_BETWEEN | _TIME
+                    or word in _NOT and (free[j] in _ONLY or near(j - 1) == "why"
+                                         or (near(j - 1, 2), near(j - 1)) == ("por", "que"))):
                 return False
             if word in LEAVES_OUT or (word == "vez" and j > 1 and words[j - 2] in _INSTEAD):
                 return (not pause[j] or word in _BEFORE_A_COLON

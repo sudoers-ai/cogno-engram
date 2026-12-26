@@ -211,3 +211,76 @@ def test_fifty_thousand_characters_are_read_within_two_seconds(piece):
     asked_and_left_out(text + " North support out", BOTH)
     asked_and_left_out("except North support " + text, BOTH)
     assert time.perf_counter() - began < 2.0
+
+
+# ── a «not» that wants the name in ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("said", [
+    "not only {}", "não só o {}", "não apenas o {}", "nao somente o {}",
+    "don't exclude {}", "don’t ignore {}", "never exclude {}", "try not to exclude {}", "without excluding {}",
+    "não exclua o {}", "não tire o {}", "não desconsidere o {}", "sem ignorar o {}", "no excluir {}", "sin excluir {}",
+    "not without {}", "nothing except {}", "nobody except the {} team", "no group except {}", "no one except {}",
+    "don't show anything except {}", "nada exceto o {}", "ninguém menos o {}", "nenhum grupo exceto o {}",
+    "não quero nada, exceto o {}", "I want nothing, except {}", "nada sem o {}", "nada excepto {}", "nadie salvo {}", "nada sin {}",
+    "quem gastou menos o {} ou o {}?", "¿quién gastó menos {} o {}?",
+    "why not {}?", "why not include {}?", "por que não o {}?", "por que não incluir o {}?",
+])
+def test_a_denied_exclusion_asks_for_the_name(said):
+    said = said.format(*BOTH)
+    _reads(said, names_written_in(said, BOTH), [])
+
+
+@pytest.mark.parametrize("said", [
+    "nada, sem o {}", "no, exclude {}", "não, tire o {}", "nothing yet, except {}", "quem gastou mais menos o {}", "quais grupos menos o {}",
+    "quem gastou, menos o {}", "não {}", "o {} não conta", "o {} não inclua", "o {} fora", "without without {}",
+])
+def test_and_the_same_words_still_leave_it_out(said):
+    _reads(said.format(MONEY), [], [MONEY])
+
+
+@pytest.mark.parametrize("said", [
+    "{} not counting {}", "{} not including the {} team", "o {} não inclua o {}", "{} fora o {}", "quiero {} y no {}",
+    "{} pero no {}",
+])
+def test_the_second_is_left_out_and_the_first_is_asked_for(said):
+    _reads(said.format(NORTH, MONEY), [NORTH], [MONEY])
+
+
+@pytest.mark.parametrize("said", [
+    "o {} fora e o {}", "{} fora / {}", "{} fora/{}", "{} not counting and {}", "{} não incluir e {}",
+])
+def test_a_word_that_closes_over_the_first_name_is_not_of_the_one_joined_to_it(said):
+    _reads(said.format(*BOTH), [], BOTH)
+
+
+@pytest.mark.parametrize("said,name", [("not {}", "Only Music"), ("não {}", "Só Vendas")])
+def test_an_only_that_is_part_of_the_name_is_not_a_not_only(said, name):
+    _reads(said.format(name), [], [name], [name, NORTH])
+    _reads(said.replace("{}", "only {}").format(name), [name], [], [name, NORTH])
+
+
+@pytest.mark.parametrize("said", ["I know why, not {}", "é por que? não {}"])
+def test_a_why_before_a_pause_proposes_nothing(said):
+    _reads(said.format(MONEY), [], [MONEY])
+
+
+@pytest.mark.parametrize("said", ["{} / {}", "{}/{}", "quiero {} y {}", "{}, {}", "without the cost: {} / {}"])
+def test_a_slash_and_a_spanish_and_alone_leave_nothing_out(said):
+    _reads(said.format(*BOTH), BOTH, [])
+
+
+def test_a_slash_joins_and_a_spanish_no_after_a_comma_is_neither():
+    _reads("without North support / Finance 2", [], BOTH)
+    _reads("without North support/Finance 2", [], BOTH)
+    _reads("quiero North support, no Finance 2", [NORTH], [])
+
+
+@pytest.mark.parametrize("said", ["without {}", "sem o {}", "sin {}", "everything but {}"])
+def test_the_dot_that_begins_a_name_is_no_pause(said):
+    _reads(said.format(".NET"), [], [".NET"], [".NET", NORTH])
+    _reads(said.format("it. .NET"), [".NET"], [], [".NET", NORTH])
+
+
+def test_a_name_that_begins_with_a_dot_stands_inside_leave_out():
+    _reads("leave .NET out", [], [".NET"], [".NET", NORTH])
+    _reads("don't leave .NET out", [".NET"], [], [".NET", NORTH])

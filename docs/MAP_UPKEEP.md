@@ -16,7 +16,7 @@ Nothing here opens a database, reads an environment variable or runs by itself. 
 
 ## The order of every deletion
 
-1. The graph is locked, before any row of it is read to be changed. Whoever writes it waits; readers go on. A verdict asks for a weaker lock, for one row, so two verdicts go on together. A lock that does not come in five seconds, or a deadlock, is `busy`: nothing changed, and the same call can be made again.
+1. The graph is locked, before any row of it is read to be changed. Whoever writes it waits; readers go on. A verdict asks for a weaker lock, for one row, so two verdicts go on together. A lock that does not come in five seconds, or a deadlock, is `busy`: nothing changed, and the same call can be made again. The table of the copy is shared by all the companies, so a run of another one can hold it: `UndoRows(…, lock_seconds=5)` is how long its own steps wait for it.
 2. It is decided which rows leave or change. A clean-up is **rehearsed**: the real run, rolled back.
 3. Those rows are **copied**, and the copy is **read back** and compared with the graph, row by row.
 4. The **trail** writes its line.

@@ -173,6 +173,16 @@ async def fetch(conn: Any, sql: str, params: "tuple[Any, ...]" = ()) -> "list[An
     return list(await (await conn.execute(sql, params)).fetchall())
 
 
+#: How long a step waits for a lock before it is ``busy``, in seconds.
+LOCK_SECONDS = 5
+
+
+async def wait_at_most(conn: Any, seconds: int = LOCK_SECONDS) -> None:
+    """For the rest of this transaction, a lock that does not come in time is an error, which :func:`or_busy`
+    answers as ``busy``. ``seconds`` is a whole number: it goes into the statement."""
+    await conn.execute(f"SET LOCAL lock_timeout = '{seconds:d}s'")
+
+
 #: The two locks every change of a stored graph begins with. Both name the tables in ONE order.
 _ALONE = "LOCK TABLE knowledge_nodes, knowledge_edges IN SHARE ROW EXCLUSIVE MODE"
 _ONE_ROW = "LOCK TABLE knowledge_nodes, knowledge_edges IN ROW EXCLUSIVE MODE"
@@ -186,7 +196,7 @@ async def lock_graph(conn: Any, *, one_row: bool = False) -> None:
     row. ``one_row`` is for a change of one relation: it waits for the steps that need the graph alone, and
     they for it, but not for another of its kind. The ``lock_timeout`` it sets lasts as long as the
     caller's transaction."""
-    await conn.execute("SET LOCAL lock_timeout = '5s'")
+    await wait_at_most(conn)
     await conn.execute(_ONE_ROW if one_row else _ALONE)
 
 

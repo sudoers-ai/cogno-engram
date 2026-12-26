@@ -94,7 +94,8 @@ async def test_a_fault_at_any_statement_never_leaves_half_a_person():
     graph, _ = await whole()
     graph.log.clear()
     assert await erase(graph, name="Ada Quill")
-    statements = [s for s in graph.log if not s.startswith(("BEGIN", "COMMIT", "SAVEPOINT", "ROLLBACK", "TRAIL"))]
+    statements = [s for s in graph.log if not s.startswith(("BEGIN", "COMMIT", "SAVEPOINT", "RELEASE", "ROLLBACK",
+                                                            "TRAIL"))]
     assert len(statements) > 10
     for raised in (LockNotAvailable, OSError):
         for at in range(1, len(statements) + 1):

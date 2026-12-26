@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Awaitable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Iterable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from typing import Any, Callable, Optional
 
-from cogno_engram.map_upkeep._common import (BAD_PATTERN, COPY_FAILED, CONTACT_MISSING, NODES, TABLES,
-                                             Connect, UpkeepRefused, epoch, fetch, is_whole, or_busy,
-                                             required_scope)
+from cogno_engram.map_upkeep._common import (BAD_PATTERN, COPY_FAILED, CONTACT_MISSING, LOCK_SECONDS, NODES,
+                                             TABLES, Connect, UpkeepRefused, epoch, fetch, is_whole, or_busy,
+                                             required_scope, wait_at_most)
 from cogno_engram.map_upkeep.said import SearchName, name_is
 from cogno_engram.types import audience_for
 
@@ -42,20 +43,36 @@ class UndoRows:
     """:class:`~cogno_engram.map_upkeep.UndoCopy` over ``table``.
 
     ``scope_column`` is the column that says whose row it is, and ``index`` the name of the index
-    :meth:`prepare` creates, both for a table that is already there under other names."""
+    :meth:`prepare` creates, both for a table that is already there under other names. ``lock_seconds`` is
+    how long the ones asked outside a change (:meth:`prepare`, :meth:`forget_contact`, :meth:`expire`) wait
+    for the table, which all the companies share, before they are ``busy``."""
 
-    def __init__(self, table: str, *, scope_column: str = "scope", index: str = "") -> None:
+    def __init__(self, table: str, *, scope_column: str = "scope", index: str = "",
+                 lock_seconds: int = LOCK_SECONDS) -> None:
         self._table, self._owner = identifier(table), identifier(scope_column)
         self._index = identifier(index or f"idx_{table}_run"[:63])
+        if not is_whole(lock_seconds, 1, 3600):       # zero is «for ever» to the server
+            raise ValueError("lock_seconds is a whole number from 1 to 3600")
+        self._lock_seconds = lock_seconds
+
+    @asynccontextmanager
+    async def _in_time(self, conn: Any) -> "AsyncIterator[None]":
+        """One transaction, or a savepoint of the caller's, where no lock is waited for longer than that."""
+        async with conn.transaction():
+            await wait_at_most(conn, self._lock_seconds)
+            yield
 
     @or_busy
     async def prepare(self, conn: Any) -> None:
-        await conn.execute(
-            f"CREATE TABLE IF NOT EXISTS {self._table} ({self._owner} text NOT NULL, run text NOT NULL, "
-            "kind text NOT NULL, gone boolean NOT NULL, stored jsonb NOT NULL, "
-            "created_at timestamptz NOT NULL DEFAULT now())")
-        await conn.execute(f"CREATE INDEX IF NOT EXISTS {self._index} ON {self._table} "
-                           f"({self._owner}, run)")
+        """Create the table and its index when they are not there. It waits for whoever is writing the table
+        also when they are."""
+        async with self._in_time(conn):
+            await conn.execute(
+                f"CREATE TABLE IF NOT EXISTS {self._table} ({self._owner} text NOT NULL, run text NOT NULL, "
+                "kind text NOT NULL, gone boolean NOT NULL, stored jsonb NOT NULL, "
+                "created_at timestamptz NOT NULL DEFAULT now())")
+            await conn.execute(f"CREATE INDEX IF NOT EXISTS {self._index} ON {self._table} "
+                               f"({self._owner}, run)")
 
     async def keep(self, conn: Any, scope: str, run: str, table: str, gone: "Mapping[int, bool]") -> None:
         graph = _graph_table(table)
@@ -107,13 +124,14 @@ class UndoRows:
         (:class:`~cogno_engram.map_upkeep.said.SearchName`); without it only the same label is."""
         owner, ids = required_scope(scope), contact_ids(contacts)
         finds_something_only(id_pattern)
-        labels = await self._labels_of(conn, owner, name, search_name)
-        cur = await conn.execute(
-            f"DELETE FROM {self._table} WHERE {self._owner} = %s AND ("
-            "stored->'attributes'->>'identity_id' = ANY(%s) OR stored->>'audience' = ANY(%s) "
-            "OR (%s::text IS NOT NULL AND (stored - 'embedding')::text ~ %s::text) "
-            "OR (kind = %s AND stored->>'label' = ANY(%s)))",
-            (owner, ids, [audience_for(u) for u in ids], id_pattern, id_pattern, NODES, labels))
+        async with self._in_time(conn):
+            labels = await self._labels_of(conn, owner, name, search_name)
+            cur = await conn.execute(
+                f"DELETE FROM {self._table} WHERE {self._owner} = %s AND ("
+                "stored->'attributes'->>'identity_id' = ANY(%s) OR stored->>'audience' = ANY(%s) "
+                "OR (%s::text IS NOT NULL AND (stored - 'embedding')::text ~ %s::text) "
+                "OR (kind = %s AND stored->>'label' = ANY(%s)))",
+                (owner, ids, [audience_for(u) for u in ids], id_pattern, id_pattern, NODES, labels))
         return int(cur.rowcount or 0)
 
     async def _labels_of(self, conn: Any, scope: str, name: str,
@@ -134,10 +152,11 @@ class UndoRows:
         ``now`` gives and what the database's own clock gives, so a clock that runs ahead takes nothing."""
         if not is_whole(days, 1, MAX_DAYS):
             raise ValueError("days is a whole number from 1 up")
-        cur = await conn.execute(
-            f"DELETE FROM {self._table} WHERE created_at < to_timestamp(%s) "
-            "AND created_at < now() - make_interval(secs => %s)",
-            (epoch(now) - days * 86400, float(days * 86400)))
+        cut = epoch(now) - days * 86400
+        async with self._in_time(conn):
+            cur = await conn.execute(
+                f"DELETE FROM {self._table} WHERE created_at < to_timestamp(%s) "
+                "AND created_at < now() - make_interval(secs => %s)", (cut, float(days * 86400)))
         return int(cur.rowcount or 0)
 
 

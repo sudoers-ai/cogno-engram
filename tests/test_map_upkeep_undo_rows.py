@@ -9,7 +9,7 @@ import pytest
 from cogno_engram.map_upkeep import UndoRows, UpkeepRefused, expiry_rider
 from cogno_engram.map_upkeep.undo_rows import MAX_DAYS, family_of, identifier
 
-from map_upkeep_support import COPY_TABLE, NOW, Graph, same_folded, stamp
+from map_upkeep_support import COPY_TABLE, NOW, Graph, LockNotAvailable, same_folded, stamp
 
 COPY = UndoRows(COPY_TABLE)
 N, E = "knowledge_nodes", "knowledge_edges"
@@ -103,6 +103,32 @@ def test_a_name_that_goes_into_a_statement_is_a_plain_one(name):
         UndoRows(name)
     with pytest.raises(ValueError):
         UndoRows("graph_copy", scope_column=name)
+
+
+@pytest.mark.parametrize("ask", ["prepare", "forget_contact", "expire"])
+async def test_nobody_waits_for_the_table_of_the_copy_for_ever(ask):
+    """All the companies share it, so somebody else's run may be holding it. The limit is set in the same transaction, and
+    before the table is touched; what the driver raises when it is over is ``busy``."""
+    graph, _ = await copied("Chess")
+    for copy, limit in ((COPY, "5s"), (UndoRows(COPY_TABLE, lock_seconds=2), "2s")):
+        def run():
+            return {"prepare": lambda: copy.prepare(graph), "expire": lambda: copy.expire(graph, now=0, days=1),
+                    "forget_contact": lambda: copy.forget_contact(graph, "acme", ["ada"], name="Ada Quill")}[ask]()
+
+        graph.log.clear()
+        await run()
+        assert graph.log[:2] == ["BEGIN", f"SET LOCAL lock_timeout = '{limit}'"] and graph.log[-1] == "COMMIT"
+        assert [s for s in graph.log if COPY_TABLE in s] and graph.log.count("BEGIN") == 1
+        graph.before.append((COPY_TABLE, LockNotAvailable()))
+        with pytest.raises(UpkeepRefused) as refused:
+            await run()
+        assert refused.value.reason == "busy" and len(graph.copied()) == 1
+
+
+@pytest.mark.parametrize("seconds", [0, -1, 3601, True, 1.5, "5", None], ids=ascii)
+def test_the_wait_is_a_whole_number_of_seconds_and_never_no_limit(seconds):
+    with pytest.raises(ValueError):
+        UndoRows(COPY_TABLE, lock_seconds=seconds)
 
 
 async def test_a_table_that_is_already_there_keeps_its_own_names():

@@ -232,7 +232,7 @@ class Graph:
                 self.db.execute(f"ROLLBACK TO {name}")
             self.db.execute(f"RELEASE {name}")
             self._depth -= 1
-            self.log.append("COMMIT" if kept else "ROLLBACK")
+            self.log.append(("RELEASE" if self._depth else "COMMIT") if kept else "ROLLBACK")
 
     @asynccontextmanager
     async def connect(self):

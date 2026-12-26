@@ -147,6 +147,7 @@ async def test_untouched_is_measured_from_the_now_it_was_given(days_later, leave
 async def test_nobody_over_the_limit_locks_nothing_and_writes_nothing():
     graph, *_ = await shelf()
     before = graph.everything()
+    graph.log.clear()
     assert await cut(graph, {"A": 3}) == ZERO
     assert graph.everything() == before and "BEGIN" not in graph.log
 

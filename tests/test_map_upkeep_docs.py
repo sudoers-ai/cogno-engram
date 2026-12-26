@@ -6,7 +6,8 @@ import ast
 import re
 from pathlib import Path
 
-from cogno_engram.map_upkeep import Erasure, UndoRows
+from cogno_engram.map_upkeep import REFUSALS, Erasure, UndoRows
+from cogno_engram.map_upkeep.purge import STATES
 
 from map_upkeep_support import SESSION, Graph, LinesTrail, LockNotAvailable
 
@@ -113,3 +114,14 @@ async def test_a_short_id_of_the_page_is_not_looked_for_inside_a_text():
     await copy.keep(graph, "acme", "1", "knowledge_nodes", dict.fromkeys(ids, True))
     out = await (await run(BLOCKS[4], {}))["forget"](graph, "acme", "ada", "", LinesTrail(), copy)
     assert out == Erasure("complete") and graph.nodes == ids and len(graph.copied()) == 2
+
+
+def rows_of_the_table(header):
+    """The words in the first column of the table that begins so."""
+    table = PAGE.partition(header)[2].partition("\n\n")[0]
+    return [word for line in table.splitlines()[2:] for word in re.findall(r"`(\w+)`", line.split("|")[1])]
+
+
+def test_the_page_says_every_reason_of_a_refusal_and_every_answer_of_an_erasure():
+    assert sorted(rows_of_the_table("| `reason` |")) == sorted(REFUSALS)
+    assert sorted(rows_of_the_table("| `state` |")) == sorted(STATES)

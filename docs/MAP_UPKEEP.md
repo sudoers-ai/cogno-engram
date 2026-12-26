@@ -16,7 +16,7 @@ Nothing here opens a database, reads an environment variable or runs by itself. 
 
 ## The order of every deletion
 
-1. The graph is locked, when nodes may leave. Whoever writes it waits; readers go on.
+1. The graph is locked, before any row of it is read to be changed. Whoever writes it waits; readers go on. A verdict asks for a weaker lock, for one row, so two verdicts go on together. A lock that does not come in five seconds, or a deadlock, is `busy`: nothing changed, and the same call can be made again.
 2. It is decided which rows leave or change. A clean-up is **rehearsed**: the real run, rolled back.
 3. Those rows are **copied**, and the copy is **read back** and compared with the graph, row by row.
 4. The **trail** writes its line.
@@ -25,6 +25,26 @@ Nothing here opens a database, reads an environment variable or runs by itself. 
 The five are one transaction. A copy or a trail that is absent, that raises, or that does not confirm what it wrote **refuses the change**, as `UpkeepRefused` with one of the `REFUSALS`. There is no switch for it. The one deletion that keeps no copy is an erasure, and the caller says the word: `erase_contact`, or `erasure=True` on `purge_listed`. The trail is still written first.
 
 A company is always named. A blank scope is refused, and every statement carries it. The expiry of the copies is the exception: it asks for a date alone.
+
+## When it is refused
+
+An `UpkeepRefused` means that nothing changed. Its `reason` is a word of `REFUSALS`, and its text never quotes a name, an id or a message. An application that shows a sentence for each reason needs one for **every** word, and one for a word it does not know. Every step that changes the graph, a verdict included, may answer `busy`, `trail_missing`, `trail_failed` or `unreadable`.
+
+| `reason` | What happened | What to do |
+| --- | --- | --- |
+| `busy` | somebody was writing the graph, or another run of this company is going | ask again |
+| `copy_failed` | the copy raised, does not hold the rows that were about to leave, or did not forget a contact | mend the copy: nothing leaves until it answers |
+| `trail_failed` | the trail raised, or did not say `True` | mend the trail: nothing changes until it writes |
+| `unreadable` | the directory, the verdicts of the trail, the search by name or the rule of entry raised, or answered something that is not an answer | mend the one that was asked: read as «no», it would let a rule delete |
+| `foreign_rows` | a relation of **another company** hangs on a node of this one. The clean-up and the limit refuse, because that row would leave with the node, uncopied | somebody looks at that relation; asking again changes nothing |
+| `copy_missing`, `trail_missing` | the step was given no copy, or no trail | a mistake of the wiring |
+| `plan_missing`, `plan_expired` | the code is not one that a simulation gave, or it is too old | simulate again and show the new numbers |
+| `plan_changed` | what would leave is not what was shown, or somebody judged a relation meanwhile | simulate again and show the new numbers |
+| `nothing_to_undo` | there is no copy of a run of that family within the days | nothing |
+| `edge_missing`, `edge_changed` | there is no such relation in this company, or it does not say what was shown | show the relation again |
+| `unknown_verdict` | the verdict is not `True` or `False` | a mistake of the caller |
+| `tenant_missing`, `contact_missing` | the scope, or the id of the contact, is blank | a mistake of the caller |
+| `bad_clock`, `bad_limit`, `bad_list`, `bad_pattern` | that argument is not one that can be read; the text says which rule it broke | a mistake of the caller |
 
 ## Wiring it
 

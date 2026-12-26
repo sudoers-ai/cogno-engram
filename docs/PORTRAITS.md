@@ -134,7 +134,7 @@ if not done:
     ask_again_later(done.state, done.left)
 ```
 
-Each holder is asked to forget, and then how many it still holds. A request that is going is stopped, ends as `forgotten`, and keeps nothing.
+Each holder is asked to forget, and then how many it still holds. A request that is going is stopped, ends as `forgotten`, keeps nothing and is handed nothing. The requests are registered on the `PortraitShelf`, so either engine, or the shelf itself, reaches the ones of every engine over it. An engine waits for them (`forget_wait_s`); the shelf does not, and answers `partly` until they have ended.
 
 | `state` | It is | What it means |
 | --- | --- | --- |
@@ -143,5 +143,5 @@ Each holder is asked to forget, and then how many it still holds. A request that
 | `failed` | `False` | nothing is known to have gone |
 
 * **Only `complete` is done.** Ask again until it is.
-* **Erase the rows first**: the traces, the sessions and the edges (`purge_scope`, `map_upkeep.erase_contact`). A portrait asked for between the two would be written from them.
-* **Every process has its own shelf.** Give `holders` one entry for each, with a `forget` and a `held` that reach it. One that does not answer is `left`.
+* **Erase the rows first**: the traces, the sessions and the edges (`purge_scope`, `map_upkeep.erase_contact`). A portrait asked for between the two would be written from them. Read them inside `read`, for the same reason: rows that were read before `write` was called are not seen by anybody who erases.
+* **Every shelf has to be named**, by itself or by an engine over it, and every process has its own. Give `holders` one entry for each, with a `forget` and a `held` that reach it. One that does not answer is `left`; one that was not named is not known to anybody.

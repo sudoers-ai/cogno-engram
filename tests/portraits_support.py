@@ -83,7 +83,8 @@ class Desk:
     def __init__(self, *script: object, kind: str = p.RELATIONS, **over: object) -> None:
         self.model, self.used, self.asked, self.quota = Model(*script), [], [], []
         self.clock = [0.0]
-        self.shelf = over.pop("shelf", None) or p.PortraitShelf(ttl_s=600, clock=lambda: self.clock[0])
+        shelf = over.pop("shelf", None)              # an empty one is false, and is still the one to use
+        self.shelf = p.PortraitShelf(ttl_s=600, clock=lambda: self.clock[0]) if shelf is None else shelf
         rules, find_pii = over.pop("rules", None), over.pop("find_pii", no_pii)
         given = dict(may_read=p.only_roles(ROLE), quota=self._quota, guard=p.as_written, model_for=self._model_for,
                      on_usage=self.used.append, shelf=self.shelf, now=lambda: NOW)

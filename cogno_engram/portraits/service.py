@@ -160,32 +160,23 @@ class _Desk(Generic[_Texts]):
             raise TypeError("texts_for is a callable: the texts of a language, or None")
         self._parts, self._shelf = parts, parts.shelf
         self._texts_for: "Callable[[str], Optional[_Texts]]" = texts_for
-        self._errands: "dict[tuple[str, str], list[_Errand]]" = {}
         self._flights: "dict[tuple[Any, ...], _Flight]" = {}
 
     # ── forgetting ───────────────────────────────────────────────────────────────────────
 
     async def forget(self, company: str, person: str) -> int:
-        """Let go of all that is held of this person of this company, and answer how much there was: the
-        portraits that were kept, and the requests that were going. Those stop where they are and end as
-        ``forgotten``, with nothing kept. It waits for them for ``forget_wait_s``; one that does not end by then
-        still counts in :meth:`held`."""
+        """Let go of all that the SHELF holds of this person of this company, and answer how much there was: the
+        portraits that were kept, and the requests that were going, of every engine over that shelf. Those stop
+        where they are and end as ``forgotten``, with nothing kept. It waits for them for ``forget_wait_s``; one
+        that does not end by then still counts in :meth:`held`."""
         whose = required(company, COMPANY_MISSING), required(person, PERSON_MISSING)
-        going = [errand for errand in self._errands.get(whose, ()) if not errand.void]
-        for errand in going:
-            errand.stop()
-        gone = self._shelf.forget(*whose) + len(going)
-        ends = [asyncio.ensure_future(errand.ended.wait()) for errand in self._errands.get(whose, ())]
-        if ends:
-            _, late = await asyncio.wait(ends, timeout=self._parts.forget_wait_s)
-            for end in late:
-                end.cancel()
+        gone = self._shelf.forget(*whose)
+        await self._shelf.settled(*whose, wait_s=self._parts.forget_wait_s)
         return gone
 
     def held(self, company: str, person: str) -> int:
         """How much is held of this person of this company: portraits kept, and requests still going."""
-        whose = required(company, COMPANY_MISSING), required(person, PERSON_MISSING)
-        return self._shelf.held(*whose) + len(self._errands.get(whose, ()))
+        return self._shelf.held(company, person)
 
     # ── one request ──────────────────────────────────────────────────────────────────────
 
@@ -206,7 +197,7 @@ class _Desk(Generic[_Texts]):
         actor = required(actor, ACTOR_MISSING)
         texts = self._texts(language)
         errand, ledger = _Errand(), _Ledger(Spend(actor))
-        self._errands.setdefault((company, person), []).append(errand)
+        self._shelf.enter(company, person, errand)
         try:
             rows = await self._rows(errand, read, company, person)
             work = self._read(rows, company, person, language, texts)
@@ -216,11 +207,8 @@ class _Desk(Generic[_Texts]):
         except _Void:
             pass
         finally:
+            self._shelf.leave(company, person, errand)
             errand.ended.set()
-            going = self._errands[(company, person)]
-            going.remove(errand)
-            if not going:
-                del self._errands[(company, person)]
         raise PortraitRefused(FORGOTTEN, spend=ledger.told())
 
     def _texts(self, language: str) -> _Texts:

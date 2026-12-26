@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import traceback
 from dataclasses import replace
 from hashlib import sha256
@@ -503,7 +504,7 @@ async def test_whoever_gives_up_leaves_the_work_to_the_next(kind):
         await first
     desk.model.open.set()
     assert (await second).written_by == "model" and len(desk.model.seen) == 2
-    assert desk.engine._errands == desk.engine._flights == {}
+    assert desk.shelf._going == desk.engine._flights == {}
 
 
 # ── forgetting ───────────────────────────────────────────────────────────────────────────
@@ -549,7 +550,7 @@ async def test_somebody_forgotten_in_the_middle_of_it_has_no_portrait(kind, step
     going.set()
     refused = await refusal(writing)
     assert refused.reason == "forgotten" and await forgetting == p.Forgotten("complete", removed=1)
-    assert (len(desk.shelf), desk.engine._errands, desk.engine._flights) == (0, {}, {})
+    assert (len(desk.shelf), desk.engine.held("acme", "p-17"), desk.engine._flights) == (0, 0, {})
     assert len(used) == (step == "on_usage")          # what was spent is still paid for
     assert (refused.spend is None) == (step in ("read", "quota", "model_for"))
 
@@ -653,6 +654,93 @@ async def test_a_request_that_does_not_end_is_still_held_and_the_answer_is_not_c
     release.set()
     assert (await refusal(writing)).reason == "forgotten"
     assert await p.forget_person(company="acme", person="p-17", holders={"desk": desk.engine})
+
+
+HOLDERS = {"the engine that writes": lambda writes, other: {"engine": writes.engine},
+           "the other engine of the shelf": lambda writes, other: {"other": other.engine},
+           "the shelf": lambda writes, other: {"shelf": writes.shelf}}
+
+
+@KINDS
+@pytest.mark.parametrize("named", list(HOLDERS))
+async def test_a_portrait_that_is_being_written_does_not_come_back_whoever_was_asked_to_forget(kind, named):
+    """The caller named one holder, and not the engine that was writing. The rows it writes from are gone."""
+    writes = slow_desk(kind, good(kind))
+    other = Desk(kind=p.PROFILE if kind == p.RELATIONS else p.RELATIONS, shelf=writes.shelf)
+    holders = HOLDERS[named](writes, other)
+    writing = asyncio.ensure_future(writes.write(rows(kind)))
+    await settle()
+    assert other.engine.held("acme", "p-17") == writes.shelf.held("acme", "p-17") == 1
+    done = await p.forget_person(company="acme", person="p-17", holders=holders)
+    writes.model.open.set()
+    assert (await refusal(writing)).reason == "forgotten" and len(writes.shelf) == 0
+    # the shelf alone does not wait: it says that the request had not ended, and then that it has
+    assert (done.state, done.removed) == ("partly" if named == "the shelf" else "complete", 1)
+    assert await p.forget_person(company="acme", person="p-17", holders=holders) == p.Forgotten("complete")
+
+
+async def one_race(seed: int, holders: str) -> "tuple[int, int]":
+    """The rows of a person are erased and :func:`forget_person` is called while up to six requests of the two
+    engines over one shelf are somewhere on their way. Each step takes a number of turns of the loop that the seed
+    says, and one model in three finishes what it began when it is stopped. → (what is held of them at the end, how
+    many portraits of the erased rows were handed out after it was complete)"""
+    rnd, there, shelf = random.Random(seed), [True], p.PortraitShelf(ttl_s=600)
+    complete, late = [], []
+
+    async def turns(most):
+        for _ in range(rnd.randint(0, most)):
+            await asyncio.sleep(0)
+
+    class Net(Model):
+        async def generate(self, system, prompt):
+            try:
+                await turns(6)
+            except asyncio.CancelledError:
+                if rnd.random() > 0.3:
+                    raise
+            return self.then, 1, 1
+
+    async def later(answer, most=2):
+        await turns(most)
+        return answer
+    desks = [Desk(kind=kind, shelf=shelf, quota=lambda *a: later(True), on_usage=lambda usage: later(None),
+                  model_for=lambda *a, kind=kind: Net(then=good(kind)), fresh_every_s=0,
+                  share_in_flight=rnd.random() < 0.7) for kind in (p.RELATIONS, p.PROFILE)]
+
+    async def ask():
+        await turns(14)
+        kind = rnd.choice((p.RELATIONS, p.PROFILE))
+
+        async def read(company, person):
+            await turns(2)
+            found = there[0]
+            await turns(2)
+            if kind == p.RELATIONS:
+                return p.RelationRows(company, person, LABEL, GROUPS if found else [])
+            return p.History(company, person, [turn(1)] if found else [])
+        try:
+            if await desks[kind == p.PROFILE].write(read, fresh=rnd.random() < 0.5) and complete:
+                late.append(kind)
+        except p.PortraitRefused as refused:
+            assert refused.reason == "forgotten"
+
+    async def erase():
+        await turns(14)
+        there[0] = False
+        await turns(3)
+        named = {"one": {"one": desks[0].engine}, "both": {"one": desks[0].engine, "two": desks[1].engine},
+                 "shelf": {"shelf": shelf}}[holders]
+        while not await p.forget_person(company="acme", person="p-17", holders=named):
+            await turns(2)                            # it is asked again until it is complete
+        complete.append(True)
+    await asyncio.gather(erase(), *(ask() for _ in range(rnd.randint(1, 6))))
+    return shelf.held("acme", "p-17"), len(late)
+
+
+@pytest.mark.parametrize("holders", ["one", "both", "shelf"])
+async def test_when_it_is_complete_nothing_of_the_erased_rows_comes_back_in_any_order(holders):
+    races = [await one_race(seed, holders) for seed in range(200)]
+    assert [race for race in races if race != (0, 0)] == []
 
 
 async def test_after_it_is_done_a_portrait_is_written_from_the_rows_there_are():

@@ -26,7 +26,7 @@ from typing import Any, Optional
 
 from cogno_engram.map_upkeep._common import (EDGE_CHANGED, EDGE_MISSING, UNKNOWN_VERDICT, UNREADABLE, Connect,
                                              Trail, TrailEntry, UpkeepRefused, fetch, is_whole, lock_graph,
-                                             needs_trail, record_first, required_scope)
+                                             needs_trail, or_busy, record_first, required_scope)
 from cogno_engram.map_upkeep.said import SearchName, name_is, words
 from cogno_engram.types import EDGE_ACCEPTED, EDGE_REJECTED, require_edge_status
 from cogno_engram.write_loss import scope_digest
@@ -66,6 +66,7 @@ def _expected(expect: "tuple[str, str, str]", row: Any, search_name: "Optional[S
         name_is(search_name, expect[i], row[i]) is True for i in (0, 2))
 
 
+@or_busy
 async def set_verdict(conn: Any, scope: str, edge_id: Any, right: bool, *, trail: "Optional[Trail]",
                       actor: str, expect: "Optional[tuple[str, str, str]]" = None,
                       search_name: "Optional[SearchName]" = None) -> "dict[str, Any]":
@@ -93,6 +94,7 @@ async def set_verdict(conn: Any, scope: str, edge_id: Any, right: bool, *, trail
     return {"edge_id": number, "status": status, "changed": changed}
 
 
+@or_busy
 async def find(conn: Any, scope: str, name: str, *, limit: int,
                search_name: "Optional[SearchName]" = None) -> "dict[str, Any]":
     """The relations with ``name`` at one of the ends, rejected ones included: the ids a verdict takes,

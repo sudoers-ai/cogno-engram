@@ -34,8 +34,8 @@ from typing import Any, Optional
 from cogno_engram.map_upkeep._common import (BAD_CLOCK, BAD_LIMIT, EDGES, NODES, PLAN_CHANGED, Connect,
                                              Touched, Trail, TrailEntry, UndoCopy, UpkeepRefused, fetch,
                                              is_whole, keep_first, lock_graph, marked_right, needs_copy,
-                                             needs_trail, record_first, refuse_foreign, required_scope,
-                                             still_marked)
+                                             needs_trail, or_busy, record_first, refuse_foreign,
+                                             required_scope, still_marked)
 from cogno_engram.map_upkeep.cleanup import LIMIT, new_run
 from cogno_engram.map_upkeep.undo_rows import MAX_DAYS
 from cogno_engram.types import EDGE_REJECTED, NODE_TYPES_KEPT_APART
@@ -179,6 +179,7 @@ async def _read_plan(conn: Any, scope: str, limits: "Mapping[str, int]", rules: 
     return plan(subjects, edges, limits, stale_days=rules.stale_days, now=now)
 
 
+@or_busy
 async def trim(conn: Any, scope: str, limits: "Mapping[str, int]", *, rules: LimitRules,
                copy: "Optional[UndoCopy]", trail: "Optional[Trail]", actor: str,
                now: "Optional[datetime]" = None) -> "dict[str, int]":
@@ -244,6 +245,7 @@ class NightlyLimit:
         self._window, self._now, self._actor = window, now, actor
         self._done: "set[tuple[str, str]]" = set()       # (company, day)
 
+    @or_busy
     async def _trim(self, scope: str) -> "dict[str, int]":
         copy = needs_copy(self._copy)
         needs_trail(self._trail)

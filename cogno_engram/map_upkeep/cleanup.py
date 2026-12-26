@@ -68,8 +68,8 @@ from cogno_engram.graph_durability import is_non_entity, is_value_label
 from cogno_engram.map_upkeep._common import (BUSY, COPY_FAILED, EDGES, NODES, NOTHING_TO_UNDO,
                                              PLAN_CHANGED, PLAN_EXPIRED, PLAN_MISSING, TABLES, UNREADABLE,
                                              Connect, Touched, Trail, TrailEntry, UndoCopy, UpkeepRefused,
-                                             epoch, fetch, is_busy, is_whole, keep_first, lock_graph,
-                                             marked_right, needs_copy, needs_trail, numbers_only,
+                                             carrier_failed, epoch, fetch, is_whole, keep_first, lock_graph,
+                                             marked_right, needs_copy, needs_trail, numbers_only, or_busy,
                                              record_first, refuse_foreign, required_scope, still_marked)
 from cogno_engram.map_upkeep.said import Ends, ProofRules, is_sameness
 from cogno_engram.map_upkeep.undo_rows import MAX_DAYS, identifier
@@ -257,9 +257,7 @@ async def contact_names(conn: Any, scope: str, directory: Directory) -> "dict[st
         names = await directory.names(conn, scope)
         out = {who: name for who, name in names.items()}
     except Exception as exc:                      # noqa: BLE001
-        logger.warning("stage=map_upkeep event=graph_upkeep_carrier_failed carrier=directory error=%s",
-                       type(exc).__name__)
-        raise UpkeepRefused(UNREADABLE) from None
+        raise carrier_failed("directory", UNREADABLE, exc) from None
     if not all(isinstance(name, str) for name in out.values()):
         raise UpkeepRefused(UNREADABLE, "the directory answered something that is not a name")
     return out
@@ -411,9 +409,7 @@ async def _shared_names(conn: Any, scope: str, directory: "Optional[Directory]")
     try:
         shared = await directory.shared_names(conn, scope)
     except Exception as exc:                      # noqa: BLE001
-        logger.warning("stage=map_upkeep event=graph_upkeep_carrier_failed carrier=directory error=%s",
-                       type(exc).__name__)
-        raise UpkeepRefused(UNREADABLE) from None
+        raise carrier_failed("directory", UNREADABLE, exc) from None
     if not is_whole(shared, 0, 2 ** 63 - 1):
         raise UpkeepRefused(UNREADABLE, "the directory answered something that is not a count")
     return shared
@@ -478,6 +474,7 @@ async def _locked(conn: Any, scope: str, parts: CleanupParts) -> "tuple[set[int]
     return right, await _shared_names(conn, scope, parts.directory)
 
 
+@or_busy
 async def simulate(conn: Any, scope: str, parts: CleanupParts, *, now: "Optional[float]" = None,
                    preview: "Optional[Preview]" = None) -> "dict[str, Any]":
     """What :func:`apply` would do, undone. With ``preview``, also ``new_rules``: what the personas' own rules
@@ -510,6 +507,7 @@ def new_run(family: str = CLEANUP) -> str:
     return f"{family}:{stamp}" if family else stamp
 
 
+@or_busy
 async def apply(conn: Any, scope: str, code: str, parts: CleanupParts, *, actor: str,
                 now: "Optional[float]" = None) -> "dict[str, Any]":
     """Run what :func:`simulate` showed, or refuse. The rows are copied, the copy is confirmed and the
@@ -576,6 +574,7 @@ async def _kept(copy: UndoCopy, conn: Any, scope: str, run: str, table: str
     return out
 
 
+@or_busy
 async def undo(conn: Any, scope: str, parts: CleanupParts, *, actor: str,
                family: str = CLEANUP) -> "dict[str, Any]":
     """Put back the rows of the LAST run of ``family`` kept for this company: a clean-up, a night of the
@@ -647,19 +646,17 @@ class GraphCleanup:
 
     async def _run(self, mode: str, scope: str, step: "Callable[[Any, str], Any]", *,
                    writes: bool) -> "dict[str, Any]":
-        try:
-            scope = required_scope(scope)
-            needs_trail(self._parts.trail)
-            copy = needs_copy(self._parts.copy) if writes else None
+        @or_busy
+        async def run(scope: str, copy: "Optional[UndoCopy]") -> "dict[str, Any]":
             async with self._alone(scope), self._connect() as conn:
                 if copy is not None:
                     await copy.prepare(conn)
-                try:
-                    out = await step(conn, scope)
-                except Exception as exc:
-                    if is_busy(exc):
-                        raise UpkeepRefused(BUSY) from None
-                    raise
+                return await step(conn, scope)
+
+        try:
+            scope = required_scope(scope)
+            needs_trail(self._parts.trail)
+            out = await run(scope, needs_copy(self._parts.copy) if writes else None)
         except UpkeepRefused as refusal:
             logger.info("stage=map_upkeep event=graph_cleanup_refused scope_sha=%s mode=%s reason=%s",
                         scope_digest(scope if isinstance(scope, str) else ""), mode, refusal.reason)

@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Iterable, Mapping, Sequence
 from typing import Any, Callable, Optional
 
 from cogno_engram.map_upkeep._common import (BAD_PATTERN, COPY_FAILED, CONTACT_MISSING, NODES, TABLES,
-                                             Connect, UpkeepRefused, epoch, fetch, is_whole,
+                                             Connect, UpkeepRefused, epoch, fetch, is_whole, or_busy,
                                              required_scope)
 from cogno_engram.map_upkeep.said import SearchName, name_is
 from cogno_engram.types import audience_for
@@ -48,6 +48,7 @@ class UndoRows:
         self._table, self._owner = identifier(table), identifier(scope_column)
         self._index = identifier(index or f"idx_{table}_run"[:63])
 
+    @or_busy
     async def prepare(self, conn: Any) -> None:
         await conn.execute(
             f"CREATE TABLE IF NOT EXISTS {self._table} ({self._owner} text NOT NULL, run text NOT NULL, "
@@ -91,6 +92,7 @@ class UndoRows:
                                  (scope, run))
         return int(cur.rowcount or 0)
 
+    @or_busy
     async def forget_contact(self, conn: Any, scope: str, contacts: "Sequence[str]", *, name: str = "",
                              id_pattern: "Optional[str]" = None,
                              search_name: "Optional[SearchName]" = None) -> int:
@@ -125,6 +127,7 @@ class UndoRows:
         return await asyncio.to_thread(
             lambda: [label for label in labels if name_is(search_name, wanted, label) is True])
 
+    @or_busy
     async def expire(self, conn: Any, *, now: float, days: int) -> int:
         """Delete the copies older than ``days``, whoever they belong to, and answer how many went. The
         one statement here with no scope: it asks for a date alone. The cut is the EARLIER of what

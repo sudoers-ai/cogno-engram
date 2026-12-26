@@ -33,7 +33,7 @@ from typing import Any, Optional
 
 from cogno_engram.map_upkeep._common import (BAD_LIST, BUSY, COPY_MISSING, EDGES, NODES, PLAN_CHANGED,
                                              Touched, Trail, TrailEntry, UndoCopy, UpkeepRefused, fetch,
-                                             forget_in, keep_first, lock_graph, needs_copy, needs_trail,
+                                             forget_in, keep_first, lock_graph, needs_copy, needs_trail, or_busy,
                                              record_first, refuse_foreign, required_scope)
 from cogno_engram.map_upkeep.cleanup import PURGE, new_run
 from cogno_engram.map_upkeep.said import SearchName, name_is
@@ -112,6 +112,7 @@ def write_list(path: str, audiences: "Sequence[str]") -> None:
         fh.writelines(f"{audience}\n" for audience in audiences)
 
 
+@or_busy
 async def list_audiences(conn: Any, scope: str, prefix: str) -> "list[tuple[str, int]]":
     """Relations per audience that matches the prefix, in this company: the READ, and the only place the
     prefix is used."""
@@ -238,6 +239,7 @@ async def erase_contact(conn: Any, scope: str, contacts: "Sequence[str]", *, nam
         return Erasure(BUSY)
 
 
+@or_busy
 async def _erase(conn: Any, scope: str, ids: "list[str]", called: str, copy: UndoCopy, trail: Trail,
                  actor: str, id_pattern: "Optional[str]", search_name: "Optional[SearchName]") -> Erasure:
     full = len(called.split()) > 1
@@ -305,6 +307,7 @@ async def _counts(conn: Any, scope: str, audiences: "list[str]") -> "tuple[int, 
     return int(matching), int(every) - int(matching)
 
 
+@or_busy
 async def purge_listed(conn: Any, scope: str, audiences: "Sequence[str]", *, prefix: str,
                        trail: "Optional[Trail]", actor: str, copy: "Optional[UndoCopy]" = None,
                        erasure: bool = False) -> PurgeOutcome:

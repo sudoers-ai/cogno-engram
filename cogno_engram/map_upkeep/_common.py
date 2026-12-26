@@ -3,14 +3,18 @@ which a deletion happens."""
 
 from __future__ import annotations
 
+import functools
 import logging
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Coroutine, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
-from typing import Any, Callable, Optional, Protocol, runtime_checkable
+from typing import Any, Callable, Optional, ParamSpec, Protocol, TypeVar, runtime_checkable
 
 logger = logging.getLogger("cogno_engram.map_upkeep")
+
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
 
 NODES, EDGES = "knowledge_nodes", "knowledge_edges"
 TABLES = (NODES, EDGES)
@@ -183,12 +187,7 @@ async def lock_graph(conn: Any, *, one_row: bool = False) -> None:
     they for it, but not for another of its kind. The ``lock_timeout`` it sets lasts as long as the
     caller's transaction."""
     await conn.execute("SET LOCAL lock_timeout = '5s'")
-    try:
-        await conn.execute(_ONE_ROW if one_row else _ALONE)
-    except Exception as exc:
-        if is_busy(exc):
-            raise UpkeepRefused(BUSY) from None
-        raise
+    await conn.execute(_ONE_ROW if one_row else _ALONE)
 
 
 #: Relations of ANOTHER scope that hang on a node of this one. The two ends of a relation and the
@@ -206,16 +205,40 @@ async def refuse_foreign(conn: Any, scope: str) -> None:
         raise UpkeepRefused(FOREIGN_ROWS, "a relation of another scope hangs on a node of this one")
 
 
+#: ``lock_not_available`` and ``deadlock_detected``: somebody else was writing, and nothing is wrong.
+_BUSY_STATES = frozenset({"55P03", "40P01"})
+
+
 def is_busy(exc: BaseException) -> bool:
-    """Did a lock not come in time? Read off the SQLSTATE, so that this module needs no driver."""
-    return getattr(exc, "sqlstate", None) == "55P03"
+    """Did a lock not come, or did the server break a deadlock by giving this one up? Read off the SQLSTATE,
+    so that this module needs no driver."""
+    return getattr(exc, "sqlstate", None) in _BUSY_STATES
+
+
+def or_busy(step: "Callable[_P, Coroutine[Any, Any, _T]]") -> "Callable[_P, Coroutine[Any, Any, _T]]":
+    """``step``, where a lock that did not come is the refusal ``busy``, whichever statement waited for it.
+    It goes AROUND the transaction of the step, which is undone by then. Any other exception is itself."""
+    @functools.wraps(step)
+    async def answered(*args: "_P.args", **kw: "_P.kwargs") -> _T:
+        try:
+            return await step(*args, **kw)
+        except Exception as exc:
+            if is_busy(exc):
+                raise UpkeepRefused(BUSY) from None
+            raise
+    return answered
 
 
 # ── the order of a deletion: copied, confirmed, written down, and only then done ─────────
 
-def _failed(carrier: str, exc: BaseException) -> None:
+def carrier_failed(carrier: str, reason: str, exc: BaseException) -> UpkeepRefused:
+    """The refusal for an exception that came out of a carrier: ``reason``, or ``busy`` when what it met is a
+    lock, which is no failure of the carrier and is worth asking again."""
+    if is_busy(exc):
+        return UpkeepRefused(BUSY)
     logger.warning("stage=map_upkeep event=graph_upkeep_carrier_failed carrier=%s error=%s", carrier,
                    type(exc).__name__)
+    return UpkeepRefused(reason)
 
 
 async def keep_first(copy: UndoCopy, conn: Any, scope: str, run: str, touched: Touched) -> None:
@@ -227,8 +250,7 @@ async def keep_first(copy: UndoCopy, conn: Any, scope: str, run: str, touched: T
                 await copy.keep(conn, scope, run, table, gone)
         held = {table: dict(await copy.held(conn, scope, run, table)) for table in touched}
     except Exception as exc:                      # noqa: BLE001 — whatever it was, there is no copy
-        _failed("copy", exc)
-        raise UpkeepRefused(COPY_FAILED) from None
+        raise carrier_failed("copy", COPY_FAILED, exc) from None
     if held != touched:
         raise UpkeepRefused(COPY_FAILED, "the copy does not hold the rows that were about to leave")
 
@@ -243,8 +265,7 @@ async def forget_in(copy: UndoCopy, conn: Any, scope: str, contacts: "Sequence[s
     except UpkeepRefused:
         raise
     except Exception as exc:                      # noqa: BLE001 — whatever it was, they are still there
-        _failed("copy", exc)
-        raise UpkeepRefused(COPY_FAILED) from None
+        raise carrier_failed("copy", COPY_FAILED, exc) from None
     if not is_whole(gone, 0, 2 ** 63 - 1):
         raise UpkeepRefused(COPY_FAILED, "the copy did not say how many rows of the contact it had")
     return gone
@@ -255,8 +276,7 @@ async def record_first(trail: Trail, conn: Any, entry: TrailEntry) -> None:
     try:
         written = await trail.record(conn, entry)
     except Exception as exc:                      # noqa: BLE001 — whatever it was, nothing was written
-        _failed("trail", exc)
-        raise UpkeepRefused(TRAIL_FAILED) from None
+        raise carrier_failed("trail", TRAIL_FAILED, exc) from None
     if written is not True:
         raise UpkeepRefused(TRAIL_FAILED, "the trail did not say that it wrote the line")
 
@@ -268,8 +288,7 @@ async def marked_right(trail: Trail, conn: Any, scope: str) -> "set[int]":
         marked = await trail.marked_right(conn, scope)
         ids = None if isinstance(marked, (str, bytes)) else set(marked)
     except Exception as exc:                      # noqa: BLE001
-        _failed("trail", exc)
-        raise UpkeepRefused(UNREADABLE) from None
+        raise carrier_failed("trail", UNREADABLE, exc) from None
     if ids is None or not all(is_whole(i, 0, 2 ** 63 - 1) for i in ids):
         raise UpkeepRefused(UNREADABLE, "the verdicts of the trail are not ids of relations")
     return ids

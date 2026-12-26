@@ -2715,9 +2715,18 @@ class PostgresKnowledgeGraph(_PgBase):
             return cur.rowcount
 
     async def purge_scope(self, scope: str) -> int:
+        """Erase every node and relation of a scope, in ONE transaction, and answer how many went.
+
+        **Its locks are the nodes' and then the relations'**, tables first and rows after, as in every other
+        writer that takes both (`map_upkeep`, a node's own cascade). The deletes go the other way, and on a
+        pooled connection that is not in autocommit they alone held the relations while they waited for the
+        nodes: half of a deadlock with whoever held the nodes and waited for the relations."""
         _require_scope(scope)
         total = 0
-        async with self._conn() as conn:
+        async with self._conn() as conn, conn.transaction():
+            await conn.execute("LOCK TABLE knowledge_nodes, knowledge_edges IN ROW EXCLUSIVE MODE")
+            await conn.execute(
+                "SELECT id FROM knowledge_nodes WHERE scope = %s ORDER BY id FOR UPDATE", (scope,))
             # Drop edges first (deleting nodes would cascade them, but the explicit delete gives an
             # accurate count and covers any edge whose node was already gone).
             for table in ("knowledge_edges", "knowledge_nodes"):

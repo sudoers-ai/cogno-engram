@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased — taking out of a knowledge graph what should not be there
+
+A new sub-package, imported by its path, and nothing in it runs by itself. The contract is
+`docs/MAP_UPKEEP.md`. Of what was there, only the locks of the graph's `purge_scope` change.
+
+### Added
+
+- **`cogno_engram.map_upkeep`**: what takes rows out of a graph that is already stored. `cleanup` (simulate,
+  apply with the code of the simulation, undo), `limit` (how many subjects each persona keeps, once a night per
+  company), `purge` (everything one contact left, and a list of audiences somebody read),
+  `verdict` (one person says a relation is right or wrong), `said` (what one message of a person proves),
+  `preview` (a count that changes nothing) and `undo_rows` (the copy, in a table beside the graph).
+- **One order for every deletion**: the rows are copied, the copy is read back and compared with the graph, the
+  trail is written, and only then they leave, in one transaction. A copy or a trail that is absent, or that
+  fails, refuses the change (`UpkeepRefused`, with one of the closed `REFUSALS`), and there is no switch for it.
+  An erasure keeps no copy, and the caller says it: `erase_contact`, or `erasure=True` on `purge_listed`.
+- **`erase_contact` is one transaction with a typed answer**: the relations only one contact may read, their node,
+  their stamps and the rows of the undo copy that name them all leave, or none does. The `Erasure` it returns is
+  `complete` or `busy`, and is true only when it is complete. **`busy` is returned here and not raised**: look at the
+  `state` and ask again.
+- **A node of an erased person that another company uses is emptied**: deleting it would delete a relation that is not
+  this company's. Its label becomes `#<id>`, its attributes and its vector go, no undo gives them back, and
+  `kept_nodes` says how many there are.
+- **Whoever waits too long is `busy`**: every step takes the lock of the two tables before any row, and a lock that
+  does not come in five seconds, or a deadlock, is a refusal with nothing changed. `UndoRows(lock_seconds=)` is the
+  same limit for the table of the copy, which all the companies share.
+- **A rollback is never answered as done**: a copy, a trail or a directory that met an error of the server and kept it
+  to itself is refused, because the COMMIT of that transaction undoes everything and raises nothing.
+- **«It cannot be told» is an answer** of the proof between two people, and it keeps the relation.
+  `ProofRules(judge_unreadable=True)` turns two of its cases into «nobody said it».
+- **A name is compared by the caller's rule**: `search_name=`, of the shape of `names.search_name`. Without it
+  only the same text is the same name, and what a search only offers is never deleted.
+- Log events `graph_cleanup`, `graph_cleanup_refused`, `graph_limit`, `graph_limit_failed`, `graph_verdict`,
+  `graph_verdict_refused`, `graph_upkeep_carrier_failed` and `graph_edge_not_judged`, listed in `LOGGING.md`.
+
+### Fixed
+
+- **`PostgresKnowledgeGraph.purge_scope` locks the nodes before the relations**, in one transaction. It deletes the
+  relations first, and on a pooled connection that is not in autocommit it held them while it waited for the nodes,
+  which is one half of a deadlock. What it deletes and what it answers are the same.
+
 ## Unreleased — one answer to «what was named», and a look-alike is only a question
 
 Additions to `names`; every function that was there answers what it did. No prompt, schema or log line

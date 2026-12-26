@@ -484,6 +484,42 @@ Mark BEFORE you delete. Work that a turn starts and does not wait for asks again
 `since`. Yours: the closed set of paths, how a tenant is read out of a scope, another digest if your
 logs use one (`scope_sha=`), and `on_unavailable=` if you count degradations.
 
+## Looking after the graph: the copy, the trail and the directory are yours
+
+`cogno_engram.map_upkeep` deletes from the graph, so the host brings what makes a deletion answerable:
+
+* **the trail** (`Trail`): `record(conn, entry)` writes who changed what, on the connection of the change, and answers
+  the literal `True`; `marked_right(conn, scope)` gives back the relations whose last verdict was «right». Use the
+  audit table you already have, in the graph's database: a line written elsewhere does not commit with the change. Do
+  not swallow an error of the server there: the change is refused. What may fail goes in a savepoint of yours;
+* **the copy**: `UndoRows("graph_copy")` is a table beside the graph. Put `expiry_rider(connect, copy, days=30)` on the
+  loop of `tombstones.sweep_forever`, and give it to `erase_contact` on the route that erases a person: a clean-up made
+  last week has a copy of what they told;
+* **the directory** (`Directory`): the name of each contact, and how many full names are shared.
+
+Show a refusal by its `reason`, a word of `REFUSALS`. The words are yours to write, and every one of them means that
+nothing was changed. `busy` and `plan_changed` are worth trying again.
+
+**An erasure RETURNS `busy`.** `erase_contact` answers an `Erasure`, and a route that only catches exceptions would take
+«somebody was writing the graph» for done. Look at its `state`, ask again while it is `busy`, and keep the request open
+until it is `complete` (`id_inside` and the name rule are the ones of [MAP_UPKEEP.md](MAP_UPKEEP.md#erasing-a-person);
+without the two, what is written otherwise stays):
+
+```python
+for _ in range(3):
+    erased = await erase_contact(conn, scope, [contact], name=name, copy=copy, trail=trail, actor=actor,
+                                 search_name=search_name, id_pattern=id_inside(contact))
+    if erased.state != "busy":
+        break
+```
+
+`erased.kept_nodes` counts the shells: nodes of the person that a relation of another company hangs on. They have no
+name, no attribute and no vector left, and are called `#` and their own id, so do not show them as people. Look at how
+such a relation came to be: the store never writes one.
+
+`GraphCleanup` and `GraphVerdicts` are what your doors call, `NightlyLimit.step()` one round of a loop of yours. The
+wiring, piece by piece, is in [MAP_UPKEEP.md](MAP_UPKEEP.md).
+
 ## Health: probe the schema at start, and again while it is bad
 
 `schema_probe` keeps one verdict per key on an object of yours. Arm it once; the health endpoint

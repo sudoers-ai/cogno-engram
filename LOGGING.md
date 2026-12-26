@@ -65,6 +65,15 @@ veja `cogno/core/logging.py` no host como referência.
   caller's `on_unavailable` took it), `purge_tombstone_sweep_started` and `purge_tombstones_swept`
   (INFO), `purge_tombstone_sweep_failed` and `housekeeping_rider_failed` (WARNING),
   `housekeeping_rider_swept` (INFO). A path outside the caller's closed set is written as `unknown`.
+- **Map upkeep** (`map_upkeep`): `graph_cleanup` (INFO: `mode=simulate|apply|undo`, `nodes=` and
+  `edges=`) and `graph_cleanup_refused` (INFO: `mode=`, `reason=`), `graph_limit` (INFO, only for a
+  company that lost something: `personas=`, `subjects=`, `nodes=`, `edges=`) and `graph_limit_failed`
+  (WARNING: the company keeps everything and is tried again; `error=` is the class of the error, or the
+  reason of the refusal), `graph_verdict` (INFO: `edge=` is the id of the row, `status=`, `changed=`) and
+  `graph_verdict_refused` (INFO: `reason=`), `graph_upkeep_carrier_failed` (WARNING:
+  `carrier=copy|trail|directory` and the class of the error; nothing was deleted), and
+  `graph_edge_not_judged` (DEBUG: the relation did not enter). A reason is a word of
+  `map_upkeep.REFUSALS`.
 - **`retrieval` logs nothing.** `search_record` is one search as numbers and codes, and it is for the
   caller's trace, which has an access rule and a deadline. It is never a log line: a code is a digest a
   short id can be guessed from.

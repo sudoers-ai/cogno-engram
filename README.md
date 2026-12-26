@@ -363,6 +363,34 @@ reported by its class, and a text that looks like a connection string by its cla
 `enforce_store_schema(..., skip=True)` starts anyway, and only the literal `True` does.
 `refresh_graph_schema(app.state)` asks again while the answer is bad, less and less often.
 
+### What takes out of a graph — `cogno_engram.map_upkeep`
+
+An extraction adds to the graph every day, and nothing it adds leaves by itself. This package cleans a company's graph
+(simulate, apply, undo), holds each persona to a number of subjects, erases what one contact left, and takes a person's
+verdict on one relation. The rows that will leave are copied, the copy is confirmed and the trail is written **before**
+the first of them leaves, in one transaction: with no copy or no trail, nothing is deleted.
+
+```python
+import asyncio
+from cogno_engram.map_upkeep import ProofRules, UndoRows, UpkeepRefused, erase_contact, said_together
+from cogno_engram.map_upkeep.said import said_words
+
+rules = ProofRules(media_mark=None)                 # messages hold only what people typed
+said = [said_words("Ben Osei is my cousin", rules)]
+said_together("Ada Quill", "Ben Osei", said, "Ada Quill", rules=rules)    # True: she is the one speaking
+said_together("Carla Moss", "Ben Osei", said, "Ada Quill", rules=rules)   # False
+
+try:
+    asyncio.run(erase_contact(None, "acme", ["ada"], name="", copy=UndoRows("graph_copy"), trail=None, actor="kim"))
+except UpkeepRefused as refused:
+    print(refused.reason)                                                 # trail_missing
+```
+
+Every step raises `busy` when somebody is writing the graph, and `erase_contact` **returns** it: read the `state` of
+its answer and ask again, because only a `complete` one is a person erased.
+
+The order of a deletion, the carriers you bring and the wiring are in [docs/MAP_UPKEEP.md](docs/MAP_UPKEEP.md).
+
 ## Reranking
 
 `load_memories` returns relevance-ordered candidates; `rerank` refines them with a two-pass pipeline before you inject the top-k:

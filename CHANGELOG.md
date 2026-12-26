@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — a name that a sentence leaves out is told from the one it asks for
+
+One function and one table more in `cogno_engram.names`. Nothing that was there answers differently.
+
+### Added
+
+- **`asked_and_left_out(text, names)`**: the names a text wrote, in two lists. «North support, without counting
+  Finance 2» asks for the first and leaves out the second. A name after a pause, where the list of what is left out may
+  have ended, is in neither: the caller asks. A comparison («spent less in») and «more or less» leave nothing out.
+- **`LEAVES_OUT`**: the words that leave a name out, in Portuguese, Spanish and English. A sentence that does it with
+  other words («everything but A») is read as asking for the name: `docs/NAMES.md` lists the known cases.
+
 ## Unreleased — portraits of a person, written by a model and refused by code
 
 A new sub-package, imported by its path. Nothing that was there changes, and nothing in it runs by itself.

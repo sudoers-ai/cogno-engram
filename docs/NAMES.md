@@ -1,6 +1,6 @@
 # What was named — `cogno_engram.names.search_name`
 
-An application looks things up by name in many places: the person a message is for, a group, a document, a product, a course, an assistant, a tag. This page is the one rule for all of them. The parts it is built from (`resolve`, `close_matches`, `names_written_in`, `said_spelling`) are in the README and can be used alone.
+An application looks things up by name in many places: the person a message is for, a group, a document, a product, a course, an assistant, a tag. This page is the one rule for all of them. The parts it is built from (`resolve`, `close_matches`, `names_written_in`, `asked_and_left_out`, `said_spelling`) are in the README and can be used alone.
 
 ```python
 from functools import partial
@@ -110,6 +110,33 @@ A door that adopts `search_name` MUST:
 - **offer an opaque code beside each option, and resolve the answer against the list of whoever ANSWERS**, cut again for them, and never by searching the label a second time;
 - **say `people=True` when the entries are people**, so that titles and sounds are read and the name that a message cites is never acted on;
 - **pass its own policy to `failures`** in its tests, one call for each door.
+
+## A name the sentence leaves out
+
+A message that writes a name does not always want it. `asked_and_left_out(text, names)` takes the members of `names` that `names_written_in` finds and tells them apart by what the sentence does with them:
+
+```python
+from cogno_engram.names import asked_and_left_out
+
+rooms = ["North support", "Finance 2"]
+asked_and_left_out("North support, without counting Finance 2", rooms)     # (["North support"], ["Finance 2"])
+asked_and_left_out("everything except North support and Finance 2", rooms) # ([], ["North support", "Finance 2"])
+asked_and_left_out("without North support, Finance 2 spent how much?", rooms)  # ([], ["North support"])
+```
+
+- **Left out**: a word of `LEAVES_OUT` («without», «except», «sem», «sin») comes before the name with only function words between; or the name is joined to one that is left out; or a «not», or the Portuguese «fora» (out), closes over it.
+- **Asked for**: any other written name.
+- **In neither list**: a name after a pause, when what was left out may or may not go on. The caller MUST ask about it: compare the two lists with `names_written_in` to know that there is one.
+
+A name written twice is left out when one of the two is. A comparison leaves nothing out («gastou menos no Finance 2» is «spent less in Finance 2»), and neither does «how much» («mais ou menos», «pelo menos»: more or less, at least).
+
+**What it does not see.** It reads the words of its tables, in Portuguese, Spanish and English, and no grammar. A name left out in other words comes back as ASKED for, so an answer that must not be about the wrong name says which name it is about. The known cases:
+
+- words of no table: «everything but A», «apart from A», «other than A», «leave A out», «com exceção do A», «quitando A», and the Spanish «no» («no quiero A»);
+- a word of no table between: «without the department A», «sem o time A»; or a pause between: «except: A», «except (A)»;
+- a second name joined by something else: in «without A & B» and «without A and also B», B is asked for;
+- «don’t» with the typographic apostrophe, which is cut there; with the plain one it is read;
+- a name with an `@`, or with a character that the fold opens into a separator («O´Neil», typed with an acute accent for the apostrophe).
 
 ## Who may see a name
 

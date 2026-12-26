@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased — portraits of a person, written by a model and refused by code
+
+A new sub-package, imported by its path. Nothing that was there changes, and nothing in it runs by itself.
+The contract is `docs/PORTRAITS.md`.
+
+### Added
+
+- **`cogno_engram.portraits`**: `RelationPortraits` writes one paragraph about who a person is related to, from the
+  edges of the graph, and `ProfilePortraits` how they communicate, from the signals noted on their turns. The model, the
+  prompts, the words of each language and the ledger are the caller's.
+- **What is missing or cannot be read is a «no»**: the role (`may_read`), the quota and the guard of what a person wrote
+  are asked on every request. `None`, an exception or any answer but the one expected refuses, or keeps the text from
+  the model. The stand-ins that allow everything have a name: `any_role`, `no_quota`, `as_written`, `unmetered`.
+- **The paragraph may not add anybody it can see**: a run of capitals has to be a run of words of one label the model
+  was sent, and a relation one the facts hold. It is checked as it will be read, with the capital of each sentence. A
+  name in lower case inside a sentence, a negation and a relation told the wrong way round are not seen, and the
+  contract says so. A refused answer is replaced by a paragraph that code writes from the same facts, with the names
+  and not the marks of the guard, and `written_by` says who wrote it.
+- **A profile is whole or is nothing**: every section, each a text, with no figure that is not in the data, no word of a
+  diagnosis and no personal data. `take_incomplete` and `take_flagged` accept less.
+- **No portrait holds an address, a link or a tag**, whatever the options say, nor the thinking of a model, also when
+  the JSON of the answer had it escaped.
+- **A portrait is kept in memory only**, for a day at the most (`PortraitShelf`), under its company, its person and the
+  SHA-256 of the exact text the model was sent: a recap that was erased is told no more. A profile that was kept is
+  checked for personal data again for each reader.
+- **A refused answer is remembered for `fresh_every_s`**, so asking again at once is not paid for again. Every answer of
+  a model is told to `on_usage`, also one that comes while the person is being forgotten.
+- **`stored_history` counts the turns of the person**, and not the ones under their scope. When it stops looking before
+  it has as many as it was asked for, `withheld` says `turns:cut`.
+- **`forget_person` answers one of three states**, and is true only when it is `complete`. The requests that are going
+  are registered on the shelf, so one that any engine over it was writing is stopped, ends as `forgotten` and keeps
+  nothing.
+- Log events `portrait_gate_failed`, `portrait_model_failed`, `portrait_answer_refused`, `portrait_usage_lost` and
+  `portrait_forget_incomplete`, listed in `LOGGING.md`.
+
 ## Unreleased — taking out of a knowledge graph what should not be there
 
 A new sub-package, imported by its path, and nothing in it runs by itself. The contract is

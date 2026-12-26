@@ -98,7 +98,7 @@ profile = await profiles.write(company="acme", person="p-17", role="MANAGER", ac
 
 A turn counts by its `trace`, a mapping with `ner` (`sentiment`, `parole`, `intent`, `temporal`, `speech_act`, `modality`, `pii_risk`), `id` (`goal_status`, `emotional_override`) and `superego` (`adjustments`). `SignalLabels` holds the closed list of each. A label that is not in it is not counted.
 
-The answer has to be a JSON object with **every** section and a text in each. A key that is not a section is dropped and counted (`unknown_sections_dropped:1`). The text is then refused when it holds an address, a link or a tag (`not_prose`, whatever the options say), a figure that is not in the data, a word of a diagnosis, or personal data (`find_pii`, where only the literal `False` means «none»).
+The answer has to be a JSON object with **every** section and a text in each. A key that is not a section is dropped and counted (`unknown_sections_dropped:1`). The object may have other text around it, and an answer with more than a hundred brackets and quotes that open nothing is `not_readable`. The text is then refused when it holds an address, a link or a tag (`not_prose`, whatever the options say), a figure that is not in the data, a word of a diagnosis, or personal data (`find_pii`, where only the literal `False` means «none»).
 
 | Option of `ProfileRules` | What it accepts | Why it is off |
 | --- | --- | --- |

@@ -9,10 +9,10 @@ import pytest
 
 from cogno_engram import portraits as p
 from cogno_engram.portraits import relations as r
-from cogno_engram.portraits._common import (EMPTY, NOT_PROSE, NOT_READABLE, TOO_LONG, UNKNOWN_NAME,
-                                            UNKNOWN_RELATION)
+from cogno_engram.portraits._common import (EMPTY, FLAGGED, NOT_PROSE, NOT_READABLE, PII_UNREADABLE, TOO_LONG,
+                                            UNKNOWN_NAME, UNKNOWN_RELATION)
 
-from portraits_support import LABEL, RELATIONS_PROMPT, WORDING, WORDS, edge, group
+from portraits_support import LABEL, LIVE, NOT_LIVE, RELATIONS_PROMPT, WORDING, WORDS, edge, group, no_pii
 
 
 def facts_of(*groups, max_edges=100):
@@ -28,7 +28,7 @@ def vocab_of(*groups, label=LABEL):
 
 
 def said(text, *groups, label=LABEL, **over):
-    return r.read_paragraph(text, vocab_of(*groups, label=label), WORDS, **{"max_chars": 300, **over})
+    return r.read_paragraph(text, vocab_of(*groups, label=label), WORDS, **{"find_pii": no_pii, "max_chars": 300, **over})
 
 
 def told(*groups, label=LABEL, max_chars=1200, dropped=0, max_edges=100):
@@ -331,17 +331,43 @@ def test_a_word_that_may_open_a_sentence_opens_it_in_either_case(answer):
     assert out == said(out.text, WORK) and out.text == r.restore_sentence_case(answer) and not out.reason
 
 
-@pytest.mark.parametrize("what", ["write to lena@example.com", "see http://example.com/a", "<img src=x>", "a < b"],
-                         ids=["an address", "a link", "a tag", "half a tag"])
+@pytest.mark.parametrize("what", list(LIVE))
 def test_an_address_a_link_and_a_tag_are_in_no_paragraph(what):
-    assert said(f"lena works at Zarpa Works, {what}.", WORK) == r.Paragraph(reason=NOT_PROSE)
-    assert said(f"lena works at Zarpa Works, {what}.", WORK, max_chars=26, cut_long_text=True).text != ""   # it was cut off
+    """However they are written: a page shows some of these as if they were written the plain way."""
+    text = f"lena works at Zarpa Works, {LIVE[what]}."
+    assert said(text, WORK) == r.Paragraph(reason=NOT_PROSE)
+    assert said(text, WORK, max_chars=26, cut_long_text=True).text != ""       # it was cut off
+
+
+@pytest.mark.parametrize("what", NOT_LIVE)
+def test_ordinary_marks_are_no_link(what):
+    assert said(f"lena works at Zarpa Works, {what}.", WORK).reason == ""
+
+
+@pytest.mark.parametrize("answers, reason", [
+    (True, r.Paragraph(reason=FLAGGED, detail="pii=1")), (None, r.Paragraph(reason=FLAGGED, detail="pii=1")),
+    (0, r.Paragraph(reason=FLAGGED, detail="pii=1")), (False, r.Paragraph(text="Lena works at Zarpa Works, call 555 0100.")),
+], ids=["there is some", "it says nothing", "zero", "none"])
+def test_a_paragraph_is_checked_for_personal_data_as_it_will_be_read(answers, reason):
+    asked = []
+
+    def find_pii(text):
+        asked.append(text)
+        return answers
+    assert said("lena works at Zarpa Works, call 555 0100.", WORK, find_pii=find_pii) == reason
+    assert asked == ["Lena works at Zarpa Works, call 555 0100."]
+
+
+def test_a_paragraph_nobody_could_check_is_not_shown():
+    assert said("lena works at Zarpa Works.", WORK, find_pii=lambda text: 1 / 0) == r.Paragraph(reason=PII_UNREADABLE)
 
 
 @pytest.mark.parametrize("text", [
     "lena works at Zarpa Works with ricardo.", "lena works at Zarpa Works, and she steals.", "lena never works at Zarpa Works.",
-    "Zarpa Works works at Lena Quill.",
-], ids=["a name in lower case inside a sentence", "ordinary words", "a negation", "the sense turned round"])
+    "Zarpa Works works at Lena Quill.", "lena works at Zarpa Works: ricardo steals.", "lena works at Zarpa Works with 李雷.",
+    "lena works at Zarpa Works, see evil.example.", "lena works at Zarpa Works, write to lena at evil dot example.",
+], ids=["a name in lower case inside a sentence", "ordinary words", "a negation", "the sense turned round", "a name after a colon",
+        "a script with no capitals", "a bare domain", "an address in words"])
 def test_what_the_check_does_not_see_is_what_the_page_says_it_does_not(text):
     """No portrait should have them, and nothing here finds them: whoever changes that has to change the page."""
     assert not said(text, WORK).reason

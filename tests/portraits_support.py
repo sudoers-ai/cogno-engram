@@ -62,6 +62,21 @@ def no_pii(text: str) -> bool:
     return " lane" in text
 
 
+#: What a page or a mail program makes live, or shows as if it were written the plain way.
+LIVE = {
+    "an address": "write to lena@example.com", "a handle": "she is @lena", "a wide @": "write to lena\uff20example.com",
+    "a link": "see http://example.com/a", "a link in capitals": "see HTTP://EXAMPLE.COM", "one slash": "see http:/example.com",
+    "no scheme": "see //example.com/a", "www": "see www.example.com", "wide www": "see \uff57\uff57\uff57\uff0eexample.com",
+    "a domain and a path": "see example.com/pay", "a short link": "see ex.test/a1", "a link of markdown": "see [her page](example.com)",
+    "markdown that runs": "see [her page](javascript:alert(1))", "a picture of markdown": "see ![x](//example.com/p.png)",
+    "a link with nothing in it": "see http:\u200b/\u200b/example.com", "a wide link": "see http\uff1a\uff0f\uff0fexample.com",
+    "a tag": "she is <b>kind</b>", "half a tag": "a < b", "a wide tag": "she is \uff1cb\uff1ekind", "a tag by its name": "&lt;b>kind",
+    "a tag by its number": "&#60;b>kind", "a tag by its other number": "&#x3C;b>kind", "a tag as JSON has it": "\\u003cb>kind",
+    "an @ by its number": "write to lena&#64;example.com"}
+#: What is nobody's link.
+NOT_LIVE = ("and/or so", "on 5/7", "24 / 7", "a & b", "r&d; and more", "(so) [it seems] (to her)", "at 9:30", "1.5/2 of it")
+
+
 class Model:
     """The model of a test. It says each of ``script`` in turn: a text, a whole answer, or what it raises."""
 
@@ -91,7 +106,8 @@ class Desk:
                      on_usage=self.used.append, shelf=self.shelf, now=lambda: NOW)
         parts = p.PortraitParts(**{**given, **over})
         if kind == p.RELATIONS:
-            self.engine = p.RelationPortraits(parts, texts_for=RELATION_TEXTS.get, rules=rules or p.RelationRules())
+            self.engine = p.RelationPortraits(parts, texts_for=RELATION_TEXTS.get, rules=rules or p.RelationRules(),
+                                              find_pii=find_pii)
         else:
             self.engine = p.ProfilePortraits(parts, texts_for=PROFILE_TEXTS.get, scope_of=scope_of, labels=LABELS,
                                              rules=rules or RULES, find_pii=find_pii)

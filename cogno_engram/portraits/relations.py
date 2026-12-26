@@ -29,15 +29,16 @@ from functools import cached_property
 from typing import Any, Optional
 
 from cogno_engram.portraits import reply
-from cogno_engram.portraits._common import (EMPTY, NOT_PROSE, NOT_READABLE, TOO_LONG, UNKNOWN_NAME,
-                                            UNKNOWN_RELATION, Prompt, is_number, number, switch, whole)
+from cogno_engram.portraits._common import (EMPTY, FLAGGED, NOT_PROSE, NOT_READABLE, PII_UNREADABLE, TOO_LONG,
+                                            UNKNOWN_NAME, UNKNOWN_RELATION, FindPii, Prompt, is_number, number,
+                                            personal_data, switch, whole)
 from cogno_engram.relations_grouping import group_edges
 from cogno_engram.textfold import fold
 
 __all__ = [
     "Closure", "EdgeFact", "FactsWording", "Paragraph", "RelationRows", "RelationRules", "RelationTexts",
     "RelationWords", "Vocabulary", "capitalised_runs", "closure", "data_echo", "edge_facts", "facts_digest",
-    "facts_paragraph", "prompt_data", "read_paragraph", "refusal_counts", "relation_claims",
+    "facts_paragraph", "personal_refusal", "prompt_data", "read_paragraph", "refusal_counts", "relation_claims",
     "restore_sentence_case", "vocabulary", "worded_claims",
 ]
 
@@ -563,12 +564,13 @@ class Paragraph:
     detail: str = ""
 
 
-def read_paragraph(answer: str, vocab: Vocabulary, words: RelationWords, *, max_chars: int,
+def read_paragraph(answer: str, vocab: Vocabulary, words: RelationWords, find_pii: FindPii, *, max_chars: int,
                    cut_long_text: bool = False) -> Paragraph:
     """The answer of a model as a paragraph, or the reason it is not one. In this order: no longer than an
     answer may be, no thinking, not the data sent back, out of its JSON envelope and the same two again, not
-    empty, no longer than ``max_chars``, with no address, link or tag, and inside the alphabet. The alphabet is asked about the text
-    as it will be read, with the capital of each sentence back in its place."""
+    empty, no longer than ``max_chars``, with no address, link or tag, inside the alphabet, and with no personal
+    data. The last two are asked about the text as it will be read, with the capital of each sentence back in
+    its place."""
     if len(answer) > reply.MAX_REPLY_CHARS:
         return Paragraph(reason=TOO_LONG)
     text, thought = reply.strip_thinking(answer)
@@ -599,8 +601,16 @@ def read_paragraph(answer: str, vocab: Vocabulary, words: RelationWords, *, max_
     found = closure(text, vocab, words)
     if not found.ok:
         return Paragraph(reason=found.reasons[0], detail=refusal_counts(found, vocab, words))
+    if refused := personal_refusal(text, find_pii):
+        return Paragraph(reason=refused, detail="pii=1" if refused == FLAGGED else "")
     flags = (("cot_stripped",) if thought else ()) + (("json_unwrapped",) if inside is not None else ())
     return Paragraph(text=text, flags=flags)
+
+
+def personal_refusal(text: str, find_pii: FindPii) -> str:
+    """Why this text is shown to nobody: it holds personal data, or nobody could check it. ``""`` is neither."""
+    personal = personal_data(text, find_pii)
+    return PII_UNREADABLE if personal is None else FLAGGED if personal else ""
 
 
 def _only_text(found: "Optional[Mapping[str, Any]]") -> "Optional[str]":

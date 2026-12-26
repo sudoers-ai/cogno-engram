@@ -14,7 +14,7 @@ It is the most personal thing a company can keep about somebody. So **what is mi
 1. `company`, `person` and `actor` (who asks, and who pays) are named. A blank one is refused.
 2. `may_read(role, company, person, kind)` is asked, before anything is read and on every request, also when the portrait was kept. Only the literal `True` lets the role in.
 3. `read(company, person)` brings the rows. They say whose they are, and rows of anybody else are refused.
-4. With nothing to tell, the answer is a `Portrait` that is `False`, and it cost nothing. One that was kept from the same text is served. One that somebody else is already waiting for is waited for. Either way a profile is checked for personal data again, for this reader.
+4. With nothing to tell, the answer is a `Portrait` that is `False`, and it cost nothing. One that was kept from the same text is served. One that somebody else is already waiting for is waited for. Either way it is checked for personal data again, for this reader.
 5. Every text a person wrote goes through `guard(text, place)`. With no guard, or one that fails, **none** of them goes to the model, and `withheld` says so.
 6. `quota(company, actor, kind)` is asked before every call of the model. Then the model writes, and `on_usage` is told, before anybody looks at the answer: a refused one costs the same, and so does one that comes while the person is being forgotten.
 7. The answer is read against what it may hold. The thinking of the model (`<think>`) is taken out, also where the JSON of the answer had it escaped, and half of one refuses the answer. It is a whole portrait or it is nothing: what the model wrote is in no exception, no log and no field.
@@ -62,7 +62,7 @@ texts = {"en": portraits.RelationTexts(
     portraits.Prompt(system="Write one paragraph in {language}, in lower case except for the names.",
                      user="Facts about {contact}:\n{data}"), "English", words, wording)}
 
-relations = portraits.RelationPortraits(parts, texts_for=texts.get)
+relations = portraits.RelationPortraits(parts, texts_for=texts.get, find_pii=find_pii)
 portrait = await relations.write(company="acme", person="p-17", role="MANAGER", actor="kim", language="en",
                                  read=read_relations)
 ```
@@ -73,13 +73,14 @@ portrait = await relations.write(company="acme", person="p-17", role="MANAGER", 
 
 * a **name** is a run of capitals, and has to be a run of words inside ONE label the model was sent. «Ana Vale» made of «Ana Prado» and «Rui Vale» is refused;
 * a **relation**, as its code or in words of `phrases`, has to be one the facts hold;
-* an address, a link or a tag (`@`, `://`, `<`) is in no portrait, and the facts sent back as JSON are not a paragraph.
+* an address, a link or a tag (`@`, `://`, `<`) is in no portrait, and the facts sent back as JSON are not a paragraph;
+* **personal data**: `find_pii(text)` is asked about the paragraph as it will be read, and only the literal `False` means «none». A telephone number is refused as `flagged`, and a check that fails as `pii_unreadable`. No option accepts either.
 
 It reads capitals, so the prompt has to ask for lower case except for the names. The capital of each sentence is put back BEFORE the check, so a word that opens a sentence is read as a name in either case. `openers` are the ordinary words that may open one: give every word your prompt makes a sentence begin with («perhaps», «probably»), or the paragraph is refused.
 
 **What it does not see**, and a reader has to be told that a model wrote it: a name in lower case inside a sentence («with ricardo»), something said with words that are in no table («and she steals»), a negation («never works at»), and a relation told the wrong way round. A profile has no alphabet of names at all.
 
-A refused answer is asked for again when `RelationRules(attempts=2)`, and then **the paragraph is written by code from the same facts**, with the names as the graph has them: the marks your guard puts around a name are for a model, and a name it takes away is told to nobody. A name with an address, a link or a tag in it is not told either: it is one of those in «And 2 more.», and it may be the only one. The paragraph holds what somebody typed as a name, so a page has to escape it. `written_by` says who wrote it, `model` or `code`, and `refused` why. A model's is kept for `ttl_s`, and the one of code for `fresh_every_s`.
+A refused answer is asked for again when `RelationRules(attempts=2)`, and then **the paragraph is written by code from the same facts**, with the names as the graph has them: the marks your guard puts around a name are for a model, and a name it takes away is told to nobody. A name with an address, a link or a tag in it, or with personal data by `find_pii`, is not told either: it is one of those in «And 2 more.», and it may be the only one. The paragraph holds what somebody typed as a name, so a page has to escape it. `written_by` says who wrote it, `model` or `code`, and `refused` why. A model's is kept for `ttl_s`, and the one of code for `fresh_every_s`.
 
 ## The profile
 
@@ -127,7 +128,7 @@ The answer has to be a JSON object with **every** section and a text in each. A 
 
 `PortraitShelf` is memory of one process, for `ttl_s` seconds and never for more than a day. A portrait is kept under the company, the person, the rules, the language and the SHA-256 of the exact text the model was sent. So whatever changes that text, a recap or an old turn that was erased as much as a new one, is another portrait, and what a reader with another role may not read is not in the one they are given. A guard has to answer the same for the same text: one that adds a new number every time makes every request pay. Every call lets go of what is too old; `sweep()` does it for a process that is asked nothing.
 
-A profile that was kept, or waited for, goes through `find_pii` again before it is handed out, by the engine that hands it out. When that one finds personal data in it, or cannot tell, the reader is refused (`flagged`, `pii_unreadable`) and nothing is spent. The kept one stays where it is until it is too old or a fresh one takes its place.
+A portrait that was kept, or waited for, goes through `find_pii` again before it is handed out, by the engine that hands it out. When that one finds personal data in it, or cannot tell, the reader of a profile is refused (`flagged`, `pii_unreadable`), and the reader of a paragraph is given the one code writes, with the same word in `refused`. Nothing is spent. The kept one stays where it is until it is too old or a fresh one takes its place.
 
 ## Forgetting a person
 

@@ -25,14 +25,15 @@ from typing import Any, Generic, Optional, TypeVar
 
 from cogno_engram.portraits import profile, relations
 from cogno_engram.portraits._common import (ACTOR_MISSING, BY_CODE, BY_MODEL, BY_NOBODY, COMPANY_MISSING,
-                                            FOREIGN_ROWS, FORGOTTEN, IN_FACT, IN_RECAP, IN_SENTENCE,
-                                            LANGUAGE_UNKNOWN, MODEL_FAILED, PERSON_MISSING, PROFILE,
-                                            QUOTA_REFUSED, QUOTA_UNREADABLE, RELATIONS, ROWS_UNREADABLE, Guard,
-                                            MayRead, OnUsage, Portrait, PortraitRefused, Quota, Read, Spend,
-                                            Usage, answer_of, ask_quota, digest_of, gate_failed, guarded, logger,
-                                            number, report_usage, require_reader, required, switch, whole_or_none)
+                                            FLAGGED, FOREIGN_ROWS, FORGOTTEN, IN_FACT, IN_RECAP,
+                                            IN_SENTENCE, LANGUAGE_UNKNOWN, MODEL_FAILED, PERSON_MISSING,
+                                            PII_UNREADABLE, PROFILE, QUOTA_REFUSED, QUOTA_UNREADABLE, RELATIONS,
+                                            ROWS_UNREADABLE, FindPii, Guard, MayRead, OnUsage, Portrait,
+                                            PortraitRefused, Quota, Read, Spend, Usage, answer_of, ask_quota,
+                                            digest_of, gate_failed, guarded, logger, number, personal_data,
+                                            report_usage, require_reader, required, switch, whole_or_none)
 from cogno_engram.portraits.history import ScopeOf, scope_for
-from cogno_engram.portraits.profile import FindPii, History, ProfileRules, ProfileTexts, SignalLabels
+from cogno_engram.portraits.profile import History, ProfileRules, ProfileTexts, SignalLabels
 from cogno_engram.portraits.relations import EdgeFact, RelationRows, RelationRules, RelationTexts
 from cogno_engram.portraits.shelf import PortraitShelf, Refusal
 
@@ -172,9 +173,13 @@ class _Desk(Generic[_Texts]):
 
     kind: str
 
-    def __init__(self, parts: PortraitParts, texts_for: "Callable[[str], Optional[_Texts]]") -> None:
+    def __init__(self, parts: PortraitParts, texts_for: "Callable[[str], Optional[_Texts]]",
+                 find_pii: FindPii) -> None:
         if not callable(texts_for):
             raise TypeError("texts_for is a callable: the texts of a language, or None")
+        if not callable(find_pii):
+            raise TypeError("find_pii is a callable: a portrait nobody checks for personal data is not shown")
+        self._find_pii = find_pii
         self._parts, self._shelf = parts, parts.shelf
         self._texts_for: "Callable[[str], Optional[_Texts]]" = texts_for
         self._flights: "dict[tuple[Any, ...], _Flight]" = {}
@@ -271,9 +276,9 @@ class _Desk(Generic[_Texts]):
     async def _generate(self, work: _Work, errand: _Errand, ledger: "_Ledger") -> Portrait:
         raise NotImplementedError
 
-    def _shown(self, portrait: Portrait) -> Portrait:
+    def _shown(self, work: _Work, portrait: Portrait) -> Portrait:
         """A portrait that was written for an earlier request, as this reader may have it, or a refusal."""
-        return portrait
+        raise NotImplementedError
 
     def _kept(self, work: _Work, fresh: bool) -> "Optional[Portrait]":
         """What an earlier request left for this one, or ``None`` when a model has to be asked. A refusal that is
@@ -287,7 +292,7 @@ class _Desk(Generic[_Texts]):
         if isinstance(kept.portrait, Refusal):
             raise PortraitRefused(kept.portrait.reason, kept.portrait.detail)
         flags = kept.portrait.flags + ((FRESH_THROTTLED,) if fresh else ())
-        return self._shown(replace(kept.portrait, flags=flags, cached=True, spend=None))
+        return self._shown(work, replace(kept.portrait, flags=flags, cached=True, spend=None))
 
     async def _serve(self, work: _Work, errand: _Errand, ledger: "_Ledger", fresh: bool) -> Portrait:
         while True:
@@ -299,7 +304,7 @@ class _Desk(Generic[_Texts]):
                 return await self._lead(work, errand, ledger)
             await errand.wait(flight.landed.wait())
             if flight.portrait is not None:
-                return self._shown(replace(copy.deepcopy(flight.portrait), cached=True, spend=None))
+                return self._shown(work, replace(copy.deepcopy(flight.portrait), cached=True, spend=None))
             if flight.refused is not None:        # the same failure, and not the same bill
                 raise PortraitRefused(flight.refused.reason, flight.refused.detail)
 
@@ -413,13 +418,14 @@ class RelationPortraits(_Desk[RelationTexts]):
     """One paragraph about who a person is related to (:mod:`~cogno_engram.portraits.relations`).
 
     There is always a paragraph when there are facts: a model that fails, or whose answer is refused, is
-    replaced by :func:`~cogno_engram.portraits.relations.facts_paragraph`, and ``written_by`` says so."""
+    replaced by :func:`~cogno_engram.portraits.relations.facts_paragraph`, and ``written_by`` says so. Neither
+    holds personal data: ``find_pii`` is asked of every answer, and of every name that code writes."""
 
     kind = RELATIONS
 
     def __init__(self, parts: PortraitParts, *, texts_for: "Callable[[str], Optional[RelationTexts]]",
-                 rules: RelationRules = RelationRules()) -> None:
-        super().__init__(parts, texts_for)
+                 find_pii: FindPii, rules: RelationRules = RelationRules()) -> None:
+        super().__init__(parts, texts_for, find_pii)
         self._rules = rules
 
     async def write(self, *, company: str, person: str, role: str, actor: str, language: str, read: Read,
@@ -485,19 +491,50 @@ class RelationPortraits(_Desk[RelationTexts]):
                 if answer is None:
                     refused.append(MODEL_FAILED)
                     break                         # one that is down is not waited for twice
-                said = relations.read_paragraph(answer, vocab, texts.words, max_chars=rules.max_chars,
-                                                cut_long_text=rules.cut_long_text)
+                said = relations.read_paragraph(answer, vocab, texts.words, self._find_pii,
+                                                max_chars=rules.max_chars, cut_long_text=rules.cut_long_text)
                 if not said.reason:
                     return replace(blank, written_by=BY_MODEL, paragraph=said.text, flags=said.flags,
                                    refused=tuple(refused), model=ledger.spent.model, spend=ledger.told())
                 self._answer_refused(said.reason, said.detail, attempt)
                 refused.append(said.reason)
+                if said.reason == PII_UNREADABLE:
+                    break                         # nobody could check the next one either
         return replace(
             blank, written_by=BY_CODE, language=texts.wording.language, refused=tuple(refused),
-            paragraph=relations.facts_paragraph(
-                work.plain, work.name, texts.wording, low_confidence=rules.low_confidence,
-                max_chars=rules.max_chars, dropped=work.dropped),
-            spend=ledger.told())
+            paragraph=self._by_code(work), spend=ledger.told())
+
+    def _shown(self, work: _Work, portrait: Portrait) -> Portrait:
+        """There is always a paragraph: when the check of whoever hands it out finds personal data in the one a
+        model wrote, or fails, this reader is given the one of code. The names in that one are checked again too."""
+        if portrait.written_by == BY_MODEL:
+            why = relations.personal_refusal(portrait.paragraph, self._find_pii)
+            if not why:
+                return portrait
+            self._answer_refused(why, "pii=1" if why == FLAGGED else "", 0)
+            portrait = replace(portrait, written_by=BY_CODE, language=work.texts.wording.language, model="",
+                               flags=tuple(flag for flag in portrait.flags if flag == FRESH_THROTTLED),
+                               refused=(*portrait.refused, why))
+        return replace(portrait, paragraph=self._by_code(work))
+
+    def _by_code(self, work: _Work) -> str:
+        """The paragraph written by code. A name with personal data in it, or that nobody could check, is told to
+        nobody, and its fact is one of the missing."""
+        told: "set[str]" = {""}
+        for name in dict.fromkeys(" ".join(name.split()) for name in (
+                work.name, *(name for fact in work.plain for name in (fact.other, fact.self_label)))):
+            personal = personal_data(name, self._find_pii) if name else False
+            if personal is None:
+                break                             # nor could it check the names after this one
+            if not personal:
+                told.add(name)
+
+        def said(name: str) -> str:
+            return name if " ".join(name.split()) in told else ""
+        facts = [replace(fact, self_label=said(fact.self_label)) for fact in work.plain if said(fact.other)]
+        return relations.facts_paragraph(
+            facts, said(work.name), work.texts.wording, low_confidence=self._rules.low_confidence,
+            max_chars=self._rules.max_chars, dropped=work.dropped + len(work.plain) - len(facts))
 
 
 class ProfilePortraits(_Desk[ProfileTexts]):
@@ -508,10 +545,8 @@ class ProfilePortraits(_Desk[ProfileTexts]):
 
     def __init__(self, parts: PortraitParts, *, texts_for: "Callable[[str], Optional[ProfileTexts]]",
                  scope_of: ScopeOf, labels: SignalLabels, rules: ProfileRules, find_pii: FindPii) -> None:
-        super().__init__(parts, texts_for)
-        if not callable(find_pii):
-            raise TypeError("find_pii is a callable: a profile nobody checks for personal data is not shown")
-        self._scope_of, self._labels, self._rules, self._find_pii = scope_of, labels, rules, find_pii
+        super().__init__(parts, texts_for, find_pii)
+        self._scope_of, self._labels, self._rules = scope_of, labels, rules
 
     async def write(self, *, company: str, person: str, role: str, actor: str, language: str, read: Read,
                     fresh: bool = False) -> Portrait:
@@ -550,7 +585,7 @@ class ProfilePortraits(_Desk[ProfileTexts]):
         return _Work(blank, (PROFILE, rules, language, read, profile.newest_turn(rows.turns),
                              whole_or_none(rows.asked), withheld), texts, system, prompt)
 
-    def _shown(self, portrait: Portrait) -> Portrait:
+    def _shown(self, work: _Work, portrait: Portrait) -> Portrait:
         said = profile.still_shown(portrait.sections, portrait.flags, self._rules, self._find_pii)
         if said.reason:
             self._answer_refused(said.reason, said.detail, 0)

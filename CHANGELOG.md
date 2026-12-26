@@ -23,8 +23,10 @@ The contract is `docs/PORTRAITS.md`.
 - **No portrait holds an address, a link or a tag**, whatever the options say, nor the thinking of a model, also when
   the JSON of the answer had it escaped.
 - **A portrait is kept in memory only**, for a day at the most (`PortraitShelf`), under its company, its person and the
-  SHA-256 of the exact text the model was sent: a recap that was erased is told no more. A profile that was kept is
-  checked for personal data again for each reader.
+  SHA-256 of the exact text the model was sent: a recap that was erased is told no more. What was kept is checked
+  for personal data again for each reader.
+- **`find_pii` is asked of both portraits.** A paragraph with a telephone number is refused, and so is one nobody could
+  check: the one of code takes its place, without the names that hold one.
 - **A refused answer is remembered for `fresh_every_s`**, so asking again at once is not paid for again. Every answer of
   a model is told to `on_usage`, also one that comes while the person is being forgotten.
 - **`stored_history` counts the turns of the person**, and not the ones under their scope. When it stops looking before

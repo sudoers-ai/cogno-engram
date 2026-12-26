@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -27,8 +27,8 @@ from typing import Any, Optional
 
 from cogno_engram.portraits import reply
 from cogno_engram.portraits._common import (EMPTY, FLAGGED, INCOMPLETE, NOT_PROSE, NOT_READABLE,
-                                            PII_UNREADABLE, TOO_LONG, Prompt, gate_failed, is_number, switch,
-                                            whole, whole_or_none)
+                                            PII_UNREADABLE, TOO_LONG, FindPii, Prompt, is_number, personal_data,
+                                            switch, whole, whole_or_none)
 from cogno_engram.portraits.relations import cut_at_a_word
 from cogno_engram.textfold import fold
 
@@ -140,10 +140,6 @@ class ProfileTexts:
 
     def __post_init__(self) -> None:
         self.prompt.check("turns", "data")
-
-
-#: ``(text) -> does it hold personal data?`` Only a literal ``False`` says that there is none.
-FindPii = Callable[[str], bool]
 
 
 # ── the signals ──────────────────────────────────────────────────────────────────────────
@@ -441,7 +437,7 @@ def read_profile(answer: str, signals: Signals, rules: ProfileRules, find_pii: F
 def _checked(texts: "dict[str, str]", flags: "list[str]", signals: Signals, rules: ProfileRules,
              find_pii: FindPii) -> Sections:
     figures, stems = ungrounded(texts, signals), clinical(texts, rules)
-    personal = _holds_personal_data(texts, find_pii)
+    personal = personal_data(" ".join(texts.values()), find_pii)
     if personal is None:
         return Sections(reason=PII_UNREADABLE)
     if (figures or stems or personal) and rules.take_flagged is not True:
@@ -456,20 +452,11 @@ def _checked(texts: "dict[str, str]", flags: "list[str]", signals: Signals, rule
 _PERSONAL = "pii:flagged_in_output"
 
 
-def _holds_personal_data(texts: "Mapping[str, str]", find_pii: FindPii) -> "Optional[bool]":
-    """What ``find_pii`` says of the whole text, or ``None`` when nobody could check it."""
-    try:
-        return find_pii(" ".join(texts.values())) is not False
-    except Exception as exc:                      # noqa: BLE001 — a text nobody could check is not shown
-        gate_failed("pii", exc)
-        return None
-
-
 def still_shown(texts: "Mapping[str, str]", flags: "tuple[str, ...]", rules: ProfileRules,
                 find_pii: FindPii) -> Sections:
     """A profile that was written before, about to be handed to one more reader. It is checked for personal data
     again, by the check of whoever hands it out: the one that let it be kept may have known less."""
-    personal = _holds_personal_data(texts, find_pii)
+    personal = personal_data(" ".join(texts.values()), find_pii)
     if personal is None:
         return Sections(reason=PII_UNREADABLE)
     if personal and rules.take_flagged is not True:

@@ -32,6 +32,7 @@ async def wired(*script):
         return p.RelationRows(company, person, "Lena Quill", [group("WORKS_AT", edge("Zarpa Works", kind="ORG"))])
     names = await run(BLOCKS[0], dict(quota=p.no_quota, guard=p.as_written, model_for=lambda *a: model,
                                       on_usage=used.append))
+    names.update(find_pii=no_pii)
     return {**names, "read_relations": read_relations, "used": used, "model": model}
 
 
@@ -43,7 +44,7 @@ async def test_the_page_writes_a_paragraph_a_profile_and_forgets_both():
                         profile_answer().replace("small sample", "small one and no diagnosis"))
     await run(BLOCKS[1], names)
     assert (names["portrait"].paragraph, names["portrait"].written_by) == ("Lena Quill works at Zarpa Works.", "model")
-    names.update(store=store, profile_texts=PROFILE_TEXTS, labels=LABELS, find_pii=no_pii, scope_of=scope_of)
+    names.update(store=store, profile_texts=PROFILE_TEXTS, labels=LABELS, scope_of=scope_of)
     await run(BLOCKS[2], names)
     assert list(names["profile"].sections) == ["observed", "approach", "limits"] and len(names["used"]) == 2
     again = []

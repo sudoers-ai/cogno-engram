@@ -15,7 +15,7 @@ from cogno_engram.portraits import reply
 from cogno_engram.portraits._common import (EMPTY, FLAGGED, INCOMPLETE, NOT_PROSE, NOT_READABLE, PII_UNREADABLE,
                                             TOO_LONG)
 
-from portraits_support import LABELS, PROFILE_PROMPT, RULES, no_pii, profile_answer, recap, sections, turn
+from portraits_support import LABELS, LIVE, PROFILE_PROMPT, RULES, no_pii, profile_answer, recap, sections, turn
 
 
 def counted(*turns, rules=RULES, **over):
@@ -284,9 +284,6 @@ def test_thinking_that_was_escaped_is_taken_out_when_it_can_be_read(answer, flag
 ], ids=["with no end", "with no beginning", "in the envelope", "as a page escapes it", "by its number", "escaped twice"])
 def test_thinking_that_cannot_be_told_from_the_answer_is_never_kept(answer, reason, rules):
     assert read(escaped(answer), rules=rules) == f.Sections(reason=reason)
-
-
-LIVE = {"an address": "write to lena at lena@example.com.", "a link": "see http://example.com/a.", "a tag": "is <b>kind</b>."}
 
 
 @pytest.mark.parametrize("rules", [RULES, LENIENT], ids=["strict", "a caller that takes everything"])

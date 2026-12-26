@@ -291,6 +291,19 @@ def guarded(guard: "Optional[Guard]", texts: "Iterable[tuple[str, str]]") -> "tu
     return out, ""
 
 
+#: ``(text) -> does it hold personal data?`` Only a literal ``False`` says that there is none.
+FindPii = Callable[[str], bool]
+
+
+def personal_data(text: str, find_pii: FindPii) -> "Optional[bool]":
+    """What ``find_pii`` says of the text, or ``None`` when nobody could check it."""
+    try:
+        return find_pii(text) is not False
+    except Exception as exc:                      # noqa: BLE001 — a text nobody could check is not shown
+        gate_failed("pii", exc)
+        return None
+
+
 def gate_failed(gate: str, exc: BaseException) -> None:
     logger.warning("stage=portraits event=portrait_gate_failed gate=%s error=%s", gate, type(exc).__name__)
 

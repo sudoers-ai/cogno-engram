@@ -455,7 +455,7 @@ async def test_the_name_of_the_person_is_part_of_what_a_portrait_is_kept_under()
     """Also when no text the model reads says it: the paragraph of code does, and the check of the names."""
     texts = replace(RELATION_TEXTS["en"], prompt=p.Prompt("Tell it.", "{data}"))
     desk = Desk("Ricardo.", "Ricardo.")
-    engine = p.RelationPortraits(desk.engine._parts, texts_for=lambda language: texts)
+    engine = p.RelationPortraits(desk.engine._parts, texts_for=lambda language: texts, find_pii=no_pii)
     edges = group("KNOWS", edge("Ivo", own="Bram", mine=False), edge("Oto", own="Bram", mine=False))
     for label in ("Lena Quill", "Lena Prado"):
         out = await engine.write(company=COMPANY, person=PERSON, role="MANAGER", actor=ACTOR, language="en",
@@ -500,13 +500,14 @@ async def test_another_fact_name_language_text_or_rule_is_another_portrait():
     for read in (relations_of(GROUPS[0]), relations_of(label="Lena")):
         assert not (await desk.write(read)).cached
     texts = {"en": RELATION_TEXTS["en"], "en-GB": RELATION_TEXTS["en"]}
-    other = p.RelationPortraits(desk.engine._parts, texts_for=texts.get)
+    other = p.RelationPortraits(desk.engine._parts, texts_for=texts.get, find_pii=no_pii)
     asked = dict(company=COMPANY, person=PERSON, role="MANAGER", actor=ACTOR, read=relations_of())
     assert (await other.write(language="en", **asked)).cached
     assert not (await other.write(language="en-GB", **asked)).cached
     texts["en"] = replace(texts["en"], prompt=p.Prompt("Another text.", "{data}"))
     assert not (await other.write(language="en", **asked)).cached
-    ruled = p.RelationPortraits(desk.engine._parts, texts_for=RELATION_TEXTS.get, rules=p.RelationRules(max_chars=500))
+    ruled = p.RelationPortraits(desk.engine._parts, texts_for=RELATION_TEXTS.get, rules=p.RelationRules(max_chars=500),
+                                find_pii=no_pii)
     assert not (await ruled.write(language="en", **asked)).cached
 
 
@@ -602,7 +603,7 @@ async def test_a_turn_with_no_moment_is_another_turn_all_the_same():
 async def test_a_paragraph_is_kept_under_what_the_model_read_and_not_only_under_the_facts():
     """The words of the table, and which side of the line a confidence is on, are not in the digest of the facts."""
     desk, texts = Desk(*[PARAGRAPH] * 2, *["lena works at Zarpa Works."] * 2), dict(RELATION_TEXTS)
-    engine = p.RelationPortraits(desk.engine._parts, texts_for=texts.get)
+    engine = p.RelationPortraits(desk.engine._parts, texts_for=texts.get, find_pii=no_pii)
     asked = dict(company=COMPANY, person=PERSON, role="MANAGER", actor=ACTOR, language="en")
     assert not (await engine.write(read=relations_of(), **asked)).cached
     texts["en"] = replace(texts["en"], words=replace(WORDS, phrases={**WORDS.phrases, "TEACHES": ("trains", "teaches")}))
@@ -645,6 +646,73 @@ async def test_a_kept_profile_is_checked_for_personal_data_again_for_each_reader
     assert caplog.records[-1].getMessage() == (f"stage=portraits event=portrait_answer_refused kind=profile "
                                                f"reason={reason} attempt=0 detail={detail or '-'}")
     assert (await strict.write(history_of())).cached and (await keeps.write(history_of())).cached
+
+
+PHONE = "Lena Quill works at Zarpa Works, call 555 0100."
+
+
+def finds(*texts):
+    """A ``find_pii`` for which only a text with one of ``texts`` in it holds personal data."""
+    return lambda text: any(one in text for one in texts)
+
+
+async def test_a_phone_number_the_model_wrote_is_in_no_paragraph():
+    """It is refused as a profile is, and asked for again."""
+    twice = p.RelationRules(attempts=2)
+    desk = Desk(PHONE, PHONE, find_pii=finds("555"), rules=twice)
+    out = await desk.write(relations_of(GROUPS[0]))
+    assert (out.written_by, out.refused, out.paragraph) == ("code", ("flagged",) * 2, "Lena Quill works at Zarpa Works.")
+    desk = Desk(PHONE, "lena works at Zarpa Works.", find_pii=finds("555"), rules=twice)
+    assert (await desk.write(relations_of(GROUPS[0]))).paragraph == "Lena works at Zarpa Works."
+
+
+@pytest.mark.parametrize("label, other, own, text", [
+    (LABEL, "Oto 555\n0100", "", "Lena Quill works at Zarpa Works. And one more."),
+    ("Lena 555 0100", "Oto", "", "The person works at Zarpa Works. The person knows Oto."),
+    (LABEL, "Oto", "Bram 555 0100", "Lena Quill works at Zarpa Works. Lena Quill is linked to Oto."),
+], ids=["a name of a fact", "the person", "the other side"])
+async def test_a_phone_number_somebody_typed_as_a_name_is_told_by_nobody(label, other, own, text):
+    desk = Desk("Ricardo.", f"{other}.", find_pii=finds("555 0100"))
+    asked = relations_of(GROUPS[0], group("KNOWS", edge(other, own=own, mine=not own)), label=label)
+    assert (await desk.write(asked)).paragraph == (await desk.write(asked)).paragraph == text
+
+
+async def test_when_nobody_can_check_no_name_is_told_and_the_model_is_not_asked_twice(caplog):
+    desk = Desk(PARAGRAPH, PARAGRAPH, find_pii=lambda text: 1 / 0, rules=p.RelationRules(attempts=2))
+    with caplog.at_level(logging.WARNING):
+        out = await desk.write(relations_of())
+    assert (out.written_by, out.refused, out.paragraph) == ("code", ("pii_unreadable",), "And 2 more.")
+    assert len(desk.model.seen) == 1 and sum("gate=pii" in line.getMessage() for line in caplog.records) == 2
+
+
+@pytest.mark.parametrize("answer, reason", [(True, "flagged"), (RuntimeError("Lena Quill"), "pii_unreadable")],
+                         ids=["there is some", "nobody could check"])
+async def test_a_kept_paragraph_is_checked_again_for_each_reader_who_gets_the_one_of_code(answer, reason, caplog):
+    """There is always a paragraph: a reader whose check knows more is given the one code writes, and pays nothing."""
+    keeps = Desk(PHONE, find_pii=lambda text: False)
+    first = await keeps.write(relations_of(GROUPS[0]))
+
+    def find_pii(text):
+        if "555" in text and isinstance(answer, Exception):
+            raise answer
+        return "555" in text
+    strict = Desk(shelf=keeps.shelf, find_pii=find_pii)
+    with caplog.at_level(logging.WARNING):
+        out = await strict.write(relations_of(GROUPS[0]), fresh=True)
+    assert (out.written_by, out.paragraph, out.refused, out.flags, out.model) == (
+        "code", "Lena Quill works at Zarpa Works.", (reason,), ("fresh_throttled",), "")
+    assert (out.cached, out.spend, strict.quota, out.digest) == (True, None, [], first.digest)
+    assert f"reason={reason} attempt=0 detail={'pii=1' if reason == 'flagged' else '-'}" in caplog.records[-1].getMessage()
+    again = await keeps.write(relations_of(GROUPS[0]))
+    assert (again.cached, again.paragraph, again.written_by) == (True, PHONE, "model")
+
+
+async def test_a_kept_paragraph_of_code_has_only_the_names_this_reader_s_check_lets_through():
+    keeps = Desk("Ricardo.", find_pii=lambda text: False)
+    asked = relations_of(GROUPS[0], group("KNOWS", edge("Oto 555")))
+    assert "Oto 555" in (await keeps.write(asked)).paragraph
+    out = await Desk(shelf=keeps.shelf, find_pii=finds("555")).write(asked)
+    assert (out.cached, out.paragraph) == (True, "Lena Quill works at Zarpa Works. And one more.")
 
 
 @STRICT
@@ -1345,7 +1413,9 @@ def test_the_three_that_decide_have_to_be_said():
     assert (parts.share_in_flight, parts.fresh_every_s, parts.forget_wait_s) == (True, 60.0, 5.0)
     assert parts.now().tzinfo is not None
     with pytest.raises(TypeError):
-        p.RelationPortraits(parts, texts_for=RELATION_TEXTS)
+        p.RelationPortraits(parts, texts_for=RELATION_TEXTS, find_pii=no_pii)
+    with pytest.raises(TypeError):
+        p.RelationPortraits(parts, texts_for=RELATION_TEXTS.get, find_pii=None)
     with pytest.raises(TypeError):
         p.ProfilePortraits(parts, texts_for=PROFILE_TEXTS.get, scope_of=scope_of, labels=LABELS, rules=RULES,
                            find_pii=None)
@@ -1354,7 +1424,7 @@ def test_the_three_that_decide_have_to_be_said():
 async def test_texts_that_are_no_texts_are_an_unknown_language():
     desk = Desk()
     for texts_for in (lambda language: "text", lambda language: 1 / 0):
-        engine = p.RelationPortraits(desk.engine._parts, texts_for=texts_for)
+        engine = p.RelationPortraits(desk.engine._parts, texts_for=texts_for, find_pii=no_pii)
         refused = await refusal(engine.write(company=COMPANY, person=PERSON, role="MANAGER", actor=ACTOR, language="en",
                                              read=relations_of()))
         assert refused.reason == "language_unknown"

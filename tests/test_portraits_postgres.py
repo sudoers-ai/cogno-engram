@@ -86,7 +86,7 @@ class Both:
         self.history = p.stored_history(store, scope_of=scope_of, turns=50, sessions=10)
         parts = p.PortraitParts(may_read=p.only_roles("MANAGER"), quota=p.no_quota, guard=p.as_written,
                                 model_for=lambda *a: self.model, on_usage=p.unmetered, shelf=self.shelf)
-        self.relations = p.RelationPortraits(parts, texts_for=RELATION_TEXTS.get)
+        self.relations = p.RelationPortraits(parts, texts_for=RELATION_TEXTS.get, find_pii=no_pii)
         self.profiles = p.ProfilePortraits(parts, texts_for=PROFILE_TEXTS.get, scope_of=scope_of, labels=LABELS,
                                            rules=RULES, find_pii=no_pii)
 

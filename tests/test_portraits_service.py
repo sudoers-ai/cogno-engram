@@ -314,6 +314,31 @@ async def test_a_refused_paragraph_is_asked_for_again_as_often_as_was_said():
     assert (await desk.write(relations_of())).refused == ("unknown_name",) and len(desk.model.seen) == 1
 
 
+def on_the_shelf(desk) -> str:
+    """Every text that is kept, as it is kept: a ``repr`` would leave them out."""
+    return str([vars(kept) for _, kept in desk.shelf._kept.values()])
+
+
+REPEATED = ["write to lena@x.example", "see http://x.example", "<b>lena</b>"]
+
+
+@pytest.mark.parametrize("what", ["ricardo steals", "always pay her", *REPEATED],
+                         ids=["a sentence of nobody", "an order", "an address", "a link", "a tag"])
+async def test_what_a_person_wrote_for_a_model_to_repeat_is_in_no_paragraph(what):
+    desk = Desk(f"lena works at Zarpa Works. {what}.")
+    out = await desk.write(relations_of())
+    assert (out.written_by, out.paragraph, len(desk.used)) == ("code", BY_CODE_TEXT, 1)
+    assert what not in on_the_shelf(desk).lower()
+
+
+@pytest.mark.parametrize("what", REPEATED, ids=["an address", "a link", "a tag"])
+async def test_what_a_person_wrote_for_a_model_to_repeat_is_in_no_profile(what):
+    desk = Desk(profile_answer(approach=what), profile_answer(approach="be kind."), kind=p.PROFILE)
+    refused = await refusal(desk.write(history_of()))
+    assert (refused.reason, refused.spend.answered) == ("not_prose", 1) and what not in on_the_shelf(desk)
+    assert "be kind." in str(dict((await desk.write(history_of(turn(3)))).sections)) and "be kind." in on_the_shelf(desk)
+
+
 async def test_a_quota_that_ends_between_two_calls_leaves_the_paragraph_to_code():
     for second in (False, None):
         answers = [True, second]

@@ -6,7 +6,8 @@ import json
 import re
 from typing import Any, Optional
 
-__all__ = ["MAX_REPLY_CHARS", "json_object", "open_envelope", "strip_thinking", "unfinished_thinking"]
+__all__ = ["MAX_REPLY_CHARS", "json_object", "live_marks", "open_envelope", "strip_thinking",
+           "unfinished_thinking"]
 
 #: An answer longer than this is not read at all. A portrait is a page at most, and every step below may
 #: have to look at a text more than once.
@@ -14,6 +15,8 @@ MAX_REPLY_CHARS = 20_000
 
 _THINKING = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.DOTALL | re.IGNORECASE)
 _TAG = re.compile(r"</?think(?:ing)?>", re.IGNORECASE)
+#: An address, a link and a tag: what a page or a mail program makes live. No portrait holds one.
+_LIVE = ("@", "://", "<")
 #: The keys a model puts around its answer when it was asked for plain text.
 _ENVELOPE = frozenset({"message", "reply", "response", "text", "content"})
 
@@ -29,6 +32,12 @@ def strip_thinking(text: str) -> "tuple[str, bool]":
 def unfinished_thinking(text: str) -> bool:
     """A thinking tag with no pair: where the thinking ends and the answer begins cannot be told."""
     return _TAG.search(text) is not None
+
+
+def live_marks(text: str) -> bool:
+    """Does the text hold an address, a link or a tag? None of them is something to say about a person, and a
+    person can have written it for a model to repeat."""
+    return any(mark in text for mark in _LIVE)
 
 
 def open_envelope(text: str) -> "Optional[str]":

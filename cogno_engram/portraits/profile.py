@@ -26,9 +26,9 @@ from functools import cached_property
 from typing import Any, Optional
 
 from cogno_engram.portraits import reply
-from cogno_engram.portraits._common import (EMPTY, FLAGGED, INCOMPLETE, NOT_READABLE, PII_UNREADABLE,
-                                            TOO_LONG, Prompt, gate_failed, is_number, switch, whole_or_none,
-                                            whole)
+from cogno_engram.portraits._common import (EMPTY, FLAGGED, INCOMPLETE, NOT_PROSE, NOT_READABLE,
+                                            PII_UNREADABLE, TOO_LONG, Prompt, gate_failed, is_number, switch,
+                                            whole, whole_or_none)
 from cogno_engram.portraits.relations import cut_at_a_word
 from cogno_engram.textfold import fold
 
@@ -394,7 +394,8 @@ def read_profile(answer: str, signals: Signals, rules: ProfileRules, find_pii: F
     """The answer of a model as the sections of ``rules``, or the reason it is no profile.
 
     It is a JSON object with every section and a text in each. A key that is not a section is dropped and
-    counted, and what it held is nowhere in the answer of this function. Then the three checks of the text."""
+    counted, and what it held is nowhere in the answer of this function. An address, a link or a tag refuses it
+    whatever the rules take. Then the three checks of the text."""
     if len(answer) > reply.MAX_REPLY_CHARS:
         return Sections(reason=TOO_LONG)
     flags: "list[str]" = []
@@ -428,6 +429,8 @@ def read_profile(answer: str, signals: Signals, rules: ProfileRules, find_pii: F
     missing = [key for key in rules.sections if key not in texts]
     if (missing or short) and rules.take_incomplete is not True:
         return Sections(reason=INCOMPLETE, detail=f"missing={len(missing)} not_whole={short}")
+    if any(reply.live_marks(text) for text in texts.values()):
+        return Sections(reason=NOT_PROSE)
     flags += [f"section_missing:{key}" for key in missing]
     return _checked(texts, flags, signals, rules, find_pii)
 

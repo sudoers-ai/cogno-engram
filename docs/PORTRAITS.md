@@ -69,13 +69,15 @@ portrait = await relations.write(company="acme", person="p-17", role="MANAGER", 
 
 `read_relations` answers a `RelationRows`: the edges around the person, grouped by relation, with the sense of each one seen from their side.
 
-**The model may not add anybody.** The alphabet of the paragraph is closed, and it is closed by code, after the model wrote:
+**What the model may not add.** Code reads the paragraph after the model wrote it, and refuses it when one of these fails:
 
 * a **name** is a run of capitals, and has to be a run of words inside ONE label the model was sent. «Ana Vale» made of «Ana Prado» and «Rui Vale» is refused;
 * a **relation**, as its code or in words of `phrases`, has to be one the facts hold;
-* the facts sent back as JSON are not a paragraph.
+* an address, a link or a tag (`@`, `://`, `<`) is in no portrait, and the facts sent back as JSON are not a paragraph.
 
-It reads capitals, so the prompt has to ask for lower case except for the names; the ordinary capitals are put back afterwards. `openers` are the words that may open a sentence with a capital all the same.
+It reads capitals, so the prompt has to ask for lower case except for the names. The capital of each sentence is put back BEFORE the check, so a word that opens a sentence is read as a name in either case. `openers` are the ordinary words that may open one: give every word your prompt makes a sentence begin with («perhaps», «probably»), or the paragraph is refused.
+
+**What it does not see**, and a reader has to be told that a model wrote it: a name in lower case inside a sentence («with ricardo»), something said with words that are in no table («and she steals»), a negation («never works at»), and a relation told the wrong way round. A profile has no alphabet of names at all.
 
 A refused answer is asked for again when `RelationRules(attempts=2)`, and then **the paragraph is written by code from the same facts**. `written_by` says who wrote it, `model` or `code`, and `refused` why. Only a model's is kept.
 
@@ -96,7 +98,7 @@ profile = await profiles.write(company="acme", person="p-17", role="MANAGER", ac
 
 A turn counts by its `trace`, a mapping with `ner` (`sentiment`, `parole`, `intent`, `temporal`, `speech_act`, `modality`, `pii_risk`), `id` (`goal_status`, `emotional_override`) and `superego` (`adjustments`). `SignalLabels` holds the closed list of each. A label that is not in it is not counted.
 
-The answer has to be a JSON object with **every** section and a text in each. A key that is not a section is dropped and counted (`unknown_sections_dropped:1`). The text is then refused when it holds a figure that is not in the data, a word of a diagnosis, or personal data (`find_pii`, where only the literal `False` means «none»).
+The answer has to be a JSON object with **every** section and a text in each. A key that is not a section is dropped and counted (`unknown_sections_dropped:1`). The text is then refused when it holds an address, a link or a tag (`not_prose`, whatever the options say), a figure that is not in the data, a word of a diagnosis, or personal data (`find_pii`, where only the literal `False` means «none»).
 
 | Option of `ProfileRules` | What it accepts | Why it is off |
 | --- | --- | --- |
@@ -117,8 +119,8 @@ The answer has to be a JSON object with **every** section and a text in each. A 
 | `language_unknown` | `texts_for` has no texts for it |
 | `rows_unreadable`, `foreign_rows` | the rows could not be read, or are of somebody else |
 | `model_failed` | the model raised, or there is none |
-| `not_readable`, `empty`, `incomplete`, `too_long`, `flagged`, `pii_unreadable` | the answer is not a whole profile |
-| `not_prose`, `unknown_name`, `unknown_relation` | the answer is not a paragraph of these facts. It is never raised: it is in `refused` |
+| `not_readable`, `not_prose`, `empty`, `incomplete`, `too_long`, `flagged`, `pii_unreadable` | the answer is not a whole profile. Of a paragraph it is never raised: it is in `refused` |
+| `unknown_name`, `unknown_relation` | the answer is not a paragraph of these facts. It is never raised: it is in `refused` |
 | `forgotten` | the person was forgotten while it was being written |
 
 ## How long it is kept

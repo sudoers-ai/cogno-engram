@@ -79,10 +79,10 @@ veja `cogno/core/logging.py` no host como referência.
   brought raised, and `error=` is its class; the answer was then a «no»), `portrait_model_failed` (WARNING:
   `kind=relations|profile` and the class of the error, because the message of one may quote the prompt),
   `portrait_answer_refused` (WARNING: `kind=`, `attempt=`, which is 0 for a kept portrait that was refused to
-  one more reader, `reason=` is a word of `portraits.ANSWER_REFUSALS`, and `detail=` is counts and the codes of the caller's own table of
-  relations, never a word the model wrote), `portrait_usage_lost` (WARNING: the ledger failed, and the
-  tokens were spent) and `portrait_forget_incomplete` (WARNING: `holders=`, `left=`, `removed=`; the
-  erasure has to be asked again).
+  one more reader, `reason=` is a word of `portraits.ANSWER_REFUSALS`, and `detail=` is counts and the codes
+  of the caller's own table of relations, never a word the model wrote), `portrait_usage_lost` (WARNING: the
+  ledger failed, and the tokens were spent) and `portrait_forget_incomplete` (WARNING: `holders=`, `left=`,
+  `removed=`; the erasure has to be asked again).
 - **`retrieval` logs nothing.** `search_record` is one search as numbers and codes, and it is for the
   caller's trace, which has an access rule and a deadline. It is never a log line: a code is a digest a
   short id can be guessed from.

@@ -451,8 +451,8 @@ def capitalised_runs(text: str) -> "list[tuple[str, ...]]":
 
 def restore_sentence_case(paragraph: str) -> str:
     """The first letter of the paragraph and of each sentence, back in a capital. A prompt that asks for
-    lower case makes every capital of the answer a name to be checked; this puts the ordinary ones back, AFTER
-    the check."""
+    lower case makes every capital of the answer a name to be checked. This puts the ordinary ones back BEFORE
+    the check: a name nobody knows that opens a sentence in lower case would get its capital from here."""
     return _SENTENCE_START.sub(lambda m: m.group(1) + m.group(2).upper(), paragraph)
 
 
@@ -508,8 +508,9 @@ def closure(paragraph: str, vocab: Vocabulary, words: RelationWords) -> Closure:
     """What of ``paragraph`` is outside the alphabet.
 
     A run of capitals is a NAME, and has to be a run inside one label. A relation, in its code or in words of
-    the table, has to be one the facts hold. Text in lower case is not read as a name: a prompt that wants
-    its names checked asks for them in capitals and for the rest in lower case."""
+    the table, has to be one the facts hold. Text in lower case is not read as a name, and what the sentence
+    says with other words is not read at all: a prompt that wants its names checked asks for them in capitals
+    and for the rest in lower case."""
     unknown, without_codes = relation_claims(paragraph, vocab)
     unknown += [claim for claim in worded_claims(paragraph, vocab, words) if claim not in unknown]
     runs = dict.fromkeys(capitalised_runs(_lower_openers(without_codes, vocab, words)))
@@ -557,7 +558,8 @@ def read_paragraph(answer: str, vocab: Vocabulary, words: RelationWords, *, max_
                    cut_long_text: bool = False) -> Paragraph:
     """The answer of a model as a paragraph, or the reason it is not one. In this order: no longer than an
     answer may be, no thinking, not the data sent back, out of its JSON envelope, not empty, no longer than
-    ``max_chars``, and inside the alphabet. The ordinary capitals come back last."""
+    ``max_chars``, with no address, link or tag, and inside the alphabet. The alphabet is asked about the text
+    as it will be read, with the capital of each sentence back in its place."""
     if len(answer) > reply.MAX_REPLY_CHARS:
         return Paragraph(reason=TOO_LONG)
     flags: "list[str]" = []
@@ -584,10 +586,13 @@ def read_paragraph(answer: str, vocab: Vocabulary, words: RelationWords, *, max_
         if cut_long_text is not True:
             return Paragraph(reason=TOO_LONG)
         text = cut_at_a_word(text, max_chars)
+    if reply.live_marks(text):
+        return Paragraph(reason=NOT_PROSE)
+    text = restore_sentence_case(text)
     found = closure(text, vocab, words)
     if not found.ok:
         return Paragraph(reason=found.reasons[0], detail=refusal_counts(found, vocab, words))
-    return Paragraph(text=restore_sentence_case(text), flags=tuple(flags))
+    return Paragraph(text=text, flags=tuple(flags))
 
 
 def _only_text(found: "Optional[Mapping[str, Any]]") -> "Optional[str]":

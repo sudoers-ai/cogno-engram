@@ -12,7 +12,8 @@ import pytest
 from cogno_engram import portraits as p
 from cogno_engram.portraits import profile as f
 from cogno_engram.portraits import reply
-from cogno_engram.portraits._common import (EMPTY, FLAGGED, INCOMPLETE, NOT_READABLE, PII_UNREADABLE, TOO_LONG)
+from cogno_engram.portraits._common import (EMPTY, FLAGGED, INCOMPLETE, NOT_PROSE, NOT_READABLE, PII_UNREADABLE,
+                                            TOO_LONG)
 
 from portraits_support import LABELS, PROFILE_PROMPT, RULES, no_pii, profile_answer, recap, sections, turn
 
@@ -219,7 +220,7 @@ def test_what_stands_around_the_sections_is_dropped(answer, flags):
     (profile_answer()[:60], NOT_READABLE), (" " * 20_000 + profile_answer(), TOO_LONG),
     ("." * 20_001, TOO_LONG), ("." * 20_000, NOT_READABLE),
     (profile_answer(observed="wrote 77 times"), FLAGGED), (profile_answer(approach="an anxious one"), FLAGGED),
-    (profile_answer(limits="write to a@b"), FLAGGED),
+    (profile_answer(limits="lives in a lane"), FLAGGED),
 ], ids=["nothing", "a word", "a list", "thinking with no end", "too deep", "too many digits", "an empty object",
         "no section", "no section inside", "a blank", "a null", "a number", "a list that is no text", "an object",
         "a yes", "one too long", "half an answer", "longer than an answer", "more than an answer by one", "as long as an answer", "a figure", "a clinical word",
@@ -231,7 +232,7 @@ def test_what_is_not_a_whole_profile_is_nothing(answer, reason):
 
 def test_why_it_was_refused_is_told_in_counts():
     assert read(profile_answer(observed="", approach=5)).detail == "missing=1 not_whole=1"
-    assert read(profile_answer(observed="77 and 78", approach="an anxious a@b")).detail == "figures=2 clinical=1 pii=1"
+    assert read(profile_answer(observed="77 and 78", approach="anxious in a lane")).detail == "figures=2 clinical=1 pii=1"
 
 
 def test_a_caller_that_said_so_is_given_the_part_there_is():
@@ -246,9 +247,21 @@ def test_a_caller_that_said_so_is_given_the_part_there_is():
 
 
 def test_a_caller_that_said_so_is_given_a_flagged_text_with_its_flags():
-    out = read(profile_answer(observed="anxious 77 times", approach="a@b"), rules=replace(RULES, take_flagged=True))
+    out = read(profile_answer(observed="anxious 77 times", approach="in a lane"), rules=replace(RULES, take_flagged=True))
     assert out.flags == ("ungrounded_figure:77", "clinical_term:anxi", "pii:flagged_in_output")
-    assert out.texts["approach"] == "a@b"
+    assert out.texts["approach"] == "in a lane"
+
+
+LIVE = {"an address": "write to lena at lena@x.example.", "a link": "see http://x.example/a.", "a tag": "is <b>kind</b>."}
+
+
+@pytest.mark.parametrize("rules", [RULES, LENIENT], ids=["strict", "a caller that takes everything"])
+@pytest.mark.parametrize("key", sections())
+@pytest.mark.parametrize("what", LIVE)
+def test_an_address_a_link_and_a_tag_are_in_no_section_whatever_the_options(what, key, rules):
+    asked = []
+    out = read(profile_answer(**{key: LIVE[what]}), rules=rules, find_pii=lambda text: bool(asked.append(text)))
+    assert (out, asked) == (f.Sections(reason=NOT_PROSE), [])
 
 
 @pytest.mark.parametrize("answers", [None, 0, "", [], True], ids=["none", "zero", "a blank", "an empty list", "a yes"])

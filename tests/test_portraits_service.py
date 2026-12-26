@@ -464,6 +464,30 @@ async def test_the_name_of_the_person_is_part_of_what_a_portrait_is_kept_under()
     assert desk.model.seen[0] == desk.model.seen[1]
 
 
+async def test_the_names_as_the_graph_has_them_are_part_of_what_a_paragraph_is_kept_under():
+    """This guard writes them in one way for the model, whatever they are. The paragraph of code has them as they are."""
+    desk = Desk(guard=lambda text, place: text.lower())
+    desk.model.then = "Nobody."
+    seen = []
+    for other, label in (("Oto Prado", LABEL), ("OTO Prado", LABEL), ("OTO Prado", "LENA Quill"), ("OTO Prado", "LENA Quill")):
+        out = await desk.write(relations_of(group("KNOWS", edge(other)), label=label))
+        assert out.paragraph == f"{label} knows {other}."
+        seen.append(out.cached)
+    assert seen == [False, False, False, True] and len({prompt for _, prompt in desk.model.seen}) == 1
+
+
+async def test_the_name_the_guard_lets_through_is_part_of_it_too():
+    """No text says it here. The check does: with another guard, another name may be in the paragraph."""
+    desk = Desk("Lena Quill.", "Lena Quill.")
+    texts = replace(RELATION_TEXTS["en"], prompt=p.Prompt("Tell it.", "{data}"))
+    edges, seen = relations_of(group("KNOWS", edge("Ivo", own="Bram", mine=False))), []
+    for guard in (p.as_written, lambda text, place: text.replace("Quill", "Q")):
+        engine = p.RelationPortraits(replace(desk.engine._parts, guard=guard), texts_for=lambda language: texts, find_pii=no_pii)
+        out = await engine.write(company=COMPANY, person=PERSON, role=ROLE, actor=ACTOR, language="en", read=edges)
+        seen.append((out.cached, out.written_by))
+    assert seen == [(False, "model"), (False, "code")] and desk.model.seen[0] == desk.model.seen[1]
+
+
 async def test_a_model_may_say_of_a_name_only_what_the_guard_let_it_read():
     """The paragraph of code has the whole name. A model that says it did not read it in the prompt."""
     for said, by, text in (("Ivo.", "model", "Ivo."), ("Ivo Lobo.", "code", "Lena Quill knows Ivo Lobo.")):
@@ -519,11 +543,12 @@ async def test_how_many_facts_are_missing_is_counted_for_each_reader(said, by):
     desk = Desk(rules=p.RelationRules(max_edges=2), may_read=p.only_roles("MANAGER", "AGENT"))
     desk.model.then = said
     seen = []
-    for read, role in ((edges(7), "MANAGER"), (edges(2), "AGENT"), (edges(2, 300), "MANAGER"), (edges(2), "AGENT")):
+    for read, role in ((edges(7), "MANAGER"), (edges(2), "AGENT"), (edges(2, 300), "MANAGER"), (edges(7, 300), "MANAGER"),
+                       (edges(2), "AGENT")):
         out = await desk.write(read, role=role)
         assert out.written_by == by and ("And 5 more." in out.paragraph) == (by == "code" and out.counts["dropped"] == 5)
         seen.append((out.cached, out.counts["dropped"], out.counts["total"]))
-    assert seen == [(False, 5, 7), (False, 0, 2), (False, 0, 300), (True, 0, 2)]
+    assert seen == [(False, 5, 7), (False, 0, 2), (False, 0, 300), (False, 5, 300), (True, 0, 2)]
 
 
 async def test_another_turn_and_another_count_of_turns_are_another_profile():
@@ -587,6 +612,8 @@ async def test_a_profile_is_kept_for_its_rules_its_language_its_prompt_and_why_a
     assert [await cached(texts_for=same), await cached(texts_for=same, language="pt")] == [(True, ()), (False, ())]
     system = {"en": replace(PROFILE_TEXTS["en"], prompt=p.Prompt("Another text.", PROFILE_TEXTS["en"].prompt.user))}
     assert await cached(texts_for=system.get) == (False, ())
+    user = {"en": replace(PROFILE_TEXTS["en"], prompt=p.Prompt(PROFILE_TEXTS["en"].prompt.system, "Of {turns} turns:\n{data}"))}
+    assert [await cached(texts_for=user.get), await cached(texts_for=user.get)] == [(False, ()), (True, ())]
     # with the recap withheld the model reads what it reads of a person who has none
     assert await cached(guard=None) == (False, ("recaps:no_guard",))
     assert await cached(guard=lambda *a: None) == (False, ("recaps:guard_failed",))
@@ -689,21 +716,24 @@ async def test_when_nobody_can_check_no_name_is_told_and_the_model_is_not_asked_
                          ids=["there is some", "nobody could check"])
 async def test_a_kept_paragraph_is_checked_again_for_each_reader_who_gets_the_one_of_code(answer, reason, caplog):
     """There is always a paragraph: a reader whose check knows more is given the one code writes, and pays nothing."""
-    keeps = Desk(PHONE, find_pii=lambda text: False)
-    first = await keeps.write(relations_of(GROUPS[0]))
+    keeps = Desk(f"<think>so</think>{PHONE}", find_pii=lambda text: False)
+    keeps.engine._texts_for = lambda language: RELATION_TEXTS["en"]
+    first = await keeps.write(relations_of(GROUPS[0]), language="pt")
 
     def find_pii(text):
         if "555" in text and isinstance(answer, Exception):
             raise answer
         return "555" in text
     strict = Desk(shelf=keeps.shelf, find_pii=find_pii)
+    strict.engine._texts_for = keeps.engine._texts_for
     with caplog.at_level(logging.WARNING):
-        out = await strict.write(relations_of(GROUPS[0]), fresh=True)
+        out = await strict.write(relations_of(GROUPS[0]), language="pt", fresh=True)
+    assert (first.language, first.flags, out.language) == ("pt", ("cot_stripped",), "en")
     assert (out.written_by, out.paragraph, out.refused, out.flags, out.model) == (
         "code", "Lena Quill works at Zarpa Works.", (reason,), ("fresh_throttled",), "")
     assert (out.cached, out.spend, strict.quota, out.digest) == (True, None, [], first.digest)
     assert f"reason={reason} attempt=0 detail={'pii=1' if reason == 'flagged' else '-'}" in caplog.records[-1].getMessage()
-    again = await keeps.write(relations_of(GROUPS[0]))
+    again = await keeps.write(relations_of(GROUPS[0]), language="pt")
     assert (again.cached, again.paragraph, again.written_by) == (True, PHONE, "model")
 
 
@@ -1206,6 +1236,30 @@ async def test_a_portrait_that_is_being_written_does_not_come_back_whoever_was_a
     # the shelf alone does not wait: it says that the request had not ended, and then that it has
     assert (done.state, done.removed) == ("partly" if named == "the shelf" else "complete", 1)
     assert await p.forget_person(company="acme", person="p-17", holders=holders) == p.Forgotten("complete")
+
+
+@KINDS
+async def test_forgetting_somebody_stops_nobody_with_the_same_id_in_another_company(kind):
+    desk = slow_desk(kind, good(kind))
+    writing = asyncio.ensure_future(desk.write(rows(kind), company="zarpa") if kind == p.RELATIONS else desk.write(
+        lambda company, person: p.History(company, person, [turn(1, scope="zarpa/p-17")]), company="zarpa"))
+    await settle()
+    assert desk.shelf.held("zarpa", "p-17") == 1
+    assert await p.forget_person(company="acme", person="p-17", holders={"desk": desk.engine}) == p.Forgotten("complete")
+    desk.model.open.set()
+    out = await writing
+    assert (out.company, out.written_by, desk.shelf.held("zarpa", "p-17")) == ("zarpa", "model", 1)
+
+
+async def test_the_request_that_ended_is_the_one_that_is_let_go_of():
+    """Two are going. The one that began last ends first, and the other can still be stopped."""
+    desk = slow_desk(p.RELATIONS, PARAGRAPH, fresh_every_s=0, share_in_flight=False)
+    first = asyncio.ensure_future(desk.write(relations_of()))
+    await settle()
+    assert not await desk.write(relations_of(group("KNOWS")))       # nothing to tell: it ends at once
+    assert await desk.engine.forget("acme", "p-17") == 1
+    desk.model.open.set()
+    assert (await refusal(first)).reason == "forgotten" and desk.shelf.held("acme", "p-17") == 0
 
 
 async def one_race(seed: int, holders: str) -> "tuple[int, int]":

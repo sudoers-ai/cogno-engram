@@ -66,7 +66,7 @@ def no_pii(text: str) -> bool:
 LIVE = {
     "an address": "write to lena@example.com", "a handle": "she is @lena", "a wide @": "write to lena\uff20example.com",
     "a link": "see http://example.com/a", "a link in capitals": "see HTTP://EXAMPLE.COM", "one slash": "see http:/example.com",
-    "no scheme": "see //example.com/a", "www": "see www.example.com", "wide www": "see \uff57\uff57\uff57\uff0eexample.com",
+    "no scheme": "see //example.com/a", "a host alone": "see //shop", "www": "see www.example.com", "wide www": "see \uff57\uff57\uff57\uff0eexample.com",
     "a domain and a path": "see example.com/pay", "a short link": "see ex.test/a1", "a link of markdown": "see [her page](example.com)",
     "markdown that runs": "see [her page](javascript:alert(1))", "a picture of markdown": "see ![x](//example.com/p.png)",
     "a link with nothing in it": "see http:\u200b/\u200b/example.com", "a wide link": "see http\uff1a\uff0f\uff0fexample.com",

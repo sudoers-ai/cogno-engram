@@ -17,7 +17,7 @@ It is the most personal thing a company can keep about somebody. So **what is mi
 4. With nothing to tell, the answer is a `Portrait` that is `False`, and it cost nothing. One that was kept from the same text is served. One that somebody else is already waiting for is waited for. Either way a profile is checked for personal data again, for this reader.
 5. Every text a person wrote goes through `guard(text, place)`. With no guard, or one that fails, **none** of them goes to the model, and `withheld` says so.
 6. `quota(company, actor, kind)` is asked before every call of the model. Then the model writes, and `on_usage` is told, before anybody looks at the answer: a refused one costs the same.
-7. The answer is read against what it may hold. It is a whole portrait or it is nothing: what the model wrote is in no exception, no log and no field.
+7. The answer is read against what it may hold. The thinking of the model (`<think>`) is taken out, also where the JSON of the answer had it escaped, and half of one refuses the answer. It is a whole portrait or it is nothing: what the model wrote is in no exception, no log and no field.
 
 ## Wiring it
 

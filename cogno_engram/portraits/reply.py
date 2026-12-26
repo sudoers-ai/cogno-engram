@@ -21,8 +21,9 @@ MAX_FALSE_STARTS = 100
 _VALUE = re.compile(r'[{\["]|-?[0-9]|true|false|null|NaN|-?Infinity')
 _THINKING = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.DOTALL | re.IGNORECASE)
 _TAG = re.compile(r"</?think(?:ing)?>", re.IGNORECASE)
-#: An address, a link and a tag: what a page or a mail program makes live. No portrait holds one.
-_LIVE = ("@", "://", "<")
+#: An address, a link and a tag, or a tag escaped once more than it had to be: what a page or a mail program
+#: makes live. No portrait holds one.
+_LIVE = re.compile(r"@|://|<|&(?:lt|#0*60|#x0*3c);|\\u003c", re.IGNORECASE)
 #: The keys a model puts around its answer when it was asked for plain text.
 _ENVELOPE = frozenset({"message", "reply", "response", "text", "content"})
 
@@ -43,7 +44,7 @@ def unfinished_thinking(text: str) -> bool:
 def live_marks(text: str) -> bool:
     """Does the text hold an address, a link or a tag? None of them is something to say about a person, and a
     person can have written it for a model to repeat."""
-    return any(mark in text for mark in _LIVE)
+    return _LIVE.search(text) is not None
 
 
 def open_envelope(text: str) -> "Optional[str]":

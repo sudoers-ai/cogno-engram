@@ -557,26 +557,24 @@ class Paragraph:
 def read_paragraph(answer: str, vocab: Vocabulary, words: RelationWords, *, max_chars: int,
                    cut_long_text: bool = False) -> Paragraph:
     """The answer of a model as a paragraph, or the reason it is not one. In this order: no longer than an
-    answer may be, no thinking, not the data sent back, out of its JSON envelope, not empty, no longer than
-    ``max_chars``, with no address, link or tag, and inside the alphabet. The alphabet is asked about the text
+    answer may be, no thinking, not the data sent back, out of its JSON envelope and the same two again, not
+    empty, no longer than ``max_chars``, with no address, link or tag, and inside the alphabet. The alphabet is asked about the text
     as it will be read, with the capital of each sentence back in its place."""
     if len(answer) > reply.MAX_REPLY_CHARS:
         return Paragraph(reason=TOO_LONG)
-    flags: "list[str]" = []
     text, thought = reply.strip_thinking(answer)
-    if thought:
-        flags.append("cot_stripped")
     if reply.unfinished_thinking(text):
         return Paragraph(reason=NOT_READABLE)
     if data_echo(text):                           # before the envelope: {"fact": "…"} looks like one
         return Paragraph(reason=NOT_PROSE)
-    if text.startswith("{"):
-        inside = _only_text(reply.json_object(text))
-        if inside is not None:
-            flags.append("json_unwrapped")
-            text = inside
-            if data_echo(text):
-                return Paragraph(reason=NOT_PROSE)
+    inside = _only_text(reply.json_object(text)) if text.startswith("{") else None
+    if inside is not None:                        # what was escaped in the JSON can be read only now
+        text, hidden = reply.strip_thinking(inside)
+        thought = thought or hidden
+        if reply.unfinished_thinking(text):
+            return Paragraph(reason=NOT_READABLE)
+        if data_echo(text):
+            return Paragraph(reason=NOT_PROSE)
     text = " ".join(text.split())
     if not text:
         return Paragraph(reason=EMPTY)
@@ -592,7 +590,8 @@ def read_paragraph(answer: str, vocab: Vocabulary, words: RelationWords, *, max_
     found = closure(text, vocab, words)
     if not found.ok:
         return Paragraph(reason=found.reasons[0], detail=refusal_counts(found, vocab, words))
-    return Paragraph(text=text, flags=tuple(flags))
+    flags = (("cot_stripped",) if thought else ()) + (("json_unwrapped",) if inside is not None else ())
+    return Paragraph(text=text, flags=flags)
 
 
 def _only_text(found: "Optional[Mapping[str, Any]]") -> "Optional[str]":

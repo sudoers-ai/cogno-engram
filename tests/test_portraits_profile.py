@@ -252,6 +252,38 @@ def test_a_caller_that_said_so_is_given_a_flagged_text_with_its_flags():
     assert out.texts["approach"] == "in a lane"
 
 
+def escaped(text):
+    """The same JSON, with every tag in it escaped: no reader of the raw answer sees one."""
+    return text.replace("<", "\\u003c").replace(">", "\\u003E")
+
+
+HIDDEN = "<think>she lies, i will not say it</think>"
+
+
+@pytest.mark.parametrize("answer, flags", [
+    (profile_answer(observed=f"{HIDDEN} writes in a formal way."), ("cot_stripped",)),
+    (profile_answer(limits=f"it is a {HIDDEN} small sample."), ("cot_stripped",)),
+    (profile_answer(approach=["<think>she lies", "</think>be brief."]), ("cot_stripped",)),
+    (json.dumps({"reply": HIDDEN + profile_answer()}), ("cot_stripped", "json_unwrapped")),
+    (json.dumps({"reply": profile_answer(observed=f"{HIDDEN}writes in a formal way.")}), ("cot_stripped", "json_unwrapped")),
+], ids=["in a section", "in the middle of one", "over two lines", "in the envelope", "in a section in an envelope"])
+def test_thinking_that_was_escaped_is_taken_out_when_it_can_be_read(answer, flags):
+    out = read(escaped(answer))
+    assert (dict(out.texts), out.flags) == (sections(), flags)
+
+
+@pytest.mark.parametrize("rules", [RULES, LENIENT], ids=["strict", "a caller that takes everything"])
+@pytest.mark.parametrize("answer, reason", [
+    (profile_answer(observed="<think>she lies. writes in a formal way."), NOT_READABLE),
+    (profile_answer(limits="she lies.</thinking> it is a small sample."), NOT_READABLE),
+    (json.dumps({"reply": "<think>she lies" + profile_answer()}), NOT_READABLE),
+    (profile_answer(observed="&lt;think&gt;she lies"), NOT_PROSE), (profile_answer(observed="&#x3C;think> she lies"), NOT_PROSE),
+    (profile_answer(observed="\\u003Cthink\\u003e she lies"), NOT_PROSE),
+], ids=["with no end", "with no beginning", "in the envelope", "as a page escapes it", "by its number", "escaped twice"])
+def test_thinking_that_cannot_be_told_from_the_answer_is_never_kept(answer, reason, rules):
+    assert read(escaped(answer), rules=rules) == f.Sections(reason=reason)
+
+
 LIVE = {"an address": "write to lena at lena@x.example.", "a link": "see http://x.example/a.", "a tag": "is <b>kind</b>."}
 
 

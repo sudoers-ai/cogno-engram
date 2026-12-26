@@ -396,20 +396,17 @@ def read_profile(answer: str, signals: Signals, rules: ProfileRules, find_pii: F
     """The answer of a model as the sections of ``rules``, or the reason it is no profile.
 
     It is a JSON object with every section and a text in each. A key that is not a section is dropped and
-    counted, and what it held is nowhere in the answer of this function. An address, a link or a tag refuses it
-    whatever the rules take. Then the three checks of the text."""
+    counted, and what it held is nowhere in the answer of this function. The thinking is looked for in the
+    answer, in its envelope and in each section, because JSON may hold it escaped. An address, a link or a tag
+    refuses it whatever the rules take. Then the three checks of the text."""
     if len(answer) > reply.MAX_REPLY_CHARS:
         return Sections(reason=TOO_LONG)
-    flags: "list[str]" = []
     text, thought = reply.strip_thinking(answer)
-    if thought:
-        flags.append("cot_stripped")
-    if reply.unfinished_thinking(text):
-        return Sections(reason=NOT_READABLE)
+    unread = reply.unfinished_thinking(text)
     if (inside := reply.open_envelope(text)) is not None:
-        flags.append("json_unwrapped")
-        text = inside
-    found: Any = reply.json_object(text)
+        text, hidden = reply.strip_thinking(inside)       # what was escaped in the JSON can be read only now
+        thought, unread = thought or hidden, unread or reply.unfinished_thinking(text)
+    found: Any = None if unread else reply.json_object(text)
     if found is None:
         return Sections(reason=NOT_READABLE)
     if len(found) == 1 and isinstance(inner := next(iter(found.values())), Mapping) \
@@ -418,12 +415,16 @@ def read_profile(answer: str, signals: Signals, rules: ProfileRules, find_pii: F
     held = {key.strip().lower(): value for key, value in found.items()}
     texts, short = {}, 0
     for key in rules.sections:
-        value = _section_text(held.get(key))
+        value, hidden = reply.strip_thinking(_section_text(held.get(key)))
+        if reply.unfinished_thinking(value):
+            return Sections(reason=NOT_READABLE)
+        value, thought = " ".join(value.split()), thought or hidden
         if not value:
             continue
         cut = cut_at_a_word(value, rules.section_chars)
         short += cut != value or not _is_text(held[key])
         texts[key] = cut
+    flags = (["cot_stripped"] if thought else []) + (["json_unwrapped"] if inside is not None else [])
     if unknown := len(set(held) - set(rules.sections)):
         flags.append(f"unknown_sections_dropped:{unknown}")
     if not texts:

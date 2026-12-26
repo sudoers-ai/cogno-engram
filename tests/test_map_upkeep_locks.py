@@ -68,6 +68,27 @@ async def test_a_verdict_locks_for_one_row_and_the_others_for_the_whole_graph():
     assert set(map(frozenset, modes.values())) == {frozenset({"SHARE ROW EXCLUSIVE MODE"})}
 
 
+async def test_a_scope_that_is_purged_whole_takes_its_locks_in_the_same_order():
+    """The store's own writer that empties both tables, over a pooled connection, where the first statement begins the
+    transaction: it deletes the relations first, so it has to hold the nodes by then."""
+    pytest.importorskip("psycopg")
+    from cogno_engram.adapters.postgres import PostgresKnowledgeGraph
+
+    graph, _ = await busy_graph()
+    graph.node("Ada Quill", "PERSON", scope="acme-2"), graph.edge(
+        graph.node("Tea", scope="acme-2"), "NEAR", graph.node("Mate", scope="acme-2"), scope="acme-2")
+    nodes, edges, theirs = graph.nodes, graph.edges, (graph.ids("knowledge_nodes", "acme-2"), graph.ids("knowledge_edges", "acme-2"))
+    graph.row_factory, graph.connection = None, graph.connect              # what a pool is asked for
+    graph.log.clear()
+    assert await PostgresKnowledgeGraph(pool=graph).purge_scope("acme") == len(nodes) + len(edges) > 5
+    assert graph.nodes == [] == graph.edges
+    assert (graph.ids("knowledge_nodes", "acme-2"), graph.ids("knowledge_edges", "acme-2")) == theirs
+    begin, tables, rows, *deletes, commit = graph.log
+    assert (begin, commit) == ("BEGIN", "COMMIT") and tables.startswith("LOCK TABLE knowledge_nodes, knowledge_edges IN ")
+    assert rows.endswith("FROM knowledge_nodes WHERE scope = %s ORDER BY id FOR UPDATE")
+    assert [s.split()[2] for s in deletes] == ["knowledge_edges", "knowledge_nodes"]
+
+
 class DeadlockDetected(Exception):
     """What the driver raises in the one the server gave up, found by its SQLSTATE."""
     sqlstate = "40P01"

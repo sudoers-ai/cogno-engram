@@ -14,6 +14,7 @@ import asyncio
 import json
 import random
 from collections import Counter
+from contextlib import asynccontextmanager
 
 import pytest
 
@@ -255,6 +256,52 @@ async def test_two_verdicts_on_one_relation_take_turns(server):
     trail.go.set()
     assert ((await task)["changed"], (await other)["changed"]) == (True, False)
     assert all(not one.refused for one in server.opened) and nothing_open(server)
+
+
+class BetweenTheDeletes(pg.Connection):
+    """The one connection of a pool, not in autocommit, which stops before the nodes are deleted."""
+
+    def __init__(self, conn):
+        super().__init__(conn)
+        self.row_factory, self.reached, self.go = None, asyncio.Event(), asyncio.Event()
+
+    @asynccontextmanager
+    async def connection(self):
+        async with self.conn:                     # as a pool gives it back: committed, or rolled back
+            yield self
+
+    async def execute(self, sql, params=None):
+        if sql.startswith("DELETE FROM knowledge_nodes"):
+            self.reached.set()
+            await self.go.wait()
+        return await super().execute(sql, params)
+
+
+@pytest.mark.parametrize("rival", ["the limit", "a node that is deleted"])
+async def test_a_scope_that_is_purged_whole_never_waits_for_who_waits_for_it(server, rival):
+    """It has deleted the relations and is about to delete the nodes. Who holds a node, or their table, and waits for a
+    relation it holds would be the other half of a deadlock: so it holds the nodes by then, and the rival waits first."""
+    pg.one_row(server)
+    chess = server.db.execute("SELECT id FROM knowledge_nodes WHERE label = 'Chess'").fetchone()[0]
+    purging = BetweenTheDeletes(await psycopg.AsyncConnection.connect(pg.DSN, connect_timeout=3))
+    server.opened.append(purging)
+    task = asyncio.ensure_future(PostgresKnowledgeGraph(pool=purging).purge_scope("acme"))
+    reached = asyncio.ensure_future(purging.reached.wait())
+    await asyncio.wait({task, reached}, return_when=asyncio.FIRST_COMPLETED)
+    assert purging.reached.is_set(), task
+    if rival == "the limit":
+        other = await pg.waits(server, "limit", None)
+    else:
+        conn = await server.connection()
+        other = asyncio.ensure_future(conn.execute("DELETE FROM knowledge_nodes WHERE id = %s", (chess,)))
+        while not other.done() and not server.is_waiting(conn.pid):
+            await asyncio.sleep(0.02)
+        assert not other.done()
+    purging.go.set()
+    assert await task == 7                        # four nodes and three relations
+    await other
+    assert all(not one.refused for one in server.opened)
+    assert server.everything()["knowledge_nodes"] == [] == server.everything()["knowledge_edges"]
 
 
 # ── everybody at once ────────────────────────────────────────────────────────────────────

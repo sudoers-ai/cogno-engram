@@ -304,20 +304,28 @@ def facts_digest(facts: "Iterable[EdgeFact]") -> str:
     return hashlib.sha256(payload.encode("utf-8", "surrogatepass")).hexdigest()[:32]
 
 
+def _plain(name: str) -> str:
+    """A name a page or a mail program makes nothing live of, or ``""``."""
+    return "" if reply.live_marks(name) else name
+
+
 def facts_paragraph(facts: "Sequence[EdgeFact]", contact_label: str, wording: FactsWording, *,
                     low_confidence: float, max_chars: int, dropped: int) -> str:
-    """The same facts as a paragraph written by code, with nothing in it to check.
+    """The same facts as a paragraph written by code.
 
     One sentence for each subject, relation and certainty, with its objects joined, the certain ones first. A
     relation the wording does not have, or one with no sense, is a link. It stops at a whole fact under
-    ``max_chars`` and says how many are missing, ``dropped`` included. The first fact is always told."""
-    contact = contact_label.strip() or wording.contact
+    ``max_chars`` and says how many are missing, ``dropped`` included. The first fact is always told. A name that
+    holds an address, a link or a tag is not: its fact is one of the missing, as no portrait holds one."""
+    contact = _plain(contact_label.strip()) or wording.contact
+    told = [fact for fact in facts if _plain(fact.other)]
+    dropped = max(0, dropped) + len(facts) - len(told)
     lines: "list[tuple[tuple[bool, str, str], str]]" = []          # ((certain, subject, verb), object)
     seen: "set[tuple[tuple[bool, str, str], str]]" = set()
-    for group in group_edges(facts):
+    for group in group_edges(told):
         phrase = wording.phrases.get(group.relation.strip().upper())
         for o in group.others:
-            me, known = _subject(contact, " ".join(o.self_label.split()), o.self_is_contact)
+            me, known = _subject(contact, _plain(" ".join(o.self_label.split())), o.self_is_contact)
             other, certain = " ".join(o.other.split()), o.confidence >= low_confidence
             if phrase is None or not known or o.direction not in ("in", "out"):
                 line = ((certain, me, wording.link), other)
@@ -340,7 +348,7 @@ def facts_paragraph(facts: "Sequence[EdgeFact]", contact_label: str, wording: Fa
                 [", ".join(objects[:-1]), objects[-1]] if len(objects) > 1 else objects)
             sentence = f"{subject} {verb} {joined}."
             out.append(sentence[:1].upper() + sentence[1:] if certain else wording.uncertain + sentence)
-        missing = len(lines) - kept + max(0, dropped)
+        missing = len(lines) - kept + dropped
         if missing:
             out.append(wording.one_more if missing == 1 else wording.more.format(n=missing))
         return " ".join(out)

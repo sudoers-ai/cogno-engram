@@ -79,7 +79,7 @@ It reads capitals, so the prompt has to ask for lower case except for the names.
 
 **What it does not see**, and a reader has to be told that a model wrote it: a name in lower case inside a sentence («with ricardo»), something said with words that are in no table («and she steals»), a negation («never works at»), and a relation told the wrong way round. A profile has no alphabet of names at all.
 
-A refused answer is asked for again when `RelationRules(attempts=2)`, and then **the paragraph is written by code from the same facts**, with the names as the graph has them: the marks your guard puts around a name are for a model, and a name it takes away is told to nobody. It holds what somebody typed as a name, so a page has to escape it. `written_by` says who wrote it, `model` or `code`, and `refused` why. A model's is kept for `ttl_s`, and the one of code for `fresh_every_s`.
+A refused answer is asked for again when `RelationRules(attempts=2)`, and then **the paragraph is written by code from the same facts**, with the names as the graph has them: the marks your guard puts around a name are for a model, and a name it takes away is told to nobody. A name with an address, a link or a tag in it is not told either: it is one of those in «And 2 more.», and it may be the only one. The paragraph holds what somebody typed as a name, so a page has to escape it. `written_by` says who wrote it, `model` or `code`, and `refused` why. A model's is kept for `ttl_s`, and the one of code for `fresh_every_s`.
 
 ## The profile
 

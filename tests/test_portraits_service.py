@@ -346,6 +346,23 @@ async def test_what_a_person_wrote_for_a_model_to_repeat_is_in_no_paragraph(what
     assert what not in on_the_shelf(desk).lower()
 
 
+@pytest.mark.parametrize("live", ["oto@x.example", "Oto http://x.example", "<b>Oto</b>"],
+                         ids=["an address", "a link", "a tag"])
+async def test_a_name_with_something_live_in_it_is_in_no_portrait_not_even_one_of_code(live):
+    """Somebody typed it as a name. The model may not repeat it and code does not tell it: it counts it."""
+    knows = group("KNOWS", edge(live), edge("Ivo", own="Bram", mine=False), edge("Nadir", own=live, mine=False))
+    for label, text in ((LABEL, "Lena Quill works at Zarpa Works. Bram knows Ivo. Lena Quill is linked to Nadir. "
+                                "And one more."),
+                        (live, "The person works at Zarpa Works. Bram knows Ivo. The person is linked to Nadir. "
+                               "And one more.")):
+        desk = Desk(f"{LABEL} knows {live}.")
+        out = await desk.write(relations_of(GROUPS[0], knows, label=label))
+        assert (out.written_by, out.paragraph, out.counts["edges"]) == ("code", text, 4)
+        assert live not in on_the_shelf(desk)
+    out = await Desk(RuntimeError("down")).write(relations_of(group("KNOWS", edge(live))))
+    assert (out.written_by, out.paragraph) == ("code", "And one more.")
+
+
 @pytest.mark.parametrize("what", REPEATED, ids=["an address", "a link", "a tag"])
 async def test_what_a_person_wrote_for_a_model_to_repeat_is_in_no_profile(what):
     desk = Desk(profile_answer(approach=what), profile_answer(approach="be kind."), kind=p.PROFILE)

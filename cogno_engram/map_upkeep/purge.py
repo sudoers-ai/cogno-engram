@@ -38,6 +38,7 @@ from cogno_engram.map_upkeep._common import (BAD_LIST, BUSY, COPY_MISSING, EDGES
 from cogno_engram.map_upkeep.cleanup import PURGE, new_run
 from cogno_engram.map_upkeep.said import SearchName, name_is
 from cogno_engram.map_upkeep.undo_rows import contact_ids, finds_something_only
+from cogno_engram.textfold import fold
 from cogno_engram.types import audience_for, sanitize_audience
 
 ACTION_CONTACT, ACTION_LISTED = "graph.erase_contact", "graph.purge_listed"
@@ -206,8 +207,8 @@ async def erase_contact(conn: Any, scope: str, contacts: "Sequence[str]", *, nam
     * the relations only they may read (``types.audience_for`` of each spelling);
     * the person's OWN node, the one of this company called ``name``, whatever its stamp or with none,
       and its relations with it. An extraction sometimes types a person as a concept, an object or an
-      organization: a ``name`` of two words or more is theirs under any type, a single word («Rosa») only
-      as a ``PERSON``;
+      organization: a ``name`` of two words or more is theirs under any type, a single word («Rosa», and
+      «Rosa ´», whose accent landed on no letter) only as a ``PERSON``;
     * the nodes stamped with them (``attributes.identity_id``) that are left without relations. The stamp
       says whose turn wrote the node last, never whom the node is ABOUT, so one that has relations is the
       company's vocabulary: it stays, and loses the stamp;
@@ -242,7 +243,7 @@ async def erase_contact(conn: Any, scope: str, contacts: "Sequence[str]", *, nam
 @or_busy
 async def _erase(conn: Any, scope: str, ids: "list[str]", called: str, copy: UndoCopy, trail: Trail,
                  actor: str, id_pattern: "Optional[str]", search_name: "Optional[SearchName]") -> Erasure:
-    full = len(called.split()) > 1
+    full = len(fold(called).split()) > 1          # the accent typed after a space is not a second word
     named = len(called.strip()) >= 2              # one letter is not somebody's name
     async with conn.transaction():
         await lock_graph(conn)                    # a relation written meanwhile would leave with its node

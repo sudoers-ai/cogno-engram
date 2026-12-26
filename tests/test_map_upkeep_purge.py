@@ -315,6 +315,16 @@ async def test_a_whole_name_is_theirs_under_any_type_and_one_word_only_as_a_pers
     assert left == {"PERSON", "CONCEPT", "ORG"} - kinds
 
 
+@pytest.mark.parametrize("name", ["Ana ´", "Rosa \u0301", "Bia ¨", "Lia ˜", "Ana \u0327", "Ana ¸", "´ ´"], ids=ascii)
+async def test_an_accent_that_landed_on_no_letter_is_not_a_second_word(name):
+    """One word and a stray mark is one word: the thing and the organization of that name are the company's."""
+    graph = Graph()
+    for kind in ("PERSON", "CONCEPT", "ORG"):
+        graph.node(name, kind)
+    assert (await erase(graph, name=name)).nodes == 1
+    assert [kind for kind, in graph.db.execute("SELECT node_type FROM knowledge_nodes")] == ["CONCEPT", "ORG"]
+
+
 async def test_a_name_that_is_not_enough_never_takes_what_they_only_stamped():
     """The one word «Ada» is hers as a person, and the thing of that name is the company's; one letter is nobody."""
     def crowd(label):

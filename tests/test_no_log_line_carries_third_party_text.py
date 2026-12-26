@@ -60,6 +60,8 @@ ALLOWED: "dict[tuple[str, str, str], str]" = {
         "media type, a count or a class name",
     ("map_upkeep/cleanup.py", "graph_cleanup_refused", "exception refusal.reason"):
         "held to the closed map_upkeep.REFUSALS by UpkeepRefused itself",
+    ("map_upkeep/verdict.py", "graph_verdict_refused", "exception refusal.reason"):
+        "held to the closed map_upkeep.REFUSALS by UpkeepRefused itself",
     ("retention.py", "memory_retention_scopes", "key scopes"):
         "a count (%d of len): how many scopes hold a memory, never which",
     ("retention.py", "memory_retention_swept", "key scopes"):

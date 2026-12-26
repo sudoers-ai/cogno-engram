@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from cogno_engram import portraits as p
+from cogno_engram.portraits.shelf import Refusal
 
 from portraits_support import NOW
 
@@ -50,6 +51,21 @@ def test_a_portrait_is_kept_only_under_whoever_it_is_of(of):
     with pytest.raises(ValueError) as wrong:
         shelf.put(*of, KEY, portrait())
     assert len(shelf) == 0 and "p-1" not in str(wrong.value)
+
+
+def test_what_is_kept_for_less_than_the_others_goes_first_and_never_stays_longer():
+    clock = [0.0]
+    shelf = shelf_at(clock)
+    refused = Refusal("acme", "p-17", "flagged", "figures=1")
+    shelf.put("acme", "p-17", KEY, portrait())
+    shelf.put("acme", "p-17", ("short",), refused, for_s=10)
+    shelf.put("acme", "p-17", ("long",), refused, for_s=500)
+    clock[0] = 9.9
+    assert shelf.get("acme", "p-17", ("short",)).portrait == refused and shelf.held("acme", "p-17") == 3
+    clock[0] = 10
+    assert shelf.get("acme", "p-17", ("short",)) is None and shelf.held("acme", "p-17") == 2
+    clock[0] = 100
+    assert shelf.held("acme", "p-17") == 0
 
 
 def test_it_is_kept_for_its_time_and_not_a_second_more():

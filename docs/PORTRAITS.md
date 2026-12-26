@@ -46,7 +46,7 @@ parts = portraits.PortraitParts(
 
 Four of these have a named stand-in for a caller that does the work elsewhere, and each is unsafe on its own: `any_role`, `no_quota`, `as_written` (a guard that guards nothing) and `unmetered`.
 
-`fresh_every_s` is how soon a fresh portrait may be asked for again: sooner than that, the kept one is served with the flag `fresh_throttled`. `share_in_flight=False` pays for each of two requests that come at the same time.
+`fresh_every_s` is how soon a fresh portrait may be asked for again: sooner than that, the kept one is served with the flag `fresh_throttled`. For the same time a refusal is remembered, so that a page that reloads after one does not pay for every reload: whoever asks again gets the same `reason`, or the same paragraph written by code, and `spend` is `None`. That is only when a model was asked. A quota that said no and a company with no model are tried again at once. `0` asks the model every time. `share_in_flight=False` pays for each of two requests that come at the same time.
 
 ## The paragraph about relations
 
@@ -79,7 +79,7 @@ It reads capitals, so the prompt has to ask for lower case except for the names.
 
 **What it does not see**, and a reader has to be told that a model wrote it: a name in lower case inside a sentence («with ricardo»), something said with words that are in no table («and she steals»), a negation («never works at»), and a relation told the wrong way round. A profile has no alphabet of names at all.
 
-A refused answer is asked for again when `RelationRules(attempts=2)`, and then **the paragraph is written by code from the same facts**. `written_by` says who wrote it, `model` or `code`, and `refused` why. Only a model's is kept.
+A refused answer is asked for again when `RelationRules(attempts=2)`, and then **the paragraph is written by code from the same facts**. `written_by` says who wrote it, `model` or `code`, and `refused` why. A model's is kept for `ttl_s`, and the one of code for `fresh_every_s`.
 
 ## The profile
 

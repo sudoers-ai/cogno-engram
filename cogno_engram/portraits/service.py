@@ -8,7 +8,8 @@ Every request goes the same way, and each step can only stop it:
    written is waited for, not paid for twice;
 4. what a person wrote goes through the guard, or does not go to the model;
 5. the QUOTA is asked, then the model, and the answer is paid for whatever it says;
-6. the answer is read, and is a portrait or is nothing. Only a portrait is kept.
+6. the answer is read, and is a portrait or is nothing. A portrait is kept. Why there was none is remembered
+   for ``fresh_every_s``, so that a page that asks again at once does not pay for the same answer.
 
 Somebody who is forgotten in the middle of it has no portrait at the end: :meth:`_Desk.forget`."""
 
@@ -33,7 +34,7 @@ from cogno_engram.portraits._common import (ACTOR_MISSING, BY_CODE, BY_MODEL, BY
 from cogno_engram.portraits.history import ScopeOf, scope_for
 from cogno_engram.portraits.profile import FindPii, History, ProfileRules, ProfileTexts, SignalLabels
 from cogno_engram.portraits.relations import EdgeFact, RelationRows, RelationRules, RelationTexts
-from cogno_engram.portraits.shelf import PortraitShelf
+from cogno_engram.portraits.shelf import PortraitShelf, Refusal
 
 __all__ = ["FRESH_THROTTLED", "ModelFor", "PortraitParts", "ProfilePortraits", "RelationPortraits"]
 
@@ -43,6 +44,9 @@ ModelFor = Callable[[str, Any], Any]
 
 #: The flag of a kept portrait that was served to somebody who asked for a fresh one too soon.
 FRESH_THROTTLED = "fresh_throttled"
+
+#: Before the key of a portrait: what stands there is why the last answer was none.
+_REFUSED = "refused"
 
 _Texts = TypeVar("_Texts", RelationTexts, ProfileTexts)
 
@@ -69,7 +73,9 @@ class PortraitParts:
     on_usage: OnUsage
     #: Where portraits are kept. The two kinds may share one.
     shelf: PortraitShelf
-    #: Somebody who asks for a fresh one sooner than this after the last one is served the last one.
+    #: Somebody who asks for a fresh one sooner than this after the last one is served the last one. So is
+    #: whoever asks again this soon after a model was asked and there was no portrait: they are told the same
+    #: reason, or given the same paragraph written by code, and no model runs. 0 asks a model every time.
     fresh_every_s: float = 60.0
     #: Two requests for one portrait at the same time are one call of the model. ``False`` pays for each.
     share_in_flight: bool = True
@@ -258,14 +264,26 @@ class _Desk(Generic[_Texts]):
         """A portrait that was written for an earlier request, as this reader may have it, or a refusal."""
         return portrait
 
+    def _kept(self, work: _Work, fresh: bool) -> "Optional[Portrait]":
+        """What an earlier request left for this one, or ``None`` when a model has to be asked. A refusal that is
+        remembered is raised, with its reason."""
+        company, person, soon = work.blank.company, work.blank.person, self._parts.fresh_every_s
+        kept = self._shelf.get(company, person, work.key)
+        if kept is None or (fresh and kept.age >= soon):
+            kept = self._shelf.get(company, person, (_REFUSED, *work.key))
+            if kept is None or kept.age >= soon:
+                return None
+        if isinstance(kept.portrait, Refusal):
+            raise PortraitRefused(kept.portrait.reason, kept.portrait.detail)
+        flags = kept.portrait.flags + ((FRESH_THROTTLED,) if fresh else ())
+        return self._shown(replace(kept.portrait, flags=flags, cached=True, spend=None))
+
     async def _serve(self, work: _Work, errand: _Errand, ledger: "_Ledger", fresh: bool) -> Portrait:
-        company, person = work.blank.company, work.blank.person
         while True:
-            kept = self._shelf.get(company, person, work.key)
-            if kept is not None and (not fresh or kept.age < self._parts.fresh_every_s):
-                flags = kept.portrait.flags + ((FRESH_THROTTLED,) if fresh else ())
-                return self._shown(replace(kept.portrait, flags=flags, cached=True, spend=None))
-            flight = self._flights.get((company, person, *work.key))
+            kept = self._kept(work, fresh)
+            if kept is not None:
+                return kept
+            flight = self._flights.get((work.blank.company, work.blank.person, *work.key))
             if flight is None:
                 return await self._lead(work, errand, ledger)
             await errand.wait(flight.landed.wait())
@@ -284,16 +302,27 @@ class _Desk(Generic[_Texts]):
             errand.check()
             if portrait.written_by == BY_MODEL:
                 self._shelf.put(company, person, work.key, portrait)
+            else:
+                self._remember(work, portrait, ledger)
             flight.portrait = copy.deepcopy(portrait)
             return portrait
         except PortraitRefused as exc:
+            errand.check()
             if exc.reason not in (QUOTA_REFUSED, QUOTA_UNREADABLE):
                 flight.refused = exc              # a quota is of who asked: the next one has their own
+                self._remember(work, Refusal(company, person, exc.reason, exc.detail), ledger)
             raise
         finally:
             if self._parts.share_in_flight:
                 del self._flights[key]
             flight.landed.set()
+
+    def _remember(self, work: _Work, instead: "Portrait | Refusal", ledger: "_Ledger") -> None:
+        """What came instead of a portrait, for as long as another one may not be asked for. Only when a model was
+        asked: what cost nothing is tried again."""
+        if ledger.told() is not None and self._parts.fresh_every_s:
+            self._shelf.put(work.blank.company, work.blank.person, (_REFUSED, *work.key), instead,
+                            for_s=self._parts.fresh_every_s)
 
     # ── the model ────────────────────────────────────────────────────────────────────────
 

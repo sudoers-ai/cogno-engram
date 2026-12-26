@@ -29,6 +29,11 @@ def rows(kind):
     return relations_of() if kind == p.RELATIONS else history_of()
 
 
+def on_the_shelf(desk) -> str:
+    """Every text that is kept, as it is kept: a ``repr`` would leave them out."""
+    return str([vars(kept) for *_, kept in desk.shelf._kept.values()])
+
+
 async def refusal(waiting) -> p.PortraitRefused:
     with pytest.raises(p.PortraitRefused) as refused:
         await waiting
@@ -223,7 +228,7 @@ async def test_a_refused_answer_is_paid_for_like_any_other(kind):
         assert (refused.reason, refused.detail) == ("flagged", "figures=1 clinical=0 pii=0")
         spend = refused.spend
     assert (spend.tokens_in, spend.tokens_out, spend.answered) == (100, 20, 1) and len(desk.used) == 1
-    assert len(desk.shelf) == 0
+    assert not [said for said in ("Ricardo", "wrote 77") if said in on_the_shelf(desk)]
 
 
 async def test_a_ledger_that_fails_costs_nobody_the_portrait_and_is_said():
@@ -274,11 +279,11 @@ FAILURES = pytest.mark.parametrize("said", [RuntimeError("Lena Quill"), None, 5,
 
 
 @FAILURES
-async def test_with_the_model_down_code_writes_the_paragraph_and_keeps_nothing(said):
+async def test_with_the_model_down_code_writes_the_paragraph(said):
     desk = Desk(said, rules=p.RelationRules(attempts=3))
     out = await desk.write(relations_of())
     assert (out.written_by, out.paragraph, out.refused, out.model) == ("code", BY_CODE_TEXT, ("model_failed",), "")
-    assert (out.spend.calls, out.spend.answered) == (1, 0) and desk.used == [] and len(desk.shelf) == 0
+    assert (out.spend.calls, out.spend.answered) == (1, 0) and desk.used == []
 
 
 @FAILURES
@@ -312,11 +317,6 @@ async def test_a_refused_paragraph_is_asked_for_again_as_often_as_was_said():
     assert (out.written_by, out.refused) == ("code", ("unknown_name", "not_prose"))
     desk = Desk(bad, PARAGRAPH)
     assert (await desk.write(relations_of())).refused == ("unknown_name",) and len(desk.model.seen) == 1
-
-
-def on_the_shelf(desk) -> str:
-    """Every text that is kept, as it is kept: a ``repr`` would leave them out."""
-    return str([vars(kept) for _, kept in desk.shelf._kept.values()])
 
 
 REPEATED = ["write to lena@x.example", "see http://x.example", "<b>lena</b>"]
@@ -577,6 +577,89 @@ async def test_a_fresh_one_is_written_when_the_last_is_old_enough_and_only_for_a
     assert [(await desk.write(rows(kind), fresh=True)).cached for _ in range(2)] == [False, False]
 
 
+BAD = {"a figure": (p.PROFILE, profile_answer(observed="wrote 77 times"), "flagged"),
+       "no object": (p.PROFILE, "no", "not_readable"), "half of it": (p.PROFILE, profile_answer(limits=""), "incomplete"),
+       "a profile, with the model down": (p.PROFILE, RuntimeError("down"), "model_failed"),
+       "a name of nobody": (p.RELATIONS, "Ricardo.", "unknown_name"),
+       "a paragraph, with the model down": (p.RELATIONS, RuntimeError("down"), "model_failed")}
+
+
+@pytest.mark.parametrize("bad", list(BAD))
+async def test_a_hundred_requests_after_a_refused_answer_are_not_a_hundred_calls(bad):
+    """The reason is told to each of them, and only the first pays."""
+    kind, answer, reason = BAD[bad]
+    desk = Desk(kind=kind, rules=p.RelationRules(attempts=3) if kind == p.RELATIONS else None)
+    desk.model.then = answer
+    told, spends = [], []
+    for n in range(100):
+        fresh = n % 2 == 1
+        if kind == p.PROFILE:
+            refused = await refusal(desk.write(history_of(), fresh=fresh))
+            told.append((refused.reason, refused.detail))
+            spends.append(refused.spend)
+        else:
+            out = await desk.write(relations_of(), fresh=fresh)
+            assert (out.written_by, out.paragraph, out.cached) == ("code", BY_CODE_TEXT, n > 0)
+            assert out.flags == (("fresh_throttled",) if fresh else ())
+            told.append((out.refused[0], out.refused[-1]))
+            spends.append(out.spend)
+    assert len(set(told)) == 1 and told[0][0] == reason and spends[0].calls and spends[1:] == [None] * 99
+    assert len(desk.model.seen) == spends[0].calls == (3 if bad == "a name of nobody" else 1) and len(desk.shelf) == 1
+
+
+@KINDS
+async def test_a_refusal_is_remembered_for_as_long_as_a_fresh_one_may_not_be_asked_for(kind):
+    async def ask(desk, **over):
+        try:
+            return (await desk.write(rows(kind), **over)).written_by
+        except p.PortraitRefused as refused:
+            return refused.reason
+    instead = "code" if kind == p.RELATIONS else "not_readable"
+    desk = Desk("[", good(kind), "[", kind=kind)
+    assert [await ask(desk), await ask(desk)] == [instead] * 2 and len(desk.model.seen) == 1
+    desk.clock[0] = 59.9
+    assert await ask(desk) == instead and len(desk.model.seen) == 1
+    desk.clock[0] = 60
+    assert [await ask(desk), await ask(desk)] == ["model"] * 2 and len(desk.model.seen) == 2
+    desk.clock[0] = 120                               # the good one is kept, and the fresh one is refused
+    assert [await ask(desk, fresh=True) for _ in range(3)] == [instead] * 3 and len(desk.model.seen) == 3
+    assert await ask(desk) == "model" and len(desk.model.seen) == 3
+    desk = Desk("[", "[", good(kind), kind=kind, fresh_every_s=0)
+    assert [await ask(desk) for _ in range(3)] == [instead, instead, "model"] and len(desk.shelf) == 1
+    # each engine has its own patience: one that never waits is told nothing of what another remembers
+    first = Desk("[", kind=kind)
+    second = Desk(good(kind), kind=kind, shelf=first.shelf, fresh_every_s=0)
+    assert [await ask(first), await ask(first), await ask(second)] == [instead, instead, "model"]
+
+
+@KINDS
+async def test_what_cost_nothing_is_tried_again(kind):
+    """No model to ask, a quota that said no, a guard that fails: they may be back in a second."""
+    up = [False]
+    for over in ({"model_for": lambda *a: desk.model if up[0] else None}, {"quota": lambda *a: up[0]}):
+        up[0], desk = False, Desk(good(kind), kind=kind)
+        desk.engine._parts = replace(desk.engine._parts, **over)
+        try:
+            assert (await desk.write(rows(kind))).written_by == "code"
+        except p.PortraitRefused as refused:
+            assert refused.spend is None
+        assert len(desk.shelf) == 0
+        up[0] = True
+        assert (await desk.write(rows(kind))).written_by == "model"
+
+
+@KINDS
+async def test_what_is_remembered_of_a_person_goes_with_the_rest_of_them(kind):
+    desk = Desk("[", good(kind), kind=kind)
+    try:
+        await desk.write(rows(kind))
+    except p.PortraitRefused:
+        pass
+    assert desk.engine.held("acme", "p-17") == 1 and desk.engine.held("acme-2", "p-17") == 0
+    assert await p.forget_person(company="acme", person="p-17", holders={"desk": desk.engine}) == p.Forgotten("complete", 1)
+    assert (await desk.write(rows(kind))).written_by == "model"
+
+
 async def test_what_a_caller_changes_in_a_portrait_changes_no_other():
     desk = Desk(profile_answer(), kind=p.PROFILE)
     (await desk.write(history_of())).sections["observed"] = "changed"
@@ -776,6 +859,17 @@ async def test_nothing_is_asked_after_a_person_was_forgotten(kind, step):
     assert await desk.engine.forget("acme", "p-17") == 1
     assert (await refusal(writing)).reason == "forgotten"
     assert asked[-1] == step and model.seen == [] and len(desk.shelf) == 0
+
+
+@pytest.mark.parametrize("personal", [False, True], ids=["a good answer", "a refused one"])
+async def test_a_person_forgotten_while_their_answer_is_read_is_forgotten(personal):
+    """The check of personal data is the caller's, and the last step before something is kept."""
+    def find_pii(text):
+        assert desk.shelf.forget("acme", "p-17") == 1
+        return personal
+    desk = Desk(profile_answer(), kind=p.PROFILE, find_pii=find_pii)
+    assert (await refusal(desk.write(history_of()))).reason == "forgotten"
+    assert desk.shelf.held("acme", "p-17") == 0
 
 
 async def test_a_person_forgotten_while_the_ledger_writes_is_not_asked_about_again():

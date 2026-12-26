@@ -11,22 +11,33 @@ import copy
 import time
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Optional, Protocol
 
 from cogno_engram.portraits._common import (COMPANY_MISSING, PERSON_MISSING, Portrait, number, required, whole)
 
-__all__ = ["MAX_KEPT_SECONDS", "Going", "Kept", "PortraitShelf"]
+__all__ = ["MAX_KEPT_SECONDS", "Going", "Kept", "PortraitShelf", "Refusal"]
 
 #: No portrait is kept for longer than a day, whatever the caller asks for.
 MAX_KEPT_SECONDS = 86_400.0
 
 
 @dataclass(frozen=True)
-class Kept:
-    """A portrait that was kept, and for how many seconds."""
+class Refusal:
+    """There was no portrait, and why: a reason of :data:`~cogno_engram.portraits.REFUSALS` and its detail, which
+    is counts and words of closed lists. What the model wrote is not here."""
 
-    portrait: Portrait
+    company: str
+    person: str = field(repr=False)
+    reason: str
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class Kept:
+    """What was kept, a portrait or why there was none, and for how many seconds."""
+
+    portrait: "Portrait | Refusal"
     age: float
 
 
@@ -61,13 +72,15 @@ class PortraitShelf:
         self._ttl = number(ttl_s, "ttl_s", 1, MAX_KEPT_SECONDS)
         self._most = whole(max_entries, "max_entries", 1, 10_000)
         self._clock = clock
-        self._kept: "OrderedDict[tuple[str, str, tuple[Any, ...]], tuple[float, Portrait]]" = OrderedDict()
+        #: ``{(company, person, key): (since when, for how long, what)}``
+        self._kept: "OrderedDict[tuple[str, str, tuple[Any, ...]], tuple[float, float, Portrait | Refusal]]" = (
+            OrderedDict())
         self._going: "dict[tuple[str, str], list[Going]]" = {}
 
     def sweep(self) -> int:
         """Let go of what is too old, and answer how many went. A clock that went back keeps nothing."""
         now = self._clock()
-        old = [key for key, (at, _) in self._kept.items() if not 0 <= now - at < self._ttl]
+        old = [key for key, (at, for_s, _) in self._kept.items() if not 0 <= now - at < for_s]
         for key in old:
             del self._kept[key]
         return len(old)
@@ -79,14 +92,17 @@ class PortraitShelf:
         if held is None:
             return None
         self._kept.move_to_end((*whose, key))
-        return Kept(copy.deepcopy(held[1]), self._clock() - held[0])
+        return Kept(copy.deepcopy(held[2]), self._clock() - held[0])
 
-    def put(self, company: str, person: str, key: "tuple[Any, ...]", portrait: Portrait) -> None:
+    def put(self, company: str, person: str, key: "tuple[Any, ...]", portrait: "Portrait | Refusal", *,
+            for_s: "Optional[float]" = None) -> None:
+        """``for_s`` keeps it for less than ``ttl_s``, and never for more."""
         whose = _whose(company, person)
         if (portrait.company, portrait.person) != whose:
             raise ValueError("a portrait is kept under the company and the person it is of")
         self.sweep()
-        self._kept[(*whose, key)] = (self._clock(), copy.deepcopy(portrait))
+        lasts = self._ttl if for_s is None else min(for_s, self._ttl)
+        self._kept[(*whose, key)] = (self._clock(), lasts, copy.deepcopy(portrait))
         self._kept.move_to_end((*whose, key))
         while len(self._kept) > self._most:
             self._kept.popitem(last=False)

@@ -17,8 +17,9 @@ MAX_REPLY_CHARS = 20_000
 #: answer before it is found to be none, so without a limit a run of them costs the square of its length.
 MAX_FALSE_STARTS = 100
 
-#: Where a JSON value may begin. Every other character is prose, and is not tried.
-_VALUE = re.compile(r'[{\["]|-?[0-9]|true|false|null|NaN|-?Infinity')
+#: What an object begins with, and the two that may hold a brace which begins none: a text and a list. Every other
+#: character is prose, and is not tried.
+_OPENS = re.compile(r'[{\["]')
 _THINKING = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.DOTALL | re.IGNORECASE)
 _TAG = re.compile(r"</?think(?:ing)?>", re.IGNORECASE)
 #: An address, a link and a tag, or a tag escaped once more than it had to be: what a page or a mail program
@@ -72,7 +73,7 @@ def json_object(text: str) -> "Optional[dict[str, Any]]":
     decoder = json.JSONDecoder()
     found: "list[dict[str, Any]]" = []
     at = false_starts = 0
-    while (start := _VALUE.search(text, at)) is not None:
+    while (start := _OPENS.search(text, at)) is not None:
         try:
             value, at = decoder.raw_decode(text, start.start())
         except json.JSONDecodeError:              # it opens nothing: what follows it may

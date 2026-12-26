@@ -6,7 +6,7 @@ An extraction adds to the graph every day, and nothing it adds leaves by itself.
 | --- | --- |
 | `cleanup` | one clean-up of a company's graph: simulate, apply, undo |
 | `limit` | how many subjects each persona keeps, and what leaves past that |
-| `purge` | the relations and the nodes one contact leaves, for the erasure of that person |
+| `purge` | everything one contact left, for the erasure of that person, and a list of audiences somebody read |
 | `verdict` | «this relation is wrong» or «right», said by a person |
 | `said` | the proof the others share: what one message of a person says |
 | `preview` | a count of what the personas' own rules would do. It changes nothing |
@@ -22,7 +22,7 @@ Nothing here opens a database, reads an environment variable or runs by itself. 
 4. The **trail** writes its line.
 5. The rows leave. If they are not exactly the ones that were copied, all of it is rolled back.
 
-The five are one transaction. A copy or a trail that is absent, that raises, or that does not confirm what it wrote **refuses the change**, as `UpkeepRefused` with one of the `REFUSALS`. There is no switch for it. The one deletion that keeps no copy is an erasure, and the caller says the word: `erasure=True`, on the functions of `purge`. The trail is still written first.
+The five are one transaction. A copy or a trail that is absent, that raises, or that does not confirm what it wrote **refuses the change**, as `UpkeepRefused` with one of the `REFUSALS`. There is no switch for it. The one deletion that keeps no copy is an erasure, and the caller says the word: `erase_contact`, or `erasure=True` on `purge_listed`. The trail is still written first.
 
 A company is always named. A blank scope is refused, and every statement carries it. The expiry of the copies is the exception: it asks for a date alone.
 
@@ -126,14 +126,21 @@ Every function that compares a name takes `search_name`, a callable of the shape
 ## Erasing a person
 
 ```python
-from cogno_engram.map_upkeep import purge_contact_edges, purge_contact_nodes
+from cogno_engram.map_upkeep import erase_contact
 
 async def forget(conn, scope, contact, name, trail, copy):
-    await purge_contact_edges(conn, scope, contact, trail=trail, actor="kim", erasure=True)
-    await purge_contact_nodes(conn, scope, contact, name=name, trail=trail, actor="kim", erasure=True)
-    await copy.forget_contact(conn, scope, [contact], name=name)
+    return await erase_contact(conn, scope, [contact], name=name, copy=copy, trail=trail, actor="kim")
 ```
 
-The third step is not optional: a clean-up made last week has a copy of what they told. `UndoRows.expire` deletes the copies past their days, and `expiry_rider` puts it on the loop of `tombstones.sweep_forever`.
+The four things a person leaves go in **one transaction**: the relations only they may read, the node with their name, their id in the nodes they stamped, and the rows of the undo copy that name them (a clean-up made last week has a copy of what they told). All of them leave or none does. The answer is an `Erasure`, and its `state` is the only thing that says which:
+
+| `state` | What it means |
+| --- | --- |
+| `complete` | nothing that was looked for is left. The counts (`relations`, `nodes`, `unstamped`, `copies`) say what there was, and all of them may be zero |
+| `busy` | somebody was writing the graph. **Nothing left**, and the person has to be asked for again |
+
+An `Erasure` is true only when it is `complete`, so `if not await forget(…)` is a person who is still there. Any other refusal is an `UpkeepRefused`, as everywhere here, and it means the same: nothing left.
+
+`UndoRows.expire` deletes the copies past their days, and `expiry_rider` puts it on the loop of `tombstones.sweep_forever`.
 
 Pass `name=""` when another contact has the same name, alone or inside a longer one. Then no node is «their own», and only what carries their id leaves.

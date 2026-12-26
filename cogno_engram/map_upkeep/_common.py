@@ -84,7 +84,8 @@ class UndoCopy(Protocol):
     the one over a table beside the graph."""
 
     async def prepare(self, conn: Any) -> None:
-        """Create what the copy is kept in, when it is not there. Asked before the transaction."""
+        """Create what the copy is kept in, when it is not there. Asked before anything is read from it or
+        written to it: before the transaction of a change, and inside the one of an erasure."""
         ...
 
     async def keep(self, conn: Any, scope: str, run: str, table: str, gone: "Mapping[int, bool]") -> None:
@@ -108,6 +109,12 @@ class UndoCopy(Protocol):
 
     async def drop(self, conn: Any, scope: str, run: str) -> int:
         """Forget one run, and answer how many rows it had."""
+        ...
+
+    async def forget_contact(self, conn: Any, scope: str, contacts: "Sequence[str]", *, name: str = "",
+                             id_pattern: "Optional[str]" = None, search_name: Any = None) -> int:
+        """Forget every row that names ONE contact, and answer how many went. What keeps a copy of what
+        people told has to be able to."""
         ...
 
 
@@ -213,6 +220,23 @@ async def keep_first(copy: UndoCopy, conn: Any, scope: str, run: str, touched: T
         raise UpkeepRefused(COPY_FAILED) from None
     if held != touched:
         raise UpkeepRefused(COPY_FAILED, "the copy does not hold the rows that were about to leave")
+
+
+async def forget_in(copy: UndoCopy, conn: Any, scope: str, contacts: "Sequence[str]", *, name: str,
+                    id_pattern: "Optional[str]", search_name: Any) -> int:
+    """Take ONE contact out of the copy, or refuse: an erasure that leaves them there is not one."""
+    try:
+        await copy.prepare(conn)
+        gone = await copy.forget_contact(conn, scope, contacts, name=name, id_pattern=id_pattern,
+                                         search_name=search_name)
+    except UpkeepRefused:
+        raise
+    except Exception as exc:                      # noqa: BLE001 — whatever it was, they are still there
+        _failed("copy", exc)
+        raise UpkeepRefused(COPY_FAILED) from None
+    if not is_whole(gone, 0, 2 ** 63 - 1):
+        raise UpkeepRefused(COPY_FAILED, "the copy did not say how many rows of the contact it had")
+    return gone
 
 
 async def record_first(trail: Trail, conn: Any, entry: TrailEntry) -> None:

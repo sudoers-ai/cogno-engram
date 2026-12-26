@@ -37,9 +37,9 @@ from cogno_engram.map_upkeep.cleanup import (
 from cogno_engram.map_upkeep.limit import LimitRules, Marks, NightlyLimit, trim
 from cogno_engram.map_upkeep.preview import Preview
 from cogno_engram.map_upkeep.purge import (
+    Erasure,
     PurgeOutcome,
-    purge_contact_edges,
-    purge_contact_nodes,
+    erase_contact,
     purge_listed,
 )
 from cogno_engram.map_upkeep.said import (
@@ -54,9 +54,9 @@ from cogno_engram.map_upkeep.verdict import GraphVerdicts, set_verdict
 
 __all__ = [
     "CLEANUP", "LIMIT", "PURGE", "REFUSALS",
-    "CleanupParts", "CleanupRules", "Connect", "ContactScopes", "Directory", "GraphCleanup",
+    "CleanupParts", "CleanupRules", "Connect", "ContactScopes", "Directory", "Erasure", "GraphCleanup",
     "GraphVerdicts", "HeardTurns", "LimitRules", "Marks", "NightlyLimit", "Preview", "ProofRules",
     "PurgeOutcome", "SearchName", "Trail", "TrailEntry", "UndoCopy", "UndoRows", "UpkeepRefused",
-    "expiry_rider", "purge_contact_edges", "purge_contact_nodes", "purge_listed", "read_code",
+    "erase_contact", "expiry_rider", "purge_listed", "read_code",
     "said_filter", "said_together", "set_verdict", "trim",
 ]

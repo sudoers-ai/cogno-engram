@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Awaitable, Mapping, Sequence
+from collections.abc import Awaitable, Iterable, Mapping, Sequence
 from typing import Any, Callable, Optional
 
 from cogno_engram.map_upkeep._common import (BAD_PATTERN, COPY_FAILED, CONTACT_MISSING, NODES, TABLES,
@@ -103,12 +103,8 @@ class UndoRows:
         Postgres read it. One that finds something in an empty text would take every row of the company,
         and is refused. ``search_name`` says which labels are ``name``
         (:class:`~cogno_engram.map_upkeep.said.SearchName`); without it only the same label is."""
-        owner = required_scope(scope)
-        ids = [u for u in dict.fromkeys(contacts) if isinstance(u, str) and u.strip()] \
-            if not isinstance(contacts, str) else []
-        if not ids:
-            raise UpkeepRefused(CONTACT_MISSING, "a contact is named by the list of their ids")
-        _finds_something_only(id_pattern)
+        owner, ids = required_scope(scope), contact_ids(contacts)
+        finds_something_only(id_pattern)
         labels = await self._labels_of(conn, owner, name, search_name)
         cur = await conn.execute(
             f"DELETE FROM {self._table} WHERE {self._owner} = %s AND ("
@@ -161,7 +157,18 @@ def _graph_table(table: str) -> str:
     return table
 
 
-def _finds_something_only(pattern: "Optional[str]") -> None:
+def contact_ids(contacts: object) -> "list[str]":
+    """The spellings of ONE contact's id, or a refusal: a blank one names nobody, and its audience is every
+    relation the company has not classified."""
+    ids = [u for u in dict.fromkeys(contacts) if isinstance(u, str) and u.strip()] \
+        if isinstance(contacts, Iterable) and not isinstance(contacts, (str, bytes)) else []
+    if not ids:
+        raise UpkeepRefused(CONTACT_MISSING, "a contact is named by the list of their ids")
+    return ids
+
+
+def finds_something_only(pattern: "Optional[str]") -> None:
+    """Refuse the pattern of an id that cannot be read, or that finds the id in a text with nothing in it."""
     if pattern is None:
         return
     try:

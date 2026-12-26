@@ -8,7 +8,7 @@ from pathlib import Path
 
 from cogno_engram.map_upkeep import UndoRows
 
-from map_upkeep_support import SESSION, Graph, LinesTrail
+from map_upkeep_support import SESSION, Graph, LinesTrail, LockNotAvailable
 
 PAGE = (Path(__file__).resolve().parents[1] / "docs" / "MAP_UPKEEP.md").read_text(encoding="utf-8")
 BLOCKS = re.findall(r"```python\n(.*?)```", PAGE, re.S)
@@ -45,7 +45,7 @@ async def test_the_three_answers_are_the_ones_the_page_gives():
         re.search(r"# (\w+)", line)[1] for line in asked] == ["True", "False", "None"]
 
 
-async def test_the_three_steps_of_an_erasure_leave_nothing_of_the_person():
+async def test_the_erasure_of_the_page_leaves_nothing_of_the_person():
     graph, copy = Graph(), UndoRows("graph_copy")
     await copy.prepare(graph)
     ada, chess = graph.node("Ada Quill", "PERSON"), graph.node("Chess", identity_id="ada")
@@ -53,5 +53,23 @@ async def test_the_three_steps_of_an_erasure_leave_nothing_of_the_person():
     await copy.keep(graph, "acme", "1", "knowledge_nodes", {ada: True, chess: True})
     await copy.keep(graph, "acme", "1", "knowledge_edges", {edge: True})
     names = await run(BLOCKS[4], {})
-    await names["forget"](graph, "acme", "ada", "Ada Quill", LinesTrail(), copy)
+    assert await names["forget"](graph, "acme", "ada", "Ada Quill", LinesTrail(), copy)
     assert graph.nodes == [] == graph.edges and graph.copied() == []
+
+
+async def test_the_erasure_of_the_page_is_all_or_nothing_when_the_graph_is_being_written():
+    graph, copy = Graph(), UndoRows("graph_copy")
+    await copy.prepare(graph)
+    ada, chess = graph.node("Ada Quill", "PERSON", identity_id="ada"), graph.node("Chess", identity_id="ada")
+    edge = graph.edge(chess, "AT", graph.node("Hall 7"), audience="identity:ada")
+    await copy.keep(graph, "acme", "1", "knowledge_nodes", {ada: True, chess: True})
+    await copy.keep(graph, "acme", "1", "knowledge_edges", {edge: True})
+    before = graph.everything()
+    graph.before.append(("LOCK TABLE", LockNotAvailable()))
+    try:
+        out = (await run(BLOCKS[4], {}))["forget"](graph, "acme", "ada", "Ada Quill", LinesTrail(), copy)
+        answer = await out
+    except Exception as raised:                           # noqa: BLE001 — the rows are what is asked first
+        answer = raised
+    assert graph.everything() == before
+    assert getattr(answer, "state", None) == "busy" and not answer

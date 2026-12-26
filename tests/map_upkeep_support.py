@@ -157,6 +157,7 @@ class Graph:
     def __init__(self) -> None:
         self.clock, self.log, self.opened, self.open = NOW, [], 0, 0
         self.before: "list[tuple[str, Any]]" = []
+        self.fault: "tuple[int, BaseException] | None" = None     # (how many statements from here, what it raises)
         self._depth = 0
         self.db = sqlite3.connect(":memory:", isolation_level=None, detect_types=sqlite3.PARSE_DECLTYPES)
         for (name, arity), function in _FUNCTIONS.items():
@@ -171,6 +172,11 @@ class Graph:
     async def execute(self, sql: str, params: Any = ()) -> Cursor:
         flat = " ".join(sql.split())
         self.log.append(flat)
+        if self.fault is not None:
+            left, raised = self.fault
+            self.fault = (left - 1, raised) if left > 1 else None
+            if left == 1:
+                raise raised
         for entry in [e for e in self.before if e[0] in flat]:
             self.before.remove(entry)             # once each
             if isinstance(entry[1], BaseException):

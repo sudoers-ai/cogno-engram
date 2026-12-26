@@ -392,7 +392,7 @@ def test_the_object_of_an_answer_is_the_one_with_the_most_keys():
 def test_a_value_is_looked_for_only_where_one_may_begin():
     """Everything a value may begin with is passed over whole, and a letter beside it is prose."""
     whole = '-5 -0.5e3 -Infinity Infinity NaN true false null 12 "a {b}" [1, {"c": 1}] - -x tru nul Inf 01 '
-    assert reply.json_object(whole) is None
+    assert reply.json_object(whole) is None and reply.json_object('the text "{}" holds none') is None
     assert reply.json_object(whole + '{"a": [1, {"b": 2}]} x') == {"a": [1, {"b": 2}]}
 
 

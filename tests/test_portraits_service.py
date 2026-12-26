@@ -15,8 +15,8 @@ import pytest
 from cogno_engram import portraits as p
 
 from portraits_support import (ACTOR, COMPANY, GROUPS, LABEL, LABELS, NOW, PARAGRAPH, PERSON, PROFILE_TEXTS,
-                               RELATION_TEXTS, RULES, WORDS, Desk, Model, bracketed, edge, group, history_of, no_pii,
-                               profile_answer, recap, relations_of, scope_of, sections, turn)
+                               RELATION_TEXTS, ROLE, RULES, WORDS, Desk, Model, bracketed, edge, group, history_of,
+                               no_pii, profile_answer, recap, relations_of, scope_of, sections, turn)
 
 BY_CODE_TEXT = "Lena Quill works at Zarpa Works. Oto Prado teaches Lena Quill."
 KINDS = pytest.mark.parametrize("kind", [p.RELATIONS, p.PROFILE])
@@ -132,6 +132,20 @@ async def test_the_role_is_asked_about_every_time_also_for_a_kept_one(kind):
     assert await desk.write(rows(kind), role="GUEST")
     desk = Desk(good(kind), kind=kind, may_read=None)
     assert (await refusal(desk.write(rows(kind)))).reason == "role_refused"
+
+
+@KINDS
+async def test_the_check_of_the_role_is_told_whose_portrait_it_is(kind):
+    """Each in its own place: a check that lets a role read one person has to be asked about that person."""
+    asked = []
+
+    def may_read(*told):
+        asked.append(told)
+        return told == (ROLE, COMPANY, PERSON, kind)
+    desk = Desk(good(kind), kind=kind, may_read=may_read)
+    assert await desk.write(rows(kind)) and (await desk.write(rows(kind))).cached
+    assert (await refusal(desk.write(rows(kind), person="p-18"))).reason == "role_refused"
+    assert asked == [(ROLE, COMPANY, PERSON, kind)] * 2 + [(ROLE, COMPANY, "p-18", kind)]
 
 
 @KINDS
@@ -433,6 +447,14 @@ async def test_the_name_of_the_person_is_part_of_what_a_portrait_is_kept_under()
     assert desk.model.seen[0] == desk.model.seen[1]
 
 
+async def test_a_model_may_say_of_a_name_only_what_the_guard_let_it_read():
+    """The paragraph of code has the whole name. A model that says it did not read it in the prompt."""
+    for said, by, text in (("Ivo.", "model", "Ivo."), ("Ivo Lobo.", "code", "Lena Quill knows Ivo Lobo.")):
+        desk = Desk(said, guard=lambda name, place: name.replace(" Lobo", ""))
+        out = await desk.write(relations_of(group("KNOWS", edge("Ivo Lobo"))))
+        assert (out.written_by, out.paragraph) == (by, text) and "Lobo" not in desk.model.seen[0][1]
+
+
 async def test_a_name_the_guard_takes_away_is_no_fact():
     desk = Desk("x", guard=lambda text, place: "" if text == "Oto Prado" else text)
     out = await desk.write(relations_of())
@@ -670,12 +692,14 @@ async def test_a_refusal_is_remembered_for_as_long_as_a_fresh_one_may_not_be_ask
     desk.clock[0] = 59.9
     assert await ask(desk) == instead and len(desk.model.seen) == 1
     desk.clock[0] = 60
+    assert desk.shelf.held(COMPANY, PERSON) == 0
     assert [await ask(desk), await ask(desk)] == ["model"] * 2 and len(desk.model.seen) == 2
     desk.clock[0] = 120                               # the good one is kept, and the fresh one is refused
     assert [await ask(desk, fresh=True) for _ in range(3)] == [instead] * 3 and len(desk.model.seen) == 3
     assert await ask(desk) == "model" and len(desk.model.seen) == 3
     desk = Desk("[", "[", good(kind), kind=kind, fresh_every_s=0)
-    assert [await ask(desk) for _ in range(3)] == [instead, instead, "model"] and len(desk.shelf) == 1
+    assert [await ask(desk) for _ in range(2)] == [instead] * 2 and len(desk.shelf) == 0
+    assert await ask(desk) == "model" and len(desk.shelf) == 1
     # each engine has its own patience: one that never waits is told nothing of what another remembers
     first = Desk("[", kind=kind)
     second = Desk(good(kind), kind=kind, shelf=first.shelf, fresh_every_s=0)
@@ -771,18 +795,38 @@ async def test_whoever_waits_is_given_the_refusal_and_not_the_bill():
 
 
 @KINDS
-async def test_a_quota_is_of_whoever_asked_and_the_next_one_uses_their_own(kind):
+@pytest.mark.parametrize("no, reason", [(False, "quota_refused"), (None, "quota_unreadable")],
+                         ids=["it said no", "it could not be read"])
+async def test_a_quota_is_of_whoever_asked_and_the_next_one_uses_their_own(kind, no, reason):
     gate = asyncio.Event()
 
     async def quota(company, actor, which):
         await gate.wait()
-        return actor == "lou"
+        return True if actor == "lou" else no
     desk = Desk(good(kind), kind=kind, quota=quota)
     both = [asyncio.ensure_future(desk.write(rows(kind), actor=who)) for who in ("kim", "lou")]
     await settle()
     gate.set()
     first, second = await asyncio.gather(*both, return_exceptions=True)
-    assert first.reason == "quota_refused" and second.written_by == "model" and not second.cached
+    assert first.reason == reason and second.written_by == "model" and not second.cached
+
+
+async def test_each_of_those_who_waited_is_given_their_own():
+    """What one of them writes in it, as soon as they have it, is in nobody else's and not in the one that is kept."""
+    desk = slow_desk(p.PROFILE, profile_answer())
+    read = history_of(turn(1), recaps=(recap("asked for 3 boxes"),))
+
+    async def ask_and_write_in_it():
+        out = await desk.write(read)
+        found = out.cached, dict(out.sections), out.signals.sessions[0]["summary"]
+        out.sections["observed"] = out.signals.sessions[0]["summary"] = "changed"
+        return found
+    asked = [asyncio.ensure_future(ask_and_write_in_it()) for _ in range(3)]
+    await settle()
+    desk.model.open.set()
+    one = sections(), "asked for 3 boxes"
+    assert await asyncio.gather(*asked) == [(False, *one), (True, *one), (True, *one)]
+    assert await ask_and_write_in_it() == (True, *one) == await ask_and_write_in_it()
 
 
 @KINDS

@@ -155,7 +155,8 @@ class History:
     ``turns`` are shaped as :class:`~cogno_engram.types.TurnTrace`, in any order, and ``recaps`` as
     :class:`~cogno_engram.types.Session`, the newest first. Each says its ``scope``, which has to be the
     person's. ``asked`` is how many turns were asked for, and ``baseline`` the person's own neutral,
-    ``{"valence_ema": …, "arousal_ema": …, "n": …}``."""
+    ``{"valence_ema": …, "arousal_ema": …, "n": …}``. ``cut`` says that fewer were found because the reader
+    stopped looking, and not because there are no more: the portrait then says it, in ``withheld``."""
 
     company: str
     person: str = field(repr=False)
@@ -163,6 +164,7 @@ class History:
     recaps: "Sequence[Any]" = field(default=(), repr=False)
     asked: int = 0
     baseline: Any = field(default=None, repr=False)
+    cut: bool = False
 
 
 @dataclass

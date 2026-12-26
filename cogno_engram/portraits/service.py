@@ -520,9 +520,10 @@ class ProfilePortraits(_Desk[ProfileTexts]):
                   for recap, text in zip(told, safe)]
         signals = profile.aggregate(rows.turns, labels=self._labels, rules=rules, recaps=recaps,
                                     baseline=rows.baseline)
+        withheld = ((f"recaps:{why}",) if why else ()) + (("turns:cut",) if rows.cut else ())
         blank = Portrait(
             kind=PROFILE, company=company, person=person, written_by=BY_NOBODY, language=language,
-            at=self._parts.now(), signals=signals, withheld=(f"recaps:{why}",) if why else (),
+            at=self._parts.now(), signals=signals, withheld=withheld,
             counts={"turns": signals.turns, "sessions": len(signals.sessions)})
         if not signals.turns:
             return _Work(blank, ())
@@ -530,7 +531,7 @@ class ProfilePortraits(_Desk[ProfileTexts]):
         # the signals too: a portrait hands them out, and they hold the hours that the prompt does not say
         read = digest_of(system, prompt, json.dumps(signals.to_dict(), ensure_ascii=False))
         return _Work(blank, (PROFILE, rules, language, read, profile.newest_turn(rows.turns),
-                             whole_or_none(rows.asked), why), texts, system, prompt)
+                             whole_or_none(rows.asked), withheld), texts, system, prompt)
 
     def _shown(self, portrait: Portrait) -> Portrait:
         said = profile.still_shown(portrait.sections, portrait.flags, self._rules, self._find_pii)

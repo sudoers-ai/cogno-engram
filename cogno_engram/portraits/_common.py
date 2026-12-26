@@ -362,7 +362,7 @@ class Portrait:
     signals: Any = field(default=None, repr=False)
     #: What was found in the text, or done to it, in words of a closed list.
     flags: "tuple[str, ...]" = field(default=(), repr=False)
-    #: What did not go to the model, and why: ``"facts:no_guard"``, ``"recaps:guard_failed"``.
+    #: What did not go to the model, and why: ``"facts:no_guard"``, ``"recaps:guard_failed"``, ``"turns:cut"``.
     withheld: "tuple[str, ...]" = ()
     #: Why each answer of the model was refused, in order. Then the paragraph was written by code.
     refused: "tuple[str, ...]" = ()

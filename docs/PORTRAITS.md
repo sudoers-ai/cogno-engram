@@ -94,7 +94,7 @@ profile = await profiles.write(company="acme", person="p-17", role="MANAGER", ac
                                read=history)
 ```
 
-`stored_history` reads a `MemoryStore` of this library: the traces and the sessions of ONE scope. `scope_of` is asked again by the portrait, and a row of another scope refuses all of them (`foreign_rows`).
+`stored_history` reads a `MemoryStore` of this library: the traces and the sessions of ONE scope. `scope_of` is asked again by the portrait, and a row of another scope refuses all of them (`foreign_rows`). What was noted UNDER the scope is left out before the limit: `turns=50` are fifty turns of the person, however many there are under them. It looks at 10,000 traces at the most (`history.MAX_TRACES_READ`), and when it stops there with fewer turns than it was asked for, `withheld` says `turns:cut`.
 
 A turn counts by its `trace`, a mapping with `ner` (`sentiment`, `parole`, `intent`, `temporal`, `speech_act`, `modality`, `pii_risk`), `id` (`goal_status`, `emotional_override`) and `superego` (`adjustments`). `SignalLabels` holds the closed list of each. A label that is not in it is not counted.
 

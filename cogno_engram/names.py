@@ -30,7 +30,8 @@ these entries? It answers «sure», «ask» or «none» by the caller's :class:`
 the strictest, and a look-alike can only ever be an :class:`Option` to ask about.
 
 **Which of these names did a text write** — :func:`names_written_in`, :func:`written_span`,
-:func:`single_written` and :func:`said_spelling`.
+:func:`single_written` and :func:`said_spelling`. And what the sentence does with each of them, asks
+for it or leaves it out: :func:`asked_and_left_out`.
 
 Every comparison goes through one fold, :func:`cogno_engram.textfold.fold` (compatibility letters,
 accents and case removed, whitespace collapsed), so «João» and «Joao» are one name by the rule every
@@ -48,7 +49,7 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import (
-    Any, Callable, Iterable, Literal, NoReturn, Optional, TypeVar, Union, final, get_args)
+    Any, Callable, Iterable, Literal, NamedTuple, NoReturn, Optional, TypeVar, Union, final, get_args)
 
 from cogno_engram.textfold import fold
 from cogno_engram.write_loss import scope_digest
@@ -57,7 +58,8 @@ __all__ = [
     "Kind", "PUNCTUATION_SPLIT_KINDS", "Candidate", "Resolved", "Ambiguous", "NOT_FOUND",
     "Resolution", "Close", "resolve", "resolve_close",
     "fold_name", "name_tokens", "name_token_set",
-    "names_written_in", "written_span", "single_written", "said_spelling",
+    "names_written_in", "written_span", "asked_and_left_out", "LEAVES_OUT", "single_written",
+    "said_spelling",
     "CLOSE_NAME_MIN", "PREFILTER_BIGRAM_MIN", "bigram_jaccard", "token_ratio", "maybe_close",
     "close_matches", "word_diff", "MAX_NAME_WORDS", "MAX_WORD_CHARS",
     "search_name", "Entry", "Policy", "NameSearch", "Chosen", "Option",
@@ -267,6 +269,21 @@ def names_written_in(text: Any, names: "Iterable[Any]") -> "list[str]":
     return kept
 
 
+def _word_spans(cleaned: str) -> "list[tuple[int, int]]":
+    """The WORDS of a text already clean of :data:`_SENTENCE_PUNCT`, as offsets in it: the runs
+    BETWEEN the separators :func:`name_tokens` cuts on, so the boundaries are the ones
+    :func:`names_written_in` compares by. Where a word begins is written here and nowhere else."""
+    spans: "list[tuple[int, int]]" = []
+    pos = 0
+    for sep in _NAME_SEPARATORS.finditer(cleaned):
+        if sep.start() > pos:
+            spans.append((pos, sep.start()))
+        pos = sep.end()
+    if pos < len(cleaned):
+        spans.append((pos, len(cleaned)))
+    return spans
+
+
 def written_span(text: Any, name: Any) -> "Optional[tuple[int, int]]":
     """The ``(start, end)`` characters of ``text`` where ``name`` is first written, or ``None``.
 
@@ -277,22 +294,395 @@ def written_span(text: Any, name: Any) -> "Optional[tuple[int, int]]":
     if not needle:
         return None
     cleaned = _SENTENCE_PUNCT.sub(" ", str(text or ""))
-    # The WORDS of the cleaned text with their original offsets: the runs BETWEEN the separators
-    # `name_tokens` cuts on, so the boundaries are the ones `names_written_in` compares by.
-    spans: "list[tuple[int, int]]" = []
-    pos = 0
-    for sep in _NAME_SEPARATORS.finditer(cleaned):
-        if sep.start() > pos:
-            spans.append((pos, sep.start()))
-        pos = sep.end()
-    if pos < len(cleaned):
-        spans.append((pos, len(cleaned)))
+    spans = _word_spans(cleaned)
     folded = [fold_name(cleaned[a:b]) for a, b in spans]
     n = len(needle)
     for i in range(len(folded) - n + 1):
         if folded[i] == needle[0] and folded[i:i + n] == needle:
             return spans[i][0], spans[i + n - 1][1]
     return None
+
+
+# What a sentence DOES with a name it writes. The tables are words people type, in Portuguese, Spanish
+# and English together, because one conversation mixes them. They are DATA: folded, as `fold_name`
+# leaves a word, except `_ASKS`, which is read as typed («é», is, asks; «e», and, only joins).
+
+#: Words that leave OUT the name they come before («except Sales», «sem contar o Sales»: without
+#: counting Sales).
+LEAVES_OUT = frozenset((
+    "sem exceto excepto menos fora afora salvo tirando tire tira retirando retire excluindo exclua exclui "
+    "excluir descontando desconte desconsiderando desconsidere desconsidera desconsiderar ignorando ignore "
+    "ignora ignorar nao nem inves sin excluyendo "
+    "without except excluding exclude minus not don't ignoring instead ni neither nor quitando").split())
+#: Words that may stand between such a word and the name: articles, prepositions, «group», «team»,
+#: «room», and the verbs of counting and including («without counting the group Sales»).
+_BETWEEN = frozenset((
+    "o a os as ao aos um uma do da dos das de no na nos nas com em el la los las del the of in for from "
+    "grupo grupos sala salas turma turmas equipe equipes al group groups room rooms team teams "
+    "contar conte conta contando incluir inclua inclui incluindo considerar considere considera considerando "
+    "somar some soma somando ser seja count counting include including").split())
+#: More of the same, which may stand there but do not make a «not» AFTER a name close over it: «North not
+#: considering Finance» still wants North.
+_ALSO_BETWEEN = frozenset((
+    "equipo equipos clase clases class classes departamento departamentos department departments "
+    "setor setores sector sectores sectors area areas "
+    "cuente cuentes incluya incluyas incluyendo consideres sume sumes sumar sumando sea "
+    "consider considering adding").split())
+#: «Time» is a team in Portuguese and not in English («without the time North spent»), so it may stand
+#: there only right after one of these.
+_TIME, _TIME_AFTER = frozenset({"time", "times"}), frozenset("o os do dos ao aos sem exceto menos".split())
+#: Two of the words that leave out only compare («menos», less) or place («fora», out) when an «in»
+#: follows them: «gastou menos no Sales» is «spent less in Sales».
+_COMPARES, _PLACES = frozenset({"menos", "fora"}), frozenset({"no", "na", "nos", "nas", "em"})
+#: The words right before a «menos» that says HOW MUCH: «mais ou menos» (more or less), «pelo menos»,
+#: «ao menos», «por lo menos», «al menos» (at least). «Más o menos» is read beside them, because a lone
+#: «o» is no such word: it is also an article.
+_HOW_MUCH = frozenset({"ou", "pelo", "ao", "a", "lo", "al"})
+#: Words that join a second name to the first one.
+_JOINS = frozenset({"e", "ou", "y", "and", "or", "&"})
+#: Words that say nothing more right after a joining word («and also»).
+_TOO = frozenset({"also", "tambem", "tambien"})
+#: Words that ASK for what follows them: «not A but B», «não é o A, é o B» (it is not A, it is B).
+_ASKS = frozenset({"é", "eh", "sim", "mas", "so", "somente", "apenas", "quero", "queria", "only", "but", "want", "is",
+                   "quiero", "quería", "quisiera"})
+#: Where a sentence pauses: a mark, or a dash between spaces. The dash of «north-sales» is none, and
+#: neither is the dot that begins a name («without .net»).
+_PAUSE = re.compile(r"[,;:!?…()\n]|(?<!\s)\.|\.(?=\s)|\s[\-\u2013\u2014]\s")
+#: What may stand beside a colon or an opening parenthesis that only INTRODUCES the name («except: A»).
+_QUIET = frozenset(" \t\r\n\"«»“”-")
+#: The words that still leave out when the colon follows them at once. Not «menos» («quem gastou menos: A
+#: ou B?», who spent less), «fora», «salvo» (also «saved»), «instead» or a «not»: «no: A» answers.
+_BEFORE_A_COLON = frozenset((
+    "sem exceto excepto tirando excluindo descontando desconsiderando ignorando sin excluyendo quitando "
+    "without except excluding exclude ignoring ignore").split())
+
+# What leaves a name out only together with the words around it.
+
+#: Two words that leave out what follows them. «Apart» only separates after a name or one of `_FAR`:
+#: «tell A apart from B», «how far apart from A».
+_PAIRS = frozenset({("apart", "from"), ("aside", "from"), ("other", "than"), ("aparte", "de"), ("aparte", "del")})
+_FAR = frozenset({"far", "set", "keep"})
+#: «With the exception of», «com exceção de», «con excepción de», «a excepción de», «à exceção de».
+_EXCEPTION = frozenset({"exception", "excecao", "excepcao", "excepcion"})
+_OF = frozenset({"of", "de", "do", "da", "dos", "das", "del"})
+_WITH, _WITH_THE = frozenset({"with", "com", "con"}), frozenset({"the", "a", "la"})
+#: «But» leaves out after a word for ALL or for ANY («everything but A», «every group but A»); anywhere
+#: else it joins two sentences («I like A but B is cheaper»). So it does in «not at all but A».
+_ALL = frozenset("all every everything everyone everybody tudo todo toda todos todas".split())
+_ANY = frozenset("any anything anyone anybody".split())
+_ALL_OF = frozenset((
+    "group groups room rooms team teams class classes department departments sector sectors area areas").split())
+_NOT_ALL = frozenset({"at", "after", "above"})
+#: With one of these before them, all of the above ask for the name and for nothing else: «nothing but
+#: A», «no quiero nada aparte de A», «don't show anything other than A».
+_NOTHING = frozenset("nothing none nobody nada nadie ninguem".split())
+_NEGATES = frozenset("not don't never cannot can't without no nao nunca sem sin".split())
+#: «Leave A out», «deixa o A de fora», «deja A fuera»: the verb, and the word that closes it.
+_LEAVE = frozenset("leave leaving deixa deixe deixes deixar deixando deja deje dejar dejando".split())
+_OUT = frozenset({"out", "fora", "fuera"})
+#: The Spanish «no» leaves out only right before one of these verbs («no quiero A»). Alone it is an answer
+#: («no, A»), and in Portuguese it is «in the».
+_AFTER_NO = frozenset((
+    "quiero queria quisiera cuente cuentes contar contando incluya incluyas incluir incluyendo "
+    "considere consideres considerar sume sumes sumar sumando sea").split())
+#: The verbs that may follow it after the name: «A no entra», «A no cuenta».
+_NO_COUNTS = frozenset({"entra", "cuenta"})
+#: «Em vez de», and in Spanish «en vez de», is «instead of».
+_INSTEAD = frozenset({"em", "en"})
+#: «Quitando» leaves nothing out when somebody IS doing it («¿quién está quitando A?»), nor before a
+#: Portuguese article, where it pays a debt off («quitando o A»).
+_DOING, _PAID_OFF = frozenset("esta estan estoy estou estao".split()), frozenset({"o", "os", "as"})
+#: With a «not» right before them, these want the name in: «don't exclude A», «sem ignorar o A», «not
+#: without A».
+_DENIABLE = frozenset((
+    "tirando tire tira retirando retire excluindo exclua exclui excluir descontando desconte "
+    "desconsiderando desconsidere desconsidera desconsiderar ignorando ignore ignora ignorar excluyendo "
+    "quitando excluding exclude ignoring without sem sin").split())
+#: After a word for NOTHING these ask for the name alone: «nothing except A», «ninguém menos o A», «nada
+#: sem o A».
+_EXCEPTS = frozenset("exceto excepto menos salvo fora afora sem sin except without".split())
+_NONE_OF = frozenset({"nenhum", "nenhuma", "ningun", "ninguna"})
+#: «Not only A» asks for A, and for more.
+_NOT, _ONLY = frozenset({"not", "nao"}), frozenset({"only", "so", "somente", "apenas"})
+#: «A não inclua o B», «A not counting B»: before another name, the «not» is of that one.
+_COUNTING = frozenset((
+    "contar conte contando incluir inclua incluindo considerar considere considerando somar some somando "
+    "count counting include including").split())
+#: «Quem gastou menos o A ou o B?»: who spent less.
+_WHO = frozenset("quem qual quais quien quienes cual cuales".split())
+#: «Quiero A y no B», «A pero no B».
+_AND_NO = frozenset({"y", "pero"})
+#: The apostrophe of «don’t» as phones and foreign keyboards write it.
+_APOSTROPHE = re.compile("[\u2019\u2018\u02bc\u00b4`]")
+
+
+class _Sentence(NamedTuple):
+    """A text as the words of :func:`names_written_in`. ``plain`` is the same words as the tables spell
+    them, ``typed`` as the person did. ``gaps[i]`` is what stands before word ``i`` and the last one what
+    stands after them all; ``pause[i]`` is whether the sentence pauses there."""
+    words: "list[str]"
+    plain: "list[str]"
+    typed: "list[str]"
+    gaps: "list[str]"
+    pause: "list[bool]"
+
+
+def _cut(folded: str) -> "list[tuple[int, int]]":
+    """:func:`_word_spans` of a folded text, with what carries an ``@`` left whole."""
+    if "@" not in folded:
+        return _word_spans(folded)
+    spans: "list[tuple[int, int]]" = []
+    for run in re.finditer(r"\S+", folded):
+        a = run.start()
+        spans += [run.span()] if "@" in run.group() else [(a + x, a + y) for x, y in _word_spans(run.group())]
+    return spans
+
+
+def _read_sentence(raw: str) -> _Sentence:
+    """The words of ``raw``, cut AFTER the fold, as a name is: the fold opens some characters into a
+    separator («O´Neil», with an acute accent, is two words on both sides)."""
+    opened = {ch: " " if _SENTENCE_PUNCT.match(ch) else fold(ch) for ch in set(raw)}
+    folded = "".join(opened[ch] for ch in raw)
+    at = [i for i, ch in enumerate(raw) for _ in opened[ch]]
+    words: "list[str]" = []
+    plain: "list[str]" = []
+    typed: "list[str]" = []
+    gaps: "list[str]" = []
+    end = 0
+    for a, b in _cut(folded):
+        start = at[a]
+        between = raw[end:start]
+        gaps.append(fold(between))
+        end = at[b - 1] + 1
+        while end < len(raw) and not opened[raw[end]]:      # the marks that the fold drops
+            end += 1
+        word = _APOSTROPHE.sub("'", folded[a:b]).lstrip("¿¡")
+        if word == "t" and words and words[-1].endswith("n") and _APOSTROPHE.fullmatch(between):
+            word, plain[-1] = plain[-1] + "'t", ""         # «don’t», cut in two by its apostrophe
+        words.append(folded[a:b])
+        plain.append(word)
+        typed.append(raw[start:end].lower().lstrip("¿¡"))
+    gaps.append(fold(raw[end:]))
+    return _Sentence(words, plain, typed, gaps, [False] + [bool(_PAUSE.search(g)) for g in gaps[1:]])
+
+
+def _introduces(gap: str) -> bool:
+    """Whether a pause is only the colon or the parenthesis that opens onto the name."""
+    marks = set(gap) - _QUIET
+    return bool(marks) and marks <= {":", "("}
+
+
+def asked_and_left_out(text: Any, names: "Iterable[Any]") -> "tuple[list[str], list[str]]":
+    """``(asked, left_out)``: the members of ``names`` written in ``text``
+    (:func:`names_written_in`), told apart by what the sentence does with them, in the order of
+    ``names``.
+
+    «North Sales, without counting Painting» ASKS for the first and LEAVES OUT the second, and a
+    caller that takes whatever name was written answers about the very thing it was told to skip.
+
+    * **Left out**: a word that leaves things out (:data:`LEAVES_OUT`), or a phrase that does
+      («everything but», «apart from», «com exceção de», «no quiero»), comes before the name with only
+      function words, a colon or a parenthesis between; or the name is joined to one that is left out
+      («without A and B»); or a «not», or the Portuguese «fora» (out), closes over it («A não, B»); or
+      it stands inside «leave … out».
+    * **Asked for**: any other written name.
+    * **In NEITHER list**: a name after a pause that may or may not continue what is left out
+      («without A, B spent how much?»). Do not pick it, and do not refuse it: ask.
+
+    A name written twice is left out when one of the two is. A comparison leaves nothing out («gastou
+    menos no A»: spent less in A), and neither does «how much» («mais ou menos», more or less), «but»
+    between two sentences, «nothing but A» or «don't leave A out».
+
+    It reads the words of its tables and no grammar, so a sentence that leaves a name out in other
+    words is read as ASKING for it: the known cases are in ``docs/NAMES.md``. Pure; never raises: a
+    text or a name that is not a string is blank."""
+    raw = text if isinstance(text, str) else ""
+    written = names_written_in(
+        raw, [n for n in names if isinstance(n, str)] if isinstance(names, Iterable) else [])
+    if not written:
+        return [], []
+    said = _read_sentence(raw)
+    pause, gaps = said.pause, said.gaps
+    found: "list[tuple[int, int, str]]" = []
+    for name in written:
+        folded = fold_name(name)
+        toks = [folded[a:b] for a, b in _cut(folded)]
+        found += [(i, i + len(toks), name) for i in range(len(said.words) - len(toks) + 1)
+                  if said.words[i] == toks[0] and said.words[i:i + len(toks)] == toks]
+    begins: "dict[int, int]" = {}               # where a written name ends: where does it begin?
+    for start, end, _ in found:
+        begins[end] = min(start, begins.get(end, start))
+    starts = {start for start, _, _ in found}
+    words = said.plain
+    free = list(words)                          # the same words, blank where they are part of a name
+    for start, end, _ in found:
+        free[start:end] = [""] * (end - start)
+    ends: "dict[int, Optional[bool]]" = {}      # where a written name ends: is it left out?
+    out: "dict[str, list[Optional[bool]]]" = {name: [] for name in written}
+
+    def near(i: int, back: int = 1) -> str:
+        """The word ``back`` words before word ``i``, when no pause stands between."""
+        return free[i - back] if i >= back and not any(pause[i - back + 1:i + 1]) else ""
+
+    def may_stand_between(i: int) -> bool:
+        word = words[i]
+        return (word in _BETWEEN or word in _JOINS or word in _ALSO_BETWEEN
+                or word in _TIME and near(i) in _TIME_AFTER or word in _TOO and near(i) in _JOINS)
+
+    def negated(i: int) -> bool:
+        return near(i) in _NEGATES or near(i) == "to" and near(i, 2) in _NEGATES
+
+    def nothing_else(i: int) -> bool:
+        """Whether what stands before word ``i``, in the same sentence, makes «other than A» mean A alone."""
+        everything, anything, same_clause = False, False, True
+        portuguese = any(w in {"excecao", "excepcao"} for w in words[i:i + 3])   # its «no» is «in the»
+        for k in range(i - 1, -1, -1):
+            if k + 1 in ends or set(gaps[k + 1]) & set(".?!;\n"):
+                return False
+            same_clause = same_clause and not pause[k + 1]
+            if free[k] in _NOTHING:
+                return same_clause or not everything
+            everything = everything or free[k] in _ALL and near(k) not in _NOT_ALL
+            anything = anything or free[k] in _ANY
+            if (free[k] in _NEGATES and not everything and not pause[k + 1] and (same_clause or anything)
+                    and not (portuguese and free[k] == "no")):
+                return True
+        return False
+
+    def nothing_except(i: int) -> bool:
+        """Whether word ``i``, an «except», comes right after a word for nothing («nada, exceto o A» too)."""
+        if (i and set(gaps[i]) <= {",", " "} and free[i - 1] in _NOTHING
+                and words[i] not in {"sem", "sin", "without"}):
+            return True
+        before, second = near(i), near(i, 2)
+        return (before in _NOTHING | _NONE_OF or before in _BETWEEN and second in _NONE_OF
+                or second == "no" and (before == "one" or before in _ALL_OF)
+                or before in _ANY and nothing_else(i))
+
+    def of_the_next(i: int) -> bool:
+        """Whether only function words, and none that joins, stand between word ``i`` and a name after it:
+        in «A fora e B» the «fora» is still of A."""
+        while i < len(words) and not pause[i] and "/" not in gaps[i] and i not in starts:
+            if words[i] in _JOINS or not may_stand_between(i):
+                return False
+            i += 1
+        return i in starts and not pause[i] and "/" not in gaps[i]
+
+    def phrase(i: int) -> "Optional[bool]":
+        """Whether the phrase that ends at word ``i`` leaves out what follows it. None: it is no phrase."""
+        word, before = free[i], near(i)
+        if word in _OUT:
+            verb = i - 2 if before == "de" and near(i, 2) else i - 1
+            return not negated(verb) if near(i, i - verb) in _LEAVE else None
+        first = -1
+        if (before, word) in _PAIRS:
+            if before in {"apart", "aparte"} and (near(i, 2) in _FAR or i - 1 in ends and not pause[i - 1]):
+                return None
+            first = i - 1
+        elif word in _OF and before in _EXCEPTION:
+            opens = near(i, 2)
+            if opens in _WITH or opens in _WITH_THE and near(i, 3) in _WITH:
+                first = i - 2
+            elif opens == "a" and (before == "excepcion" or said.typed[i - 2] != "a"):
+                first = i - 2
+        elif word == "but":
+            second = near(i, 2)
+            if before in _ALL_OF:
+                before, second = near(i, 3) if second == "the" else second, ""
+            if before in _ALL and second not in _NOT_ALL and (second, near(i, 3)) != ("of", "first"):
+                return True
+            if before in _ANY:
+                first = i
+        elif word == "no" and not pause[i + 1] and free[i + 1] in _AFTER_NO:
+            if (near(i, 2), before) == ("por", "que"):      # «¿por qué no incluir A?» proposes A
+                return None
+            if free[i + 1] != "sea":
+                return True
+            first = i
+        return None if first < 0 or nothing_else(first) else True
+
+    # «Leave A and B out»: what stands between the two words, a list with commas too. In «leave A in and
+    # B out» only the second one is.
+    framed: "dict[int, bool]" = {}
+    for i, word in enumerate(free):
+        inside, kept, j = [], False, i
+        while word in _OUT and j > 0 and (not pause[j] or set(gaps[j]) <= _QUIET | set(",()")):
+            if j in begins:
+                if not kept:
+                    inside.append(j)
+                j = begins[j]
+            elif free[j - 1] in _LEAVE and "," not in gaps[j]:
+                framed.update(dict.fromkeys(inside, not negated(j - 1)))
+                break
+            elif free[j - 1] and may_stand_between(j - 1):
+                kept = kept or free[j - 1] == "in"
+                j -= 1
+            else:
+                break
+
+    def left_out(start: int, end: int) -> "Optional[bool]":
+        """True: left out. False: asked for. None: a list that may have ended."""
+        if end in framed:
+            return framed[end]
+        # What closes over the name: «A fora», «A deve ficar de fora» (A should stay out), «A não».
+        after = [w for w in words[end:end + 4] if w not in {"fica", "fique", "ficar", "deve", "de", "esta"}]
+        if end < len(words) and not pause[end] and after and not (
+                (words[end] == "fora" or words[end] in _NOT and words[min(end + 1, len(words) - 1)] in _COUNTING)
+                and of_the_next(end + 1)) and (
+                after[0] == "fora" or after[0] in _NOT
+                and (end + 1 == len(words) or pause[end + 1] or words[end + 1] in _BETWEEN | {"entra"})):
+            return True
+        # The Spanish one, «A no, B». «A no?» asks for a yes, and «A no…» is a Portuguese «A in the…».
+        if end < len(words) and not pause[end] and words[end] == "no":
+            follows = gaps[end + 1]
+            if "?" not in follows and ".." not in follows and (
+                    end + 1 == len(words) or pause[end + 1] or words[end + 1] in _NO_COUNTS):
+                return True
+        # What comes before it, word by word, up to a pause, another name or a word of no table.
+        joined, asks, introduced = "/" in gaps[start], False, False
+        for j in range(start, 0, -1):
+            if pause[j]:
+                if j in ends or asks or joined or not _introduces(gaps[j]):
+                    return None if ends.get(j) is not False and j in ends and not asks else False
+                introduced = True
+            if j in ends:
+                return ends[j] if joined and not asks and not introduced else False
+            word, typed = words[j - 1], said.typed[j - 1]
+            if word in _COMPARES and words[j] in _PLACES:
+                return False
+            if word == "menos" and j > 1 and not pause[j - 1] and (
+                    words[j - 2] in _HOW_MUCH or words[max(j - 3, 0):j - 1] == ["mas", "o"]):
+                return False
+            left = phrase(j - 1)
+            if left is not None:
+                return left
+            if word == "quitando" and (near(j - 1) in _DOING or words[j] in _PAID_OFF or nothing_else(j - 1)):
+                return False
+            if word == "no" and j > 1:
+                if near(j - 1) in _AND_NO:
+                    return True
+                if pause[j - 1] and j - 1 in ends and not pause[j]:     # «A, no B»: Spanish «not», or «in the»
+                    return None
+            if (word in _DENIABLE and near(j - 1) != word and negated(j - 1) or word in _EXCEPTS and nothing_except(j - 1)
+                    or word == "menos" and near(j - 1, 2) in _WHO
+                    and near(j - 1) not in _BETWEEN | _ALSO_BETWEEN | _TIME
+                    or word in _NOT and (free[j] in _ONLY or near(j - 1) == "why"
+                                         or (near(j - 1, 2), near(j - 1)) == ("por", "que"))):
+                return False
+            if word in LEAVES_OUT or (word == "vez" and j > 1 and words[j - 2] in _INSTEAD):
+                return (not pause[j] or word in _BEFORE_A_COLON
+                        or word in {"menos", "fora", "salvo"} and near(j - 1) in _ALL)
+            asks = asks or typed in _ASKS
+            joined = joined or word in _JOINS
+            if not may_stand_between(j - 1) and typed not in _ASKS:
+                return False
+        return False
+
+    for start, end, name in sorted(found):
+        ends[end] = left_out(start, end)
+        out[name].append(ends[end])
+    return ([n for n in written if True not in out[n] and (not out[n] or False in out[n])],
+            [n for n in written if True in out[n]])
 
 
 def single_written(text: Any, names: "Iterable[Any]") -> "Optional[str]":

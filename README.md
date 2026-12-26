@@ -578,6 +578,8 @@ names.resolve_close("group", "nort sales", rooms)      # Close(…): propose the
   are compared, by their first 64 characters: a pasted message costs what a name does.
 * **`names_written_in` / `written_span` / `single_written`**: which of these names a text wrote, as
   whole words, the longest winning.
+* **`asked_and_left_out`**: what the sentence does with each of them. «North support, without Finance 2»
+  asks for the first and leaves out the second; a name that may be either is in neither list.
 * **`said_spelling`**: the accents and the case a translation dropped, from what the person wrote.
 * **`one_letter_apart` / `same_sound`**: the two rules about ONE folded word. Both are reasons to ask:
   «Rafael» and «Rafaela» are one letter apart, «Hana» and «Anna» sound the same.

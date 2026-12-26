@@ -1,6 +1,6 @@
 # What was named — `cogno_engram.names.search_name`
 
-An application looks things up by name in many places: the person a message is for, a group, a document, a product, a course, an assistant, a tag. This page is the one rule for all of them. The parts it is built from (`resolve`, `close_matches`, `names_written_in`, `said_spelling`) are in the README and can be used alone.
+An application looks things up by name in many places: the person a message is for, a group, a document, a product, a course, an assistant, a tag. This page is the one rule for all of them. The parts it is built from (`resolve`, `close_matches`, `names_written_in`, `asked_and_left_out`, `said_spelling`) are in the README and can be used alone.
 
 ```python
 from functools import partial
@@ -110,6 +110,61 @@ A door that adopts `search_name` MUST:
 - **offer an opaque code beside each option, and resolve the answer against the list of whoever ANSWERS**, cut again for them, and never by searching the label a second time;
 - **say `people=True` when the entries are people**, so that titles and sounds are read and the name that a message cites is never acted on;
 - **pass its own policy to `failures`** in its tests, one call for each door.
+
+## A name the sentence leaves out
+
+A message that writes a name does not always want it. `asked_and_left_out(text, names)` takes the members of `names` that `names_written_in` finds and tells them apart by what the sentence does with them:
+
+```python
+from cogno_engram.names import asked_and_left_out
+
+rooms = ["North support", "Finance 2"]
+asked_and_left_out("North support, without counting Finance 2", rooms)     # (["North support"], ["Finance 2"])
+asked_and_left_out("everything except North support and Finance 2", rooms) # ([], ["North support", "Finance 2"])
+asked_and_left_out("without North support, Finance 2 spent how much?", rooms)  # ([], ["North support"])
+```
+
+- **Left out**: a word of `LEAVES_OUT` («without», «except», «sem», «sin») comes before the name with only function words between; or a phrase does (the table below); or the name is joined to one that is left out («without A & B», «without A / B», «without A and also B»); or a «not», the Spanish «no» or the Portuguese «fora» (out) closes over it («A no, B»); or it stands inside «leave … out».
+- **Asked for**: any other written name.
+- **In neither list**: a name after a pause, when what was left out may or may not go on. The caller MUST ask about it: compare the two lists with `names_written_in` to know that there is one.
+
+A name written twice is left out when one of the two is. A comparison leaves nothing out («gastou menos no Finance 2» is «spent less in Finance 2»), and neither does «how much» («mais ou menos», «pelo menos»: more or less, at least).
+
+The words that leave a name out also stand in sentences that leave nothing out, so most of them count only with what is around them:
+
+| Leaves A out | Asks for A |
+| --- | --- |
+| «everything but A», «every group but A» | «I like A but B is cheaper», «I checked everything, but A is wrong», «nothing but A» |
+| «apart from A», «aside from A», «aparte de A» | «tell A apart from B», «how far apart from A», «apart from that, A» |
+| «other than A», «que no sea A» | «no group other than A», «don't show anything other than A», «nada que no sea A» |
+| «com exceção do A», «con excepción de A», «with the exception of A» | «qual é a exceção do A?», «não quero nada, com exceção do A» |
+| «leave A out», «deixa o A de fora», «deja A fuera», with a list inside too | «don't leave A out», «sem deixar o A de fora», «check A out» |
+| «no quiero A», «no incluyas A» | «no, A», «no A», «¿por qué no incluir A?» |
+| «quitando A» | «¿quién está quitando A?», and the Portuguese «quitando o A» (paying it off) |
+| «except: A», «exceto (o A)», «todos menos: A» | «não: A», «gastou menos: A ou B?», «quem ficou de fora: A» |
+| «sem o time A» (a team) | «without the time A spent» |
+| «exclude A», «sem A», «não inclua A» | «don't exclude A», «não ignore o A», «not without A» |
+| «everything except A», «todos menos o A» | «nothing except A», «ninguém menos o A», «quem gastou menos o A ou o B?» |
+| «not A», «A não» | «not only A», «não só o A», «why not A?», and A in «A not counting B» |
+| «quiero A y no B» leaves B out | «A, no B» puts B in neither list: in Portuguese it is «in the B» |
+
+A colon or a parenthesis lets the word before it through only when it introduces the name and that word can do nothing but leave out. «Don’t» is read with any of the apostrophes that phones and foreign keyboards write. A name with an `@`, and a name with a character that the fold opens into a separator («O´Neil», with an acute accent), are read as `names_written_in` reads them.
+
+**What it does not see.** It reads the words of its tables, in Portuguese, Spanish and English, and no grammar. An answer that must not be about the wrong name says which name it is about. A name left out in one of these ways comes back as ASKED for, and each is out of the tables because of the sentence beside it, where the same words leave nothing out:
+
+- «sin A o B»: the Spanish «o» (or) is the Portuguese article, and «sem A o B gastou quanto?» asks for B;
+- «without A + B»: «sem o A + o B» may add B;
+- «no es A, es B»: «¿no es A el que más gastó?» asks for A;
+- «quita A», «quitando o A»: in Portuguese they pay A off;
+- «take A out», «remove A»: «take A out for lunch», «remove A from the list» are orders about A;
+- «a exceção do A» typed without the accent of «à»: «mostre a exceção do A» asks for it. With «à», or with «com», it is read;
+- «besides A», «além do A», «además de A»: they add as often as they leave out;
+- «the others don't know who spent apart from A»: a «not» before such a phrase, with no word for «all», is taken for «nothing apart from A»;
+- a noun of no table between («sem a loja A»), or a pause that is no colon and no parenthesis («except... A»).
+
+**And the other way round**, a name that is asked for and comes back as LEFT OUT: «não quero sem o A» and «no report without A», where the «not» is not beside the other word; «don't show any group except A» and «no other group except A», where the word for nothing is not beside the «except»; «is it not A?» and «quem está ignorando o A?», questions; «salvo no A» (saved in A); and «I checked everything but A is wrong», which only a comma tells from «everything but A».
+
+A name that `names_written_in` does not find is in neither list. In a text with an `@`, a mark that touches a name hides it («without A, write to ana@example.com»); and so does the «¿» of «¿A?».
 
 ## Who may see a name
 

@@ -461,7 +461,9 @@ class RelationPortraits(_Desk[RelationTexts]):
             data = relations.prompt_data(facts, label, texts.words, low_confidence=rules.low_confidence)
             system, prompt = texts.prompt.render(
                 texts.language, contact=shown, data=json.dumps(data, ensure_ascii=False, indent=1))
-        key = (RELATIONS, rules, language, digest, digest_of(rows.label, label), digest_of(system, prompt))
+        # how many are missing too: another reader may be told these facts and be allowed to read more of them
+        key = (RELATIONS, rules, language, digest, digest_of(rows.label, label), digest_of(system, prompt),
+               dropped, blank.counts["total"])
         return _Work(blank, key, texts, system, prompt, facts=facts, label=label, plain=plain, name=name,
                      dropped=dropped)
 

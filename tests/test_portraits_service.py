@@ -510,6 +510,21 @@ async def test_another_fact_name_language_text_or_rule_is_another_portrait():
     assert not (await ruled.write(language="en", **asked)).cached
 
 
+@pytest.mark.parametrize("said, by", [("lena knows Ivo A.", "model"), ("Ricardo.", "code")], ids=["a model", "code"])
+async def test_how_many_facts_are_missing_is_counted_for_each_reader(said, by):
+    """Two readers are told the same facts, and one of them may read more edges than the other."""
+    def edges(n, total=None):
+        return relations_of(group("KNOWS", *(edge(f"Ivo {letter}") for letter in "ABCDEFG"[:n])), total=total)
+    desk = Desk(rules=p.RelationRules(max_edges=2), may_read=p.only_roles("MANAGER", "AGENT"))
+    desk.model.then = said
+    seen = []
+    for read, role in ((edges(7), "MANAGER"), (edges(2), "AGENT"), (edges(2, 300), "MANAGER"), (edges(2), "AGENT")):
+        out = await desk.write(read, role=role)
+        assert out.written_by == by and ("And 5 more." in out.paragraph) == (by == "code" and out.counts["dropped"] == 5)
+        seen.append((out.cached, out.counts["dropped"], out.counts["total"]))
+    assert seen == [(False, 5, 7), (False, 0, 2), (False, 0, 300), (True, 0, 2)]
+
+
 async def test_another_turn_and_another_count_of_turns_are_another_profile():
     desk = Desk(*[profile_answer()] * 9, kind=p.PROFILE)
     await desk.write(history_of(turn(1), turn(2)))

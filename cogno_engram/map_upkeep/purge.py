@@ -147,6 +147,7 @@ async def _leave(conn: Any, scope: str, leaving: Touched, *, copy: "Optional[Und
 
 
 async def _edges_of(conn: Any, scope: str, audiences: "list[str]") -> "list[int]":
+    """The relations of these audiences. The caller holds :func:`lock_graph` already."""
     return [i for i, in await fetch(
         conn, "SELECT id FROM knowledge_edges WHERE scope = %s AND audience = ANY(%s) ORDER BY id FOR UPDATE",
         (scope, audiences))]
@@ -312,6 +313,7 @@ async def purge_listed(conn: Any, scope: str, audiences: "Sequence[str]", *, pre
     scope, written, kept = required_scope(scope), needs_trail(trail), _copy_or_erasure(copy, erasure)
     values = check_list(audiences, prefix)
     async with conn.transaction():
+        await lock_graph(conn)
         ids = await _edges_of(conn, scope, values)
         before = await _counts(conn, scope, values)
         await _leave(conn, scope, {EDGES: {i: True for i in ids}}, copy=kept, trail=written,

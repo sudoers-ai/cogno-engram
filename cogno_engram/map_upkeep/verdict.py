@@ -25,8 +25,8 @@ import re
 from typing import Any, Optional
 
 from cogno_engram.map_upkeep._common import (EDGE_CHANGED, EDGE_MISSING, UNKNOWN_VERDICT, UNREADABLE, Connect,
-                                             Trail, TrailEntry, UpkeepRefused, fetch, is_whole, needs_trail,
-                                             record_first, required_scope)
+                                             Trail, TrailEntry, UpkeepRefused, fetch, is_whole, lock_graph,
+                                             needs_trail, record_first, required_scope)
 from cogno_engram.map_upkeep.said import SearchName, name_is, words
 from cogno_engram.types import EDGE_ACCEPTED, EDGE_REJECTED, require_edge_status
 from cogno_engram.write_loss import scope_digest
@@ -78,6 +78,7 @@ async def set_verdict(conn: Any, scope: str, edge_id: Any, right: bool, *, trail
     status = require_edge_status(EDGE_ACCEPTED if right is True else EDGE_REJECTED)
     number = _edge_number(edge_id)
     async with conn.transaction():
+        await lock_graph(conn, one_row=True)      # before the row: a clean-up takes them in this order too
         found = await fetch(conn, _EDGE, (scope, number))
         if not found:
             raise UpkeepRefused(EDGE_MISSING)

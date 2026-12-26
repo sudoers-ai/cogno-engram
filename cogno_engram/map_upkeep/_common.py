@@ -169,11 +169,22 @@ async def fetch(conn: Any, sql: str, params: "tuple[Any, ...]" = ()) -> "list[An
     return list(await (await conn.execute(sql, params)).fetchall())
 
 
-async def lock_graph(conn: Any) -> None:
-    """Nobody writes the graph meanwhile; readers go on. Gives up as ``busy`` instead of queueing."""
+#: The two locks every change of a stored graph begins with. Both name the tables in ONE order.
+_ALONE = "LOCK TABLE knowledge_nodes, knowledge_edges IN SHARE ROW EXCLUSIVE MODE"
+_ONE_ROW = "LOCK TABLE knowledge_nodes, knowledge_edges IN ROW EXCLUSIVE MODE"
+
+
+async def lock_graph(conn: Any, *, one_row: bool = False) -> None:
+    """Nobody writes the graph meanwhile; readers go on. Gives up as ``busy`` instead of queueing.
+
+    It is the FIRST statement of every transaction here, before any row is read to be changed. A step that
+    held a row and then waited for the table would wait for the one that holds the table and waits for that
+    row. ``one_row`` is for a change of one relation: it waits for the steps that need the graph alone, and
+    they for it, but not for another of its kind. The ``lock_timeout`` it sets lasts as long as the
+    caller's transaction."""
     await conn.execute("SET LOCAL lock_timeout = '5s'")
     try:
-        await conn.execute("LOCK TABLE knowledge_nodes, knowledge_edges IN SHARE ROW EXCLUSIVE MODE")
+        await conn.execute(_ONE_ROW if one_row else _ALONE)
     except Exception as exc:
         if is_busy(exc):
             raise UpkeepRefused(BUSY) from None

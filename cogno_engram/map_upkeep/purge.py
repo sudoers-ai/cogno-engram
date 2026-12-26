@@ -214,8 +214,9 @@ async def erase_contact(conn: Any, scope: str, contacts: "Sequence[str]", *, nam
                         id_pattern: "Optional[str]" = None,
                         search_name: "Optional[SearchName]" = None) -> Erasure:
     """Take ONE person out of the graph of one company and out of its undo copy, in ONE transaction. Read
-    the answer: only a :class:`Erasure` that is ``complete`` is a person erased. A refusal is an exception
-    (:class:`~cogno_engram.map_upkeep.UpkeepRefused`), and it too means that nothing left.
+    the answer: only a :class:`Erasure` that is ``complete`` is a person erased. ``busy`` is RETURNED here and
+    not raised, unlike in every other step: look at the ``state`` and ask again. Any other refusal is an
+    exception (:class:`~cogno_engram.map_upkeep.UpkeepRefused`), and it too means that nothing left.
 
     ``contacts`` are the spellings of their one id. What leaves:
 

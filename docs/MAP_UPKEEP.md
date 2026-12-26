@@ -30,6 +30,8 @@ A company is always named. A blank scope is refused, and every statement carries
 
 An `UpkeepRefused` means that nothing changed. Its `reason` is a word of `REFUSALS`, and its text never quotes a name, an id or a message. An application that shows a sentence for each reason needs one for **every** word, and one for a word it does not know. Every step that changes the graph, a verdict included, may answer `busy`, `trail_missing`, `trail_failed` or `unreadable`.
 
+**One step returns `busy` instead of raising it: `erase_contact`.** A `try` around it sees nothing and nothing left the graph, so its caller reads the `state` of the answer and asks again: see [Erasing a person](#erasing-a-person).
+
 | `reason` | What happened | What to do |
 | --- | --- | --- |
 | `busy` | somebody was writing the graph, or another run of this company is going | ask again |
@@ -145,6 +147,8 @@ Every function that compares a name takes `search_name`, a callable of the shape
 
 ## Erasing a person
 
+`erase_contact` answers an `Erasure`, and **its `busy` is returned, not raised**: somebody was writing the graph, and the whole person is still there. A caller that only catches exceptions would take that for done. The two lines after the call are the ones every caller has to write: look at the `state`, and ask again while it is `busy`. Each time already waits for the lock, so there is nothing to sleep for.
+
 ```python
 import re
 from cogno_engram.map_upkeep import erase_contact
@@ -157,11 +161,14 @@ def id_inside(contact):
     who = contact.strip()
     return rf"(?<![0-9A-Za-z_]){re.escape(who)}(?![0-9A-Za-z_-])" if len(who) >= 6 else None
 
-async def forget(conn, scope, contact, name, trail, copy):
+async def forget(conn, scope, contact, name, trail, copy, tries=3):
     open_requests.add((scope, contact))
-    erased = await erase_contact(conn, scope, [contact], name=name, copy=copy, trail=trail, actor="kim",
-                                 search_name=search_name, id_pattern=id_inside(contact))
-    if erased:                                   # not «it answered»: busy answers too
+    for _ in range(tries):
+        erased = await erase_contact(conn, scope, [contact], name=name, copy=copy, trail=trail, actor="kim",
+                                     search_name=search_name, id_pattern=id_inside(contact))
+        if erased.state != "busy":               # returned, not raised: nothing left yet, so ask again
+            break
+    if erased:                                   # not «it answered»: the last try may be busy too
         open_requests.discard((scope, contact))
     return erased
 ```

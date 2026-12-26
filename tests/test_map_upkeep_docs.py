@@ -66,7 +66,7 @@ async def test_the_erasure_of_the_page_is_all_or_nothing_when_the_graph_is_being
     await copy.keep(graph, "acme", "1", "knowledge_nodes", {ada: True, chess: True})
     await copy.keep(graph, "acme", "1", "knowledge_edges", {edge: True})
     before = graph.everything()
-    graph.before.append(("LOCK TABLE", LockNotAvailable()))
+    graph.before += [("LOCK TABLE", LockNotAvailable())] * 3            # as many times as the page asks
     try:
         out = (await run(BLOCKS[4], {}))["forget"](graph, "acme", "ada", "Ada Quill", LinesTrail(), copy)
         answer = await out
@@ -74,6 +74,23 @@ async def test_the_erasure_of_the_page_is_all_or_nothing_when_the_graph_is_being
         answer = raised
     assert graph.everything() == before
     assert getattr(answer, "state", None) == "busy" and not answer
+
+
+async def test_the_erasure_of_the_page_asks_again_while_the_graph_is_being_written():
+    """``busy`` is an answer and no exception: a caller that did not look at it would go on, with the person there."""
+    for times in (1, 2):
+        graph, copy = Graph(), UndoRows("graph_copy")
+        ada = graph.node("Ada Quill", "PERSON", identity_id="ada")
+        graph.edge(ada, "LIKES", graph.node("Chess"), audience="identity:ada")
+        graph.before += [("LOCK TABLE", LockNotAvailable())] * times
+        names = await run(BLOCKS[4], {})
+        out = await names["forget"](graph, "acme", "ada", "Ada Quill", LinesTrail(), copy)
+        assert out == Erasure("complete", relations=1, nodes=1) and graph.before == []
+        assert ada not in graph.nodes and names["open_requests"] == set()
+    # Said twice: among the refusals, which are raised, and where the function is introduced.
+    refusals, erasing = PAGE.partition("## When it is refused")[2], PAGE.partition("## Erasing a person")[2]
+    assert "returns `busy` instead of raising it: `erase_contact`" in refusals.partition("| `reason` |")[0]
+    assert "its `busy` is returned, not raised" in erasing.partition("```python")[0]
 
 
 async def test_the_erasure_of_the_page_finds_what_is_written_otherwise_and_what_quotes_the_id():
@@ -87,7 +104,7 @@ async def test_the_erasure_of_the_page_finds_what_is_written_otherwise_and_what_
     await copy.prepare(graph)
     await copy.keep(graph, "acme", "1", "knowledge_nodes", dict.fromkeys(graph.nodes, True))
     names = await run(BLOCKS[4], {})
-    graph.before.append(("LOCK TABLE", LockNotAvailable()))
+    graph.before += [("LOCK TABLE", LockNotAvailable())] * 3
     assert (await names["forget"](graph, "acme", who, "Zoé Quill", LinesTrail(), copy)).state == "busy"
     waiting = set(names.get("open_requests", ()))
     assert own in graph.nodes

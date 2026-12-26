@@ -2,7 +2,7 @@
 
 An extraction adds to the graph every day, and nothing it adds ever leaves by itself. This package is
 what takes out: the clean-up (:mod:`.cleanup`: simulate, apply, undo), the limit of what each persona
-keeps (:mod:`.limit`). :mod:`.said` is the proof all of them share, :mod:`.preview` a count
+keeps (:mod:`.limit`) and the graph's part of erasing a person (:mod:`.purge`). :mod:`.said` is the proof all of them share, :mod:`.preview` a count
 that changes nothing and :mod:`.undo_rows` the copy.
 
 It deletes, so one order holds everywhere: the rows that will leave are COPIED, the copy is read back
@@ -35,6 +35,12 @@ from cogno_engram.map_upkeep.cleanup import (
 )
 from cogno_engram.map_upkeep.limit import LimitRules, Marks, NightlyLimit, trim
 from cogno_engram.map_upkeep.preview import Preview
+from cogno_engram.map_upkeep.purge import (
+    PurgeOutcome,
+    purge_contact_edges,
+    purge_contact_nodes,
+    purge_listed,
+)
 from cogno_engram.map_upkeep.said import (
     HeardTurns,
     ProofRules,
@@ -48,7 +54,7 @@ __all__ = [
     "CLEANUP", "LIMIT", "PURGE", "REFUSALS",
     "CleanupParts", "CleanupRules", "Connect", "ContactScopes", "Directory", "GraphCleanup",
     "HeardTurns", "LimitRules", "Marks", "NightlyLimit", "Preview", "ProofRules",
-    "SearchName", "Trail", "TrailEntry", "UndoCopy", "UndoRows", "UpkeepRefused",
-    "expiry_rider", "read_code",
+    "PurgeOutcome", "SearchName", "Trail", "TrailEntry", "UndoCopy", "UndoRows", "UpkeepRefused",
+    "expiry_rider", "purge_contact_edges", "purge_contact_nodes", "purge_listed", "read_code",
     "said_filter", "said_together", "trim",
 ]

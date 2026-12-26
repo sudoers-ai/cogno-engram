@@ -102,8 +102,9 @@ class PortraitShelf:
             raise ValueError("a portrait is kept under the company and the person it is of")
         self.sweep()
         lasts = self._ttl if for_s is None else min(for_s, self._ttl)
-        self._kept[(*whose, key)] = (self._clock(), lasts, copy.deepcopy(portrait))
-        self._kept.move_to_end((*whose, key))
+        slot = (*whose, key)
+        self._kept[slot] = (self._clock(), lasts, copy.deepcopy(portrait))
+        self._kept.move_to_end(slot)
         while len(self._kept) > self._most:
             self._kept.popitem(last=False)
 

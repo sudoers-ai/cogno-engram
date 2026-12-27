@@ -29,6 +29,7 @@ from __future__ import annotations
 import inspect
 import json
 import logging
+import re
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union
@@ -120,6 +121,22 @@ DEFAULT_KNOWN_PREAMBLE = (
 #: A ``known`` item is capped here before it renders as a ``- `` bullet, so one item cannot crowd
 #: out the turns the pass is actually about.
 _KNOWN_ITEM_MAX = 300
+
+#: What ``consolidate_session(short_replies=True)`` hands the model of a long assistant reply: its
+#: first ``REPLY_HEAD`` characters and its last ``REPLY_TAIL``, each with the rest of the sentence it
+#: stops in, up to ``REPLY_SENTENCE`` characters more. The replies of the last ``WHOLE_REPLIES`` turns
+#: are never cut.
+REPLY_HEAD = 200
+REPLY_TAIL = 100
+REPLY_SENTENCE = 120
+WHOLE_REPLIES = 2
+
+#: Stands where the middle of a cut reply was. The model is told of the cut by this and nothing else.
+_REPLY_CUT = " […] "
+
+#: Where a sentence or a line ends, in any language: a mark that ends one, with white space after it
+#: (so not the ones inside "1.250,00", "14.30" or a link), a full-width mark, or a line break.
+_SENTENCE_END = re.compile(r"[.!?…؟۔।][\"'”’»)\]*_]{0,3}(?=\s)|[。！？]|\n")
 
 
 def _known_line(item: str) -> str:
@@ -291,6 +308,57 @@ def _transcript(turns: list[TurnRecord]) -> str:
         goal = f" [goal: {t.goal}]" if t.goal else ""
         lines.append(f"Turn {t.turn_n}: {t.user_input}\n  sentiment={t.sentiment or 'NEUTRAL'} "
                      f"domains={t.domains}{goal}\n  assistant: {t.response}")
+    return "\n".join(lines)
+
+
+def _between_words(text: str, at: int, step: int) -> int:
+    """``at``, or the nearest place between two words up to 40 characters before it (``step`` -1) or
+    after it (+1). White space with a digit on each side ("1 250,00", a phone number) is inside one."""
+    for i in range(at, at + 41 * step, step):
+        if text[i - 1].isspace() or text[i].isspace():
+            space = i - 1 if text[i - 1].isspace() else i
+            if not (text[space - 1].isdigit() and text[space + 1:space + 2].isdigit()):
+                return i
+    return at
+
+
+def _short_reply(reply: str) -> str:
+    """The two ends of a long reply, with nothing of a sentence left out of the one it is in.
+
+    A cut inside a sentence says something else: "it cannot be moved" ends in "be moved", and the
+    end of "R$ 1.250,00" is "250,00". So each end goes on to where its sentence ends or begins. Where
+    that is further than :data:`REPLY_SENTENCE` it stops between two words, and in a text with no
+    white space, at the character.
+    """
+    if len(reply) <= REPLY_HEAD + len(_REPLY_CUT) + REPLY_TAIL:
+        return reply
+    ends = [found.end() for found in _SENTENCE_END.finditer(reply)]
+    tail_at = len(reply) - REPLY_TAIL
+    head = next((e for e in ends if REPLY_HEAD <= e <= REPLY_HEAD + REPLY_SENTENCE), None)
+    tail = next((e for e in reversed(ends) if tail_at - REPLY_SENTENCE <= e <= tail_at), None)
+    head = _between_words(reply, REPLY_HEAD, -1) if head is None else head
+    tail = _between_words(reply, tail_at, 1) if tail is None else tail
+    if tail - head <= len(_REPLY_CUT):
+        return reply
+    return reply[:head].rstrip(" ") + _REPLY_CUT + reply[tail:].lstrip(" ")
+
+
+def _short_transcript(turns: list[TurnRecord]) -> str:
+    """The turns as ``consolidate_session(short_replies=True)`` reads them.
+
+    Beside :func:`_transcript`, a long reply is cut to its two ends (:func:`_short_reply`) and the
+    line of the sentiment and the domains is not there. What the person wrote is whole, in every
+    turn. The cut looks for the end of a sentence and never for a word, so it is the same in any
+    language.
+    """
+    lines = []
+    cut_before = len(turns) - WHOLE_REPLIES
+    for i, t in enumerate(turns):
+        goal = f" [goal: {t.goal}]" if t.goal else ""
+        reply = t.response or ""
+        if i < cut_before:
+            reply = _short_reply(reply)
+        lines.append(f"Turn {t.turn_n}: {t.user_input}{goal}\n  assistant: {reply}")
     return "\n".join(lines)
 
 
@@ -615,6 +683,7 @@ async def consolidate_session(
     since: Optional[datetime] = None,
     prior_summary: str = "",
     known: Sequence[str] = (),
+    short_replies: bool = False,
 ) -> SessionSummary:
     """Tier 3 — holistic consolidation at session close/idle.
 
@@ -640,6 +709,19 @@ async def consolidate_session(
 
     ``prior_summary`` and ``known`` add the only new bytes a model reads here; with both empty
     the prompt is byte-for-byte the historical one.
+
+    **Shorter replies (``short_replies``).** The assistant's replies are usually most of the text
+    this pass reads. With ``short_replies=True`` a long one reaches the model as its first
+    ``REPLY_HEAD`` characters and its last ``REPLY_TAIL``, each with the rest of its sentence, and
+    ``[…]`` between them; the line of each turn's sentiment and domains is left out. **Never cut:**
+    what the person wrote, the goal of a turn, the replies of the last ``WHOLE_REPLIES`` turns read,
+    and a reply that the cut would not make shorter. The saved turns do not change, only what the
+    model reads does.
+
+    What only the middle of an older reply said, and the person did not repeat, is lost to this pass,
+    so a host measures before turning it on. It goes with ``since``, ``prior_summary`` and ``known``
+    or without them, and changes none of the three. Only the value ``True`` turns it on: with anything
+    else the prompt is byte-for-byte the one without the option.
     """
     all_turns = await store.load_turns(session.id, scope=session.scope)   # isolate to this session's scope
     # ``since`` narrows ONLY what the LLM reads and extracts: an undateable turn is KEPT (never
@@ -671,8 +753,10 @@ async def consolidate_session(
             # `known` and no prior summary — a first pass included — the turns are the whole
             # conversation so far, so the historical "complete conversation" line stands.
             body = DEFAULT_INCREMENTAL_PROMPT
+        # `is True`: a "false" out of a configuration file is a truthy string.
+        render = _short_transcript if short_replies is True else _transcript
         text = await _generate(backend, system, preamble + body.format(
-            turn_count=len(active), transcript=_transcript(active)))
+            turn_count=len(active), transcript=render(active)))
         mems = _parse_memories(text, session.scope, confidence, _sole_voice(active))
         narrative = _parse_narrative(text)
         await _embed_and_save(store, mems, embedder)

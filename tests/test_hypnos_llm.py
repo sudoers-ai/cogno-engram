@@ -2,7 +2,10 @@
 
 import hashlib
 import json
+import logging
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from cogno_engram import hypnos
 from cogno_engram.adapters.in_memory import InMemoryGraph, InMemoryStore
@@ -448,3 +451,221 @@ async def test_first_pass_with_only_known_keeps_todays_complete_line():
     # …but with no prior summary the body is the historical line, verbatim, not the "new turns" one
     assert "Analyse this complete conversation (2 turns):\n\n" in prompt
     assert "Analyse these 2 new turns" not in prompt
+
+
+# ── Tier 3 — shorter replies (short_replies) ──────────────────────────────────
+#
+# The assistant's replies are most of the text a whole-session pass reads. `short_replies=True` hands
+# the model the two ends of the older long ones, and never less of what the person wrote. Off, which is
+# anything but `True`, the prompt is the one that was always sent.
+
+#: Digest of the final prompt over `_talk()`, whose turns carry what the two-burst fixture lacks: long
+#: replies, a sentiment, domains and a goal. Taken on the base tree (c3b6214), before the option
+#: existed, and to be regenerated only when the prompt changes on purpose.
+_TALK_PROMPT_DIGEST = "6f4b148b21a352056aef99cc9fdbb5bb7b6c9f1e2381e027044b090278bc786c"
+
+#: The same, for both prompts of the periodic pass over the same turns: the insights and the relations.
+_TALK_PERIODIC_DIGEST = "d1f3f493f3b0f024f433418f8f8476aaea572537c1b67c67b9e44ed92bf7e733"
+
+#: 5,000 characters, each stretch of them different from the others, so no cut of it could go unseen.
+_LONG_MESSAGE = "".join(f"{i:04d} " for i in range(1000))
+
+
+def _reply(head, middle, tail):
+    """A long reply: ``head`` fills its first 200 characters and ``tail`` its last 100."""
+    return head.ljust(200, ".") + middle + tail.rjust(100, ".")
+
+
+def _talk(sid="s1", scope="acme/p"):
+    """Nine turns. The model reads eight: the seventh was disliked."""
+    portuguese = _reply("Claro! Já separei o que você pediu e não falta nada.",
+                        "\n\nNo meio há um pormenor só daqui.\n" * 12, "Então até amanhã. É só chamar!")
+    spanish = _reply("¡Por supuesto! Ya está todo anotado, señora.",
+                     " En medio hay un detalle solo de aquí." * 12, "¿Le parece bien así? ¡Hasta mañana!")
+    return [
+        TurnRecord(sid, scope, 1, _LONG_MESSAGE, response=_reply("HEAD-1", "middle-1 " * 90, "TAIL-1"),
+                   goal="plan the trip", goal_status="NEW", sentiment="HAPPY",
+                   domains=["TRAVEL", "FINANCE"]),
+        TurnRecord(sid, scope, 2, "E o hotel,\nficou como?", response=portuguese, goal="plan the trip"),
+        TurnRecord(sid, scope, 3, "¿Y el coche?", response=spanish, domains=["TRAVEL"]),
+        TurnRecord(sid, scope, 4, "The longest one left whole.", response="x" * 305),
+        TurnRecord(sid, scope, 5, "The shortest one cut.", response="y" * 306),
+        TurnRecord(sid, scope, 6, "Nobody answered this one.", response=""),
+        TurnRecord(sid, scope, 7, "DISLIKED QUESTION", response="DISLIKED ANSWER", feedback=-1),
+        TurnRecord(sid, scope, 8, "Almost there.", response=_reply("HEAD-8", "middle-8 " * 60, "TAIL-8"),
+                   sentiment="FRUSTRATED"),
+        TurnRecord(sid, scope, 9, "Thank you.", response=_reply("HEAD-9", "middle-9 " * 60, "TAIL-9"),
+                   goal="pay the deposit"),
+    ]
+
+
+async def _talk_session():
+    store = InMemoryStore()
+    session = await store.create_session("acme/p")
+    for turn in _talk(session.id):
+        await store.save_turn(turn)
+    return store, session
+
+
+async def _prompt_of(store, session, **options):
+    """The prompt one Tier-3 pass sends."""
+    backend = ScriptedBackend([_mem_json()])
+    await hypnos.consolidate_session(store, backend, session=session, close=False, **options)
+    [(system, prompt)] = backend.calls
+    assert system == hypnos.DEFAULT_FINAL_SYSTEM
+    return prompt
+
+
+def _sha(*texts):
+    return hashlib.sha256("\0".join(texts).encode()).hexdigest()
+
+
+@pytest.mark.parametrize("off", [False, None, 0, 1, "yes", "true", [True]])
+async def test_anything_but_true_sends_every_byte_that_was_always_sent(off):
+    store, session, _ = await _two_burst_session()
+    talk, talked = await _talk_session()
+    assert _sha(await _prompt_of(store, session, short_replies=off)) == _SINCE_NONE_PROMPT_DIGEST
+    assert _sha(await _prompt_of(talk, talked, short_replies=off)) == _TALK_PROMPT_DIGEST
+    # CONTROL: the value `True`, and only it, moves the bytes of both.
+    assert _sha(await _prompt_of(store, session, short_replies=True)) != _SINCE_NONE_PROMPT_DIGEST
+    assert _sha(await _prompt_of(talk, talked, short_replies=True)) != _TALK_PROMPT_DIGEST
+
+
+async def test_the_prompt_of_a_real_talk_is_the_one_of_the_base_tree():
+    # The option not even named: what every host that is already running sends.
+    assert _sha(await _prompt_of(*await _talk_session())) == _TALK_PROMPT_DIGEST
+
+
+async def test_nothing_the_person_wrote_is_cut():
+    prompt = await _prompt_of(*await _talk_session(), short_replies=True)
+    assert len(_LONG_MESSAGE) == 5000
+    at = -1
+    for turn in _talk():
+        said = f"Turn {turn.turn_n}: {turn.user_input}"
+        if turn.feedback == -1:
+            assert turn.user_input not in prompt        # as without the option
+            continue
+        assert prompt.count(said) == 1
+        assert prompt.index(said) > at                  # and in the order they were said
+        at = prompt.index(said)
+
+
+async def test_an_older_long_reply_keeps_its_two_ends_and_the_last_two_are_whole():
+    store, session = await _talk_session()
+    short = await _prompt_of(store, session, short_replies=True)
+    whole = await _prompt_of(store, session)
+    replies = {t.turn_n: t.response for t in _talk()}
+    for n in (1, 2, 3):                                 # an English, a Portuguese and a Spanish one
+        assert f"\n  assistant: {replies[n][:200]} […] {replies[n][-100:]}\n" in short
+    for middle in ("middle-1", "só daqui", "solo de aquí"):
+        assert middle not in short
+        assert middle in whole                          # CONTROL: it is there without the option
+    for n in (8, 9):
+        assert f"\n  assistant: {replies[n]}" in short
+    assert short.endswith(replies[9])
+
+
+async def test_a_reply_is_cut_only_when_the_cut_is_shorter():
+    # 200 + 100 + the five characters of the mark: 305 would come out as long as it went in.
+    short = await _prompt_of(*await _talk_session(), short_replies=True)
+    assert f"  assistant: {'x' * 305}\n" in short
+    assert f"  assistant: {'y' * 200} […] {'y' * 100}\n" in short
+    assert "y" * 201 not in short
+
+
+async def test_the_goal_is_read_and_the_other_signals_are_not():
+    store, session = await _talk_session()
+    short = await _prompt_of(store, session, short_replies=True)
+    whole = await _prompt_of(store, session)
+    assert f"{_LONG_MESSAGE} [goal: plan the trip]\n" in short
+    assert "Turn 9: Thank you. [goal: pay the deposit]\n" in short
+    assert "Turn 3: ¿Y el coche?\n" in short            # no goal, nothing in its place
+    assert short.count("[goal: ") == whole.count("[goal: ") == 3
+    for signal in ("sentiment=", "domains=", "HAPPY", "FINANCE"):
+        assert signal not in short
+        assert signal in whole                          # CONTROL
+
+
+async def test_the_blocks_before_the_turns_do_not_move():
+    now = datetime.now(timezone.utc)
+    store = InMemoryStore()
+    session = await store.create_session("acme/p")
+    for turn in _talk(session.id):
+        turn.created_at = now - timedelta(days=2 if turn.turn_n <= 2 else 0)
+        await store.save_turn(turn)
+    read = {"since": now - timedelta(hours=1), "prior_summary": "They planned a trip; the hotel is open.",
+            "known": ["Lives by the sea", "Prefers trains"]}
+    whole = await _prompt_of(store, session, **read)
+    short = await _prompt_of(store, session, short_replies=True, **read)
+    line = "Analyse these 6 new turns:\n\n"
+    before_whole, turns_whole = whole.split(line)
+    before_short, turns_short = short.split(line)
+    assert before_short == before_whole
+    assert "the hotel is open" in before_short and "- Prefers trains" in before_short
+    # `since` cuts the same turns, and what the option changes is all in the ones that are left.
+    assert "Turn 2: " not in turns_whole and "Turn 2: " not in turns_short
+    assert "solo de aquí" in turns_whole and "solo de aquí" not in turns_short
+
+
+def test_the_short_form_is_exactly_this():
+    turns = [
+        TurnRecord("s1", "acme/p", 4, "first line\nsecond line", goal="rent a boat", sentiment="HAPPY",
+                   domains=["TRAVEL"], response="H" * 199 + "\n" + "m\n" * 40 + "\n" + "T" * 99),
+        TurnRecord("s1", "acme/p", 5, "no answer", response=""),
+        TurnRecord("s1", "acme/p", 6, "never answered", response=None),
+        TurnRecord("s1", "acme/p", 7, "short answer", response="Sure.\nAnything else?"),
+        TurnRecord("s1", "acme/p", 9, "the last", response="z" * 900),
+    ]
+    assert hypnos._short_transcript(turns) == (
+        "Turn 4: first line\nsecond line [goal: rent a boat]\n"
+        "  assistant: " + "H" * 199 + "\n […] \n" + "T" * 99 + "\n"
+        "Turn 5: no answer\n"
+        "  assistant: \n"
+        "Turn 6: never answered\n"
+        "  assistant: \n"
+        "Turn 7: short answer\n"
+        "  assistant: Sure.\nAnything else?\n"
+        "Turn 9: the last\n"
+        "  assistant: " + "z" * 900)
+
+
+def test_with_one_or_two_turns_every_reply_is_whole():
+    turns = [TurnRecord("s1", "acme/p", n, f"question {n}", response=str(n) * 1000) for n in (1, 2, 3)]
+    assert hypnos._short_transcript([]) == ""
+    assert hypnos._short_transcript(turns[:1]) == f"Turn 1: question 1\n  assistant: {'1' * 1000}"
+    two = hypnos._short_transcript(turns[:2])
+    assert "1" * 1000 in two and "2" * 1000 in two
+    # CONTROL: a third turn, and the first is no longer one of the last two.
+    three = hypnos._short_transcript(turns)
+    assert "1" * 201 not in three and "2" * 1000 in three and "3" * 1000 in three
+
+
+async def test_the_periodic_pass_reads_whole_replies():
+    # Tier 2 reads relations from the assistant's words, so nothing of a reply is left out there.
+    store, session = await _talk_session()
+    backend = ScriptedBackend([_mem_json(), json.dumps({"nodes": [], "edges": []})])
+    await hypnos.periodic_consolidate(store, backend, scope="acme/p", session_id=session.id,
+                                      kg=InMemoryGraph())
+    prompts = [prompt for _, prompt in backend.calls]
+    assert len(prompts) == 2
+    assert all("middle-1" in prompt and "sentiment=" in prompt for prompt in prompts)
+    assert _sha(*prompts) == _TALK_PERIODIC_DIGEST
+
+
+async def test_the_option_changes_what_is_read_and_not_what_is_kept(caplog):
+    lines, summaries = [], []
+    for option in (False, True):
+        store, session = await _talk_session()
+        backend = ScriptedBackend([_mem_json(summary="A trip was planned.", fact=["lives by the sea"])])
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="cogno_engram.hypnos"):
+            result = await hypnos.consolidate_session(store, backend, session=session,
+                                                      short_replies=option)
+        saved = await store.load_turns(session.id, scope="acme/p")
+        assert [t.response for t in saved] == [t.response for t in _talk()]
+        assert [(t.sentiment, t.domains) for t in saved] == [(t.sentiment, t.domains) for t in _talk()]
+        lines.append([r.getMessage() for r in caplog.records])
+        summaries.append((result.summary, [m.content for m in result.memories]))
+    assert summaries[0] == summaries[1] == ("A trip was planned.", ["lives by the sea"])
+    assert lines[0] == lines[1] == [
+        "stage=hypnos tier=3 event=session_done turns=9 memories=1 disliked=1"]

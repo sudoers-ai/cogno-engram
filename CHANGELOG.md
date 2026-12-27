@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — the consolidation of a session can read shorter replies
+
+One option more in `hypnos.consolidate_session`. Nothing that was there changes: with the option absent every prompt is
+byte-for-byte the previous one.
+
+### Added
+
+- **`short_replies`** in `consolidate_session`: with `True`, and with no other value, a long reply of the assistant
+  reaches the model as its first 200 and its last 100 characters, with ` […] ` between them, and the line of each turn's
+  sentiment and domains is left out. What the person wrote, the goal of a turn and the replies of the last two turns are
+  never cut, and the saved turns are not touched. It goes with `since`, `prior_summary` and `known`.
+  `periodic_consolidate` still reads every reply whole.
+- **`REPLY_HEAD`, `REPLY_TAIL` and `WHOLE_REPLIES`** in `cogno_engram.hypnos`: the three sizes of the cut.
+
 ## Unreleased — a name that a sentence leaves out is told from the one it asks for
 
 One function and one table more in `cogno_engram.names`. Nothing that was there answers differently.

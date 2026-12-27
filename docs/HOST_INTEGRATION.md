@@ -145,6 +145,22 @@ await hypnos.consolidate_session(
 undateable turn is always kept. `prior_summary` and `known` add the only new bytes a model reads;
 with both empty the prompt is byte-for-byte the historical one.
 
+The assistant's replies are usually most of what the pass reads. One option shortens them:
+
+```python
+await hypnos.consolidate_session(store, backend, session=session, kg=kg, embedder=embedder,
+                                 short_replies=True)   # only the value True turns it on
+```
+
+A reply longer than 305 characters reaches the model as its first 200 and its last 100, with ` […] `
+between them, and each turn's line of sentiment and domains is left out. Never cut: what the person
+wrote, the goal of a turn and the replies of the last two turns. The saved turns do not change, only
+what the model reads does. It goes with `since`, `prior_summary` and `known`, and
+`periodic_consolidate` still reads every reply whole, for the insights and for the relations.
+
+What only the middle of an older reply said, and the person did not repeat, is lost to the pass, so
+measure with your own model before turning it on.
+
 ## A closed vocabulary of relations
 
 A model names relations freely. The list a graph accepts is the host's; the mechanism is here:

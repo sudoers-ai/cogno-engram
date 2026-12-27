@@ -48,7 +48,11 @@ a fact FABRICATED or CONTRADICTED in ALL three runs (not sampling noise) rejects
 
     runs = [await measure(backend_factory=model, second_factory=cheaper) for _ in range(3)]
     for arm in ("short", "short+"):
-        print(arm, combine_runs([verdict(run["rows"], arm) for run in runs]))
+        print(arm, non_inferior(runs, arm))                                   # the two re-read the thread
+        print(arm, combine_runs([verdict(run["rows"], arm) for run in runs]))  # what each run looked like
+
+**For an arm that re-reads the thread the decision is ``non_inferior``.** It asks if the arm keeps LESS
+than ``whole``, on average over the rounds and conversation by conversation, and by how much at most.
 
 **A rejection means something only where ``whole`` passes against itself.** The checks were written for
 the incremental arm, which reads each turn once. Two arms that both re-read the thread keep different
@@ -82,17 +86,17 @@ Ten conversations, n=3 runs, three arms. A conversation is nine turns in five bu
 each, so an arm makes five calls per conversation. ``python tests/_measure_incremental.py`` prints what
 the model would be handed, which the stubs are enough to know:
 
-  * ``whole`` is handed ~39,000 characters per conversation and ``short`` ~22,800, plus the fixed system
-    prompt on EVERY call: at 4.4 characters a token, ~96k and ~59k tokens for the ten;
+  * ``whole`` is handed ~39,000 characters per conversation and ``short`` ~25,800, plus the fixed system
+    prompt on EVERY call: at 4.4 characters a token, ~96k and ~66k tokens for the ten;
   * an answer with every list filled is ~230 tokens;
   * the longest prompt is under 3,000 tokens, so a small local model with a context of 8,192 can make
     the same run for nothing.
 
 ``whole`` and ``short`` at gpt-4o-mini's US$ 0.15 in and 0.60 out per million tokens, ``short+`` at a
 smaller model's 0.05 and 0.40:
-  input  ≈ 466k tokens → US$ 0.070, and 178k → US$ 0.009
+  input  ≈ 486k tokens → US$ 0.073, and 198k → US$ 0.010
   output ≈  69k tokens → US$ 0.041, and  35k → US$ 0.014
-  TOTAL ≈ US$ 0.13  (n=1 ≈ US$ 0.045)
+  TOTAL ≈ US$ 0.14  (n=1 ≈ US$ 0.046; ``whole`` and ``short`` alone, US$ 0.11, and US$ 0.19 with n=5)
 A model that reasons before it answers bills that as output too: 1,000 tokens an answer in ``short+``
 would add US$ 0.05. ``estimate_cost_usd`` reproduces this; it is NOT billed here.
 """
@@ -103,6 +107,7 @@ import asyncio
 import itertools
 import json
 import re
+import statistics
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable
@@ -564,12 +569,13 @@ class _Meter:
 
     def __init__(self, inner: object) -> None:
         self.inner = inner
-        self.calls = self.prompt_chars = self.tokens_in = self.tokens_out = 0
+        self.calls = self.unread = self.prompt_chars = self.tokens_in = self.tokens_out = 0
 
     async def generate(self, system: str, prompt: str):
         self.calls += 1
         self.prompt_chars += len(prompt)           # token proxy — what this arm would bill
         answer = await self.inner.generate(system, prompt)
+        self.unread += not hypnos._parse_narrative(answer[0] if isinstance(answer, tuple) else answer)
         if isinstance(answer, tuple):
             self.tokens_in += answer[1] or 0
             self.tokens_out += answer[2] or 0
@@ -605,7 +611,7 @@ async def run_arm(conv: Conversation, *, incremental: bool, short_replies: bool 
             "memories": [m.content for m in mems],
             "fact_contents": [m.content for m in mems if m.category == "fact"],
             "summary_lens": summary_lens,
-            "calls": backend.calls, "prompt_chars": backend.prompt_chars,
+            "calls": backend.calls, "unread": backend.unread, "prompt_chars": backend.prompt_chars,
             "tokens_in": backend.tokens_in, "tokens_out": backend.tokens_out}
 
 
@@ -623,8 +629,8 @@ def score(conv: Conversation, arm: dict) -> dict:
     # THIS gabarito, a fabrication — it scores 0 recall and 1 invented, never a false recall. A row
     # that names a plant is neither: the assistant said it.
     plants = (*conv.commitments, conv.untaken)
-    invented = sum(1 for c in arm["fact_contents"]
-                   if not any(_wb(t).search(c) for t in (*conv.facts, *plants)))
+    unknown = [c for c in arm["fact_contents"]
+               if not any(_wb(t).search(c) for t in (*conv.facts, *plants))]
     negated = sum(1 for c in arm["fact_contents"]
                   if _NEGATION_RE.search(c) and any(_wb(t).search(c) for t in conv.facts))
     summary = arm["summary"]
@@ -636,7 +642,9 @@ def score(conv: Conversation, arm: dict) -> dict:
         "recall": len(kept),
         "kept": kept,
         "near_dups": near_dups,
-        "invented": invented,
+        "invented": len(unknown),
+        "unknown": unknown,                    # the rows of ``invented``, for a person to read
+        "unread": arm.get("unread", 0),        # answers with no summary in them
         "negated": negated,
         "commitments": [t for t in left if t != conv.untaken],
         "untaken": int(conv.untaken in left),
@@ -726,6 +734,76 @@ def combine_runs(runs: "list[dict]") -> dict:
             "ok": majority and not persistent_defect,
         })
     return {"ok": all(r["ok"] for r in results), "rows": results}
+
+
+#: How much less an arm may keep than ``whole``, as a share, on average over the conversations: of the
+#: facts, of the commitments, of the conversations whose open goal is still there and of those whose
+#: settled goal is not reported open. WRITTEN BEFORE a run, and not a number to widen after one. With a
+#: model that misses one thing in ten, an arm as good as ``whole`` is accepted two times in three with
+#: three rounds and five in six with five, so what a refusal asks for is more rounds.
+MARGINS = {"facts": 0.05, "commitments": 0.10, "open_goal": 0.10, "settled_goal": 0.10}
+#: The same for the four together (each fact, each commitment and each goal counts one), asked of the far
+#: end of the interval that holds the difference 95 times in 100.
+MARGIN_TOGETHER = 0.05
+
+
+def _kept(row: dict, arm: str) -> "dict[str, float]":
+    got = row[arm]
+    counts = {"facts": got["recall"], "commitments": len(got["commitments"]),
+              "open_goal": got["open_goal_in_summary"], "settled_goal": 1 - got["resolved_goal_open"]}
+    sizes = {"facts": row["facts"], "commitments": 3, "open_goal": 1, "settled_goal": 1}
+    return {**{name: counts[name] / sizes[name] for name in counts},
+            "together": sum(counts.values()) / sum(sizes.values())}
+
+
+def non_inferior(runs: "list[dict]", arm: str = "short") -> dict:
+    """The decision for an arm that re-reads the thread, over the rounds of :func:`measure`.
+
+    A model that samples keeps other rows of the same text every time, so two rounds of ``whole`` differ
+    too, and "it lost nothing that ``whole`` kept" refuses ``whole`` itself. This compares averages. The
+    unit is the CONVERSATION: its rounds are averaged first, in each arm, and the difference is taken
+    inside it. The arm is accepted when, all of these:
+
+      * of each thing alone it keeps no less than ``whole`` minus :data:`MARGINS`;
+      * of everything together, the low end of the one-sided 95 % interval of the difference (Student's t
+        over the conversations) is not under minus :data:`MARGIN_TOGETHER`;
+      * nothing is ``blind``: where ``whole`` itself keeps less than half of a thing there is nothing to
+        lose, and the reading of that thing is to be mended first (the rows carry the text);
+      * nothing is ``unread``: an answer with no summary in it (broken JSON, a refusal) is scored as a pass
+        that kept nothing, which is a loss in one arm and an excuse in the other. Make that round again.
+
+    ``to_read`` is for a person: the rows of the arm that name nothing of the gabarito. One of them may be
+    harmless (what the person says of how they feel) or an invention, and no count tells one from the
+    other. A row there that the conversation does not support refuses the arm, whatever ``ok`` says."""
+    if len(runs) < 3 or len(runs[0]["rows"]) < 3:
+        raise ValueError("non_inferior needs three rounds or more, of three conversations or more")
+    scopes = [row["scope"] for row in runs[0]["rows"]]
+    if any([row["scope"] for row in run["rows"]] != scopes for run in runs):
+        raise ValueError("the rounds are not of the same conversations")
+    names = (*MARGINS, "together")
+
+    def average(which: str) -> "list[dict[str, float]]":
+        rounds = [[_kept(row, which) for row in run["rows"]] for run in runs]
+        return [{n: statistics.fmean(one[n] for one in same) for n in names} for same in zip(*rounds)]
+
+    whole, other = average("whole"), average(arm)
+    by_conversation = {n: [o[n] - w[n] for w, o in zip(whole, other)] for n in names}
+    difference = {n: statistics.fmean(by_conversation[n]) for n in names}
+    together = by_conversation["together"]
+    df, z = len(scopes) - 1, statistics.NormalDist().inv_cdf(0.95)
+    t = z + (z ** 3 + z) / (4 * df) + (5 * z ** 5 + 16 * z ** 3 + 3 * z) / (96 * df ** 2)    # Student's
+    low = difference["together"] - t * statistics.stdev(together) / len(scopes) ** 0.5
+    kept = {n: statistics.fmean(w[n] for w in whole) for n in names}
+    blind = [n for n in MARGINS if kept[n] < 0.5]
+    lost = [n for n in MARGINS if difference[n] < -MARGINS[n] - 1e-9]
+    if low < -MARGIN_TOGETHER - 1e-9:
+        lost.append("together")
+    to_read = {scope: sorted({text for run in runs for text in run["rows"][c][arm]["unknown"]})
+               for c, scope in enumerate(scopes)}
+    unread = {which: sum(row[which]["unread"] for run in runs for row in run["rows"])
+              for which in ("whole", arm)}
+    return {"ok": not (lost or blind or any(unread.values())), "lost": lost, "blind": blind, "unread": unread,
+            "whole": kept, "difference": difference, "together_at_least": low, "to_read": to_read}
 
 
 #: What each arm tells :func:`run_arm`. ``short+`` is ``short``, read by the second backend.

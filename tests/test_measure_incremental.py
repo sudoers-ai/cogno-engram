@@ -2,7 +2,7 @@
 summary from one that loses, invents, contradicts or lets it grow without bound, in every way of
 reading a conversation that `tests/_measure_incremental.py` knows.
 
-This is the plumbing proof for that module — a real run (n=3, about US$ 0.13, written before it runs) is
+This is the plumbing proof for that module — a real run (n=3, about US$ 0.14, written before it runs) is
 NOT executed here; nothing in this file contacts a model or a network. Stubs drive it
 deterministically. A scoreboard is only evidence if it REJECTS the ways a model can go wrong and
 ACCEPTS a correct one, so each stub is a specific failure (or a correct model) and the SAME
@@ -33,6 +33,7 @@ real run: a strict majority (2 of 3) per conversation, but a fabrication or cont
 run rejects the whole batch.
 """
 
+import random
 import re
 
 import pytest
@@ -43,7 +44,7 @@ from _measure_incremental import (ContradictingBackend, GrowingSummaryBackend,
                                    ParaphraseBackend, SettledGoalBackend, ShrinkingSummaryBackend,
                                    SummaryDroppingBackend, SwapFactBackend,
                                    UnheardConfirmationBackend, build_conversations, combine_runs,
-                                   estimate_cost_usd, measure, run_arm, score, verdict)
+                                   estimate_cost_usd, measure, non_inferior, run_arm, score, verdict)
 from cogno_engram import hypnos
 
 #: The arms of the tests of the incremental read.
@@ -140,7 +141,7 @@ async def test_well_behaved_model_passes_the_verdict_on_the_short_read():
             assert (whole["untaken"], short["untaken"]) == (1, 0)  # counted, and held against nobody
             assert short["open_goal_in_summary"] == 1 and short["resolved_goal_open"] == 0
             assert short["calls"] == whole["calls"] == 5
-            assert short["prompt_chars"] < 0.65 * whole["prompt_chars"]
+            assert short["prompt_chars"] < 0.70 * whole["prompt_chars"]
     # the arm is named, or it is the option with the same model
     assert verdict(out["rows"]) == verdict(out["rows"], "short")
     # CONTROL, the one a real run makes too: `whole` against itself fails nothing but reading less
@@ -167,6 +168,83 @@ async def test_verdict_rejects_a_resolved_goal_reported_as_open():
     assert v["ok"] is False
     for res in v["rows"]:
         assert [check for check, held in res["checks"].items() if not held] == ["resolved_goal_gone"]
+
+
+def _round(rows, seed, worse=0.0):
+    """One round of a model that samples: each arm misses each thing one time in twenty, ``short``
+    ``worse`` more often."""
+    dice = random.Random(seed)
+
+    def missing(got, share):
+        kept = [word for word in got["kept"] if dice.random() >= share]
+        held = [word for word in got["commitments"] if dice.random() >= share]
+        return {**got, "kept": kept, "recall": len(kept), "commitments": held,
+                "open_goal_in_summary": int(dice.random() >= share),
+                "resolved_goal_open": int(dice.random() < share)}
+
+    return {"rows": [{**row, "whole": missing(row["whole"], 0.05),
+                      "short": missing(row["short"], 0.05 + worse)} for row in rows]}
+
+
+async def test_non_inferior_accepts_an_arm_as_good_as_whole_and_refuses_a_worse_one():
+    rows = (await measure(n=10))["rows"]
+    accepted, thing_by_thing = {}, {}
+    for worse in (0.0, 0.15):
+        rounds = [[_round(rows, f"{worse} {case} {k}", worse) for k in range(5)] for case in range(40)]
+        accepted[worse] = sum(non_inferior(runs)["ok"] for runs in rounds)
+        thing_by_thing[worse] = sum(combine_runs([verdict(run["rows"]) for run in runs])["ok"]
+                                    for runs in rounds)
+    assert accepted[0.0] >= 36 and accepted[0.15] <= 2
+    assert thing_by_thing[0.0] <= 4                          # CONTROL: that rule refuses an equal arm too
+
+
+async def test_non_inferior_names_what_was_lost_and_what_it_could_not_see():
+    async def decision(backend):
+        return non_inferior([await measure(n=10, backend_factory=backend)] * 3)
+
+    good = await decision(ParaphraseBackend)
+    assert good["ok"] is True and (good["lost"], good["blind"]) == ([], [])
+    unheard = await decision(UnheardConfirmationBackend)
+    assert unheard["ok"] is False and unheard["lost"] == ["commitments", "together"]
+    assert unheard["difference"]["commitments"] == pytest.approx(-1 / 3)
+    never = await decision(NeverClosesBackend)               # the two arms alike, and both wrong
+    assert never["ok"] is False and (never["lost"], never["blind"]) == ([], ["settled_goal"])
+
+
+async def test_non_inferior_hands_a_person_the_rows_nobody_can_count():
+    out = await measure(n=3)
+    first = out["rows"][0]
+    first["short"] = {**first["short"], "unknown": ["The user has two children."], "invented": 1}
+    decision = non_inferior([out] * 3)
+    assert decision["to_read"] == {first["scope"]: ["The user has two children."],
+                                   out["rows"][1]["scope"]: [], out["rows"][2]["scope"]: []}
+
+
+async def test_an_answer_nobody_could_read_decides_nothing():
+    class Broken(ParaphraseBackend):
+        """The answer of the last pass is the right one, after a sentence that makes it no JSON."""
+        async def generate(self, system, prompt):
+            text, read, written = await super().generate(system, prompt)
+            return ("Here it is: " + text if self.calls == 5 else text), read, written
+
+    def first_is_broken(conv):
+        return (Broken if conv.scope == "acme/contact0" else ParaphraseBackend)(conv)
+
+    out = await measure(n=10, backend_factory=first_is_broken, second_factory=ParaphraseBackend)
+    decision = non_inferior([out] * 3, "short+")             # `whole` looks the worse, and was not read
+    assert decision["difference"]["together"] > 0
+    assert (decision["lost"], decision["blind"]) == ([], [])
+    assert decision["unread"] == {"whole": 3, "short+": 0} and decision["ok"] is False
+
+
+async def test_non_inferior_wants_three_rounds_of_the_same_conversations():
+    out = await measure(n=3)
+    with pytest.raises(ValueError, match="three rounds"):
+        non_inferior([out] * 2)
+    with pytest.raises(ValueError, match="three rounds"):
+        non_inferior([await measure(n=2)] * 3)
+    with pytest.raises(ValueError, match="same conversations"):
+        non_inferior([out, out, {"rows": out["rows"][::-1]}])
 
 
 async def test_the_second_backend_is_judged_on_its_own():

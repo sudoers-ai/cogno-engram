@@ -159,7 +159,9 @@ what the model reads does. It goes with `since`, `prior_summary` and `known`, an
 `periodic_consolidate` still reads every reply whole, for the insights and for the relations.
 
 What only the middle of an older reply said, and the person did not repeat, is lost to the pass, so
-measure with your own model before turning it on.
+measure with your own model before turning it on. `tests/_measure_incremental.py` does it: it replays
+invented conversations with the replies whole and short, and compares what each reading leaves in the
+summary and in the memories.
 
 ## A closed vocabulary of relations
 

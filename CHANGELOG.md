@@ -13,6 +13,8 @@ byte-for-byte the previous one.
   never cut, and the saved turns are not touched. It goes with `since`, `prior_summary` and `known`.
   `periodic_consolidate` still reads every reply whole.
 - **`REPLY_HEAD`, `REPLY_TAIL` and `WHOLE_REPLIES`** in `cogno_engram.hypnos`: the three sizes of the cut.
+- `tests/_measure_incremental.py` measures what a model loses with it. None has been asked yet: measure with yours
+  before turning it on.
 
 ## Unreleased — a name that a sentence leaves out is told from the one it asks for
 

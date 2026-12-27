@@ -555,11 +555,13 @@ async def test_an_older_long_reply_keeps_its_two_ends_and_the_last_two_are_whole
     short = await _prompt_of(store, session, short_replies=True)
     whole = await _prompt_of(store, session)
     replies = {t.turn_n: t.response for t in _talk()}
-    for n in (1, 2, 3):                                 # an English, a Portuguese and a Spanish one
-        assert f"\n  assistant: {replies[n][:200]} […] {replies[n][-100:]}\n" in short
-    for middle in ("middle-1", "só daqui", "solo de aquí"):
-        assert middle not in short
-        assert middle in whole                          # CONTROL: it is there without the option
+    # An English, a Portuguese and a Spanish one. The last 100 characters of the third begin inside a
+    # sentence, so the model reads that sentence from its beginning.
+    for n, sentence in ((1, ""), (2, ""), (3, "En medio hay un detalle solo de aquí.")):
+        assert f"\n  assistant: {replies[n][:200]} […] {sentence}{replies[n][-100:]}\n" in short
+    for middle, times in (("middle-1", 0), ("só daqui", 0), ("solo de aquí", 1)):
+        assert short.count(middle) == times
+        assert whole.count(middle) >= 12                # CONTROL: they are there without the option
     for n in (8, 9):
         assert f"\n  assistant: {replies[n]}" in short
     assert short.endswith(replies[9])
@@ -604,7 +606,7 @@ async def test_the_blocks_before_the_turns_do_not_move():
     assert "the hotel is open" in before_short and "- Prefers trains" in before_short
     # `since` cuts the same turns, and what the option changes is all in the ones that are left.
     assert "Turn 2: " not in turns_whole and "Turn 2: " not in turns_short
-    assert "solo de aquí" in turns_whole and "solo de aquí" not in turns_short
+    assert turns_whole.count("solo de aquí") == 12 and turns_short.count("solo de aquí") == 1
 
 
 def test_the_short_form_is_exactly_this():
@@ -669,3 +671,74 @@ async def test_the_option_changes_what_is_read_and_not_what_is_kept(caplog):
     assert summaries[0] == summaries[1] == ("A trip was planned.", ["lives by the sea"])
     assert lines[0] == lines[1] == [
         "stage=hypnos tier=3 event=session_done turns=9 memories=1 disliked=1"]
+
+
+def _read(reply):
+    """An older reply as the model reads it."""
+    turns = [TurnRecord("s1", "acme/p", n, "", response=said) for n, said in ((1, reply), (2, ""), (3, ""))]
+    rest = "\nTurn 2: \n  assistant: \nTurn 3: \n  assistant: "
+    return hypnos._short_transcript(turns).removeprefix("Turn 1: \n  assistant: ").removesuffix(rest)
+
+
+@pytest.mark.parametrize("said", [
+    "Não posso confirmar a entrega na sexta.",               # without its first word it promises it
+    "O total fica em R$ 1.250,00 à vista.",                  # "250,00", "R$ 1.2"
+    "¿Le sirve el 12/03 a las 14:30?",                       # "2/03", "4:30"
+    "Write to front.desk@example.com before noon.",
+    "Só abre depois das 9 👩\u200d👩\u200d👧 e fecha às 17h!",
+    "هل يناسبك يوم 12/03 الساعة 14:30؟",
+    "料金は1,250円、12/03の14:30です。",
+])
+def test_the_sentence_that_a_cut_falls_in_is_read_whole(said):
+    filler = "Every step has a reason. " * 20
+    for at in range(1, len(said)):                           # the cut falls after its `at`-th character
+        first = "x" * (198 - at) + ". " + said + " " + filler
+        last = filler + said + " " + "y" * (98 - len(said) + at) + "."
+        assert first[200 - at:].startswith(said) and last[-100 - at:].startswith(said)
+        for reply in (first, last):
+            read = _read(reply)
+            assert " […] " in read and len(read) <= 200 + 120 + 5 + 100 + 120
+            assert said in read
+
+
+def test_where_the_sentence_ends_too_far_the_cut_is_between_two_words():
+    word = "item 1 250,00 "                                  # one number, with a space inside it
+    for at in range(len(word)):                              # wherever in it the cuts fall
+        far = "x" * at + " " + word * 25
+        reply = far + "Here it ends. " + word * 20 + "x" * (len(word) - at)
+        assert 200 + 120 < reply.index("ends.") and reply.index("ends.") < len(reply) - 220
+        head, tail = _read(reply).split(" […] ")
+        assert reply.startswith(head + " ") and reply.endswith(" " + tail)
+        assert 160 <= len(head) <= 200 and 60 <= len(tail) <= 100
+        assert not head.endswith(" 1") and not tail.startswith("250,00")
+
+
+def test_a_reply_in_a_script_without_spaces():
+    said = "料金は1,250円です。"
+    head, tail = _read(said * 60).split(" […] ")
+    assert len(head) >= 200 and head == said * (len(head) // len(said))
+    assert len(tail) >= 100 and tail == said * (len(tail) // len(said))
+    # CONTROL: with no mark and no space there is nowhere better than the character.
+    assert _read("z" * 400) == "z" * 200 + " […] " + "z" * 100
+
+
+def test_two_ends_that_meet_leave_the_reply_whole():
+    reply = ("Every step has a reason. " * 13).rstrip()
+    assert len(reply) > 305 and _read(reply) == reply
+    assert " […] " in _read(reply + " " + reply)             # CONTROL
+
+
+def test_a_reply_that_carries_the_mark_itself_gets_ours_too():
+    own = "The letter reads: we agree […] on the price. "
+    assert _read(own + "Every step has a reason. " * 30).count(" […] ") == 2
+
+
+async def test_a_disliked_last_turn_takes_nobodys_place():
+    store = InMemoryStore()
+    session = await store.create_session("acme/p")
+    for n, feedback in ((1, None), (2, None), (3, None), (4, -1)):
+        await store.save_turn(TurnRecord(session.id, "acme/p", n, f"question {n}", response=str(n) * 1000,
+                                         feedback=feedback))
+    prompt = await _prompt_of(store, session, short_replies=True)
+    assert "1" * 201 not in prompt and "4444" not in prompt
+    assert "2" * 1000 in prompt and "3" * 1000 in prompt     # the last two that the model reads

@@ -114,6 +114,7 @@ from cogno_engram.types import (
     Session,
     TurnRecord,
     TurnTrace,
+    wants_any_term,
 )
 
 logger = logging.getLogger("cogno_engram.postgres")
@@ -1211,7 +1212,8 @@ class PostgresStore(_PgBase):
     words the memory carries, and a word matches through ``ts_config`` or any of
     ``memory_extra_ts_configs``. A word one of those dictionaries calls a stopword counts for
     nothing. No schema change: the extra vectors are computed as the query reads the scope, which
-    this search already scans whole."""
+    this search already scans whole. A question that sets ``RetrievalQuery.any_term`` answers for
+    itself; the dictionaries are the store's either way."""
 
     #: A class attribute so a caller can ask a store whether it knows the option.
     memory_any_term = False
@@ -1768,6 +1770,7 @@ class PostgresStore(_PgBase):
 
         q_emb = query.embedding if query else None
         q_txt = query.text if (query and query.text and query.text.strip()) else None
+        any_term = q_txt is not None and wants_any_term(query, self.memory_any_term)
         tsq = f"plainto_tsquery('{self._ts}', %s)"
         # What `scored` adds to the SELECT list, and the parameters of it. NULL when the question has
         # no word the dictionary keeps: `ts_rank_cd` says 0 then, and nothing was looked for.
@@ -1780,11 +1783,10 @@ class PostgresStore(_PgBase):
             more += f", CASE WHEN numnode({tsq}) > 0 THEN ts_rank_cd(tsv, {tsq}) END AS lexical_score"
             seen += [q_txt, q_txt]
 
-        if (q_emb is not None or q_txt is not None) and (
-                min_score is not None or (self.memory_any_term and q_txt is not None)):
+        if (q_emb is not None or q_txt is not None) and (min_score is not None or any_term):
             sql, full = self._scored_memories_sql(
                 scope, query.categories if query else None, q_emb, q_txt, w, min_score, limit,
-                scored=scored)
+                any_term=any_term, scored=scored)
         elif q_emb is not None and q_txt is not None:
             sql = (
                 f"SELECT id, scope, category, content, confidence, feedback_score, first_heard_by, created_at, "
@@ -1816,11 +1818,10 @@ class PostgresStore(_PgBase):
     def _scored_memories_sql(self, scope: str, categories: "Optional[list[str]]",
                              q_emb: "Optional[list[float]]", q_txt: Optional[str],
                              w: HybridWeights, min_score: Optional[float], limit: int, *,
-                             scored: bool = False) -> "tuple[str, dict]":
+                             any_term: bool, scored: bool = False) -> "tuple[str, dict]":
         """``load_memories`` when it needs each row's score: any-term search, or a ``min_score``.
 
         Apart from the historical statements so that those stay as they were, byte for byte."""
-        any_term = self.memory_any_term and q_txt is not None
         params: dict = {"scope": scope, "wv": float(w.vector), "wl": float(w.lexical),
                         "wf": float(w.feedback), "limit": limit}
         where, joins, terms_cte = "m.scope = %(scope)s", "", ""

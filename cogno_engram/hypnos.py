@@ -158,6 +158,18 @@ DEFAULT_RELATION_PROMPT = "Extract entities and relations from this conversation
 
 # ── Tier 1 — micro (deterministic, LLM-free) ──────────────────────────────────
 
+#: The six sentences ``micro_consolidate`` writes, one name for each; after a colon comes the goal, the
+#: kinds of data or the domain. They are STORED text, and the text is part of the key of a memory: with
+#: one of them changed, a fact already recorded is recorded again beside itself, and
+#: ``cogno_engram.recall.tidy``, which reads these names, no longer knows the rows there are.
+STARTED_GOAL = "Started goal: "
+COMPLETED_GOAL = "Completed goal: "
+ABANDONED_GOAL = "Abandoned goal: "
+BECAME_FRUSTRATED = "User became frustrated."
+EXPOSED_PII = "User exposed PII: "
+INTERESTED_IN_DOMAIN = "Interested in domain: "
+
+
 def micro_consolidate(turn: TurnRecord, prev: Optional[TurnRecord] = None) -> list[MemoryRecord]:
     """Tier 1 — deterministic, LLM-free consolidation of a single turn.
 
@@ -177,11 +189,11 @@ def micro_consolidate(turn: TurnRecord, prev: Optional[TurnRecord] = None) -> li
         if changed:
             status = turn.goal_status.upper()
             if status == "NEW":
-                mems.append(MemoryRecord(scope, "goal", f"Started goal: {turn.goal}",
+                mems.append(MemoryRecord(scope, "goal", f"{STARTED_GOAL}{turn.goal}",
                                          DEFAULT_CONFIDENCE["goal_started"],
                                          first_heard_by=turn.voiced_by))
             elif status == "COMPLETED":
-                mems.append(MemoryRecord(scope, "goal", f"Completed goal: {turn.goal}",
+                mems.append(MemoryRecord(scope, "goal", f"{COMPLETED_GOAL}{turn.goal}",
                                          DEFAULT_CONFIDENCE["goal_completed"],
                                          first_heard_by=turn.voiced_by))
             elif status == "ABANDONED":
@@ -195,24 +207,24 @@ def micro_consolidate(turn: TurnRecord, prev: Optional[TurnRecord] = None) -> li
                 # (rather than record "abandoned <the new goal>", which a later recall
                 # could surface to the user as a memory).
                 if prev is not None and prev.goal and prev.goal != turn.goal:
-                    mems.append(MemoryRecord(scope, "goal", f"Abandoned goal: {prev.goal}",
+                    mems.append(MemoryRecord(scope, "goal", f"{ABANDONED_GOAL}{prev.goal}",
                                              DEFAULT_CONFIDENCE["goal_abandoned"],
                                              first_heard_by=turn.voiced_by))
 
     if turn.sentiment.upper() == "FRUSTRATED" and (prev is None or prev.sentiment.upper() != "FRUSTRATED"):
-        mems.append(MemoryRecord(scope, "sentiment", "User became frustrated.",
+        mems.append(MemoryRecord(scope, "sentiment", BECAME_FRUSTRATED,
                                  DEFAULT_CONFIDENCE["sentiment"],
                                  first_heard_by=turn.voiced_by))
 
     if turn.pii_types:
-        mems.append(MemoryRecord(scope, "pii", f"User exposed PII: {', '.join(turn.pii_types)}",
+        mems.append(MemoryRecord(scope, "pii", f"{EXPOSED_PII}{', '.join(turn.pii_types)}",
                                  DEFAULT_CONFIDENCE["pii"],
                                  first_heard_by=turn.voiced_by))
 
     prev_domains = set(prev.domains) if prev else set()
     for domain in turn.domains:
         if domain not in prev_domains:
-            mems.append(MemoryRecord(scope, "preference", f"Interested in domain: {domain}",
+            mems.append(MemoryRecord(scope, "preference", f"{INTERESTED_IN_DOMAIN}{domain}",
                                      DEFAULT_CONFIDENCE["preference"],
                                      first_heard_by=turn.voiced_by))
 

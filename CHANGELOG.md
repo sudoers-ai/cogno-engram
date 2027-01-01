@@ -16,6 +16,37 @@ One function more in `cogno_engram.names`. Nothing that was there answers differ
 - `kind_words` are the caller's words for what the thing is («the group Sales»), and `taken` the names that other
   requests of the same message have; one typed name is still not two requests. A message of more than `MAX_SAID_WORDS`
   words is not read, and then nothing is `Resolved`. The rules, and what it does not see, are in `docs/NAMES.md`.
+## Unreleased — the few memories one turn is given
+
+One field more in `RetrievalQuery`, and one module that nothing in the library calls. Nothing that was there answers
+differently: with the field absent both stores send the statements of before, byte for byte.
+
+### Added
+
+- **`RetrievalQuery.any_term`**: whether one word of the question is enough to find a memory, said by the question.
+  `None`, the default, is the store's own `memory_any_term`; `True` or `False` is this question's, whatever the store
+  says. `load_memories` and `load_memories_scored` of both stores read it, by one rule (`types.wants_any_term`).
+  `adjust_feedback_score` never does: it writes to what it matches.
+- **`cogno_engram.recall`**: `recall(store, scope, query, limit=5, pool=40, keep=None, weights=None)` gives the best
+  memories among those that may be shown. It asks the store once, for `pool` rows, where one word of the question is
+  enough unless the query says otherwise; it drops what the caller's `keep` refuses, and only then cuts to `limit`. What
+  is dropped leaves no empty place. There is no default rule. One that raises makes `recall` raise, and so does one that
+  answers something other than `True`, `False` or `None`, as an `async` one does: it would always be true.
+- **`recall.tidy(records)`**, pure, which `recall` runs between the filter and the cut, so that nothing is said twice:
+  one goal is one line, in the last state recorded; the same sentence is given once, the most recent; and what
+  `micro_consolidate` writes only to count is not given back. Case, spaces, a full stop or an ellipsis at an end and
+  quotation marks around it do not make another sentence. An accent, a symbol, a sign or the order of the words does.
+- **`recall.lines(records, dated=True, tz=timezone.utc)`** writes each memory on one line with the day the store first
+  recorded it, «keeps a copper lute [2026-03-09]». Its own line breaks become spaces and its square brackets round
+  ones, so its text opens no second line and writes no day. The day is the one of `tz`, never of the machine, and it is
+  not the last time the sentence was said: the stores do not renew `created_at` when it comes back.
+- **The six sentences `micro_consolidate` writes have a name in `hypnos`**: `STARTED_GOAL`, `COMPLETED_GOAL`,
+  `ABANDONED_GOAL`, `BECAME_FRUSTRATED`, `EXPOSED_PII` and `INTERESTED_IN_DOMAIN`. It writes the same text as before.
+
+### Fixed
+
+- **`InMemoryStore(memory_any_term=True)`** answers a query that has a vector and `None` for `text`, as `PostgresStore`
+  does, instead of raising.
 
 ## Unreleased — the consolidation of a session can read shorter replies
 

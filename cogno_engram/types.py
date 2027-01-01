@@ -407,6 +407,18 @@ class RetrievalQuery:
     text: str = ""                          # → lexical / BM25
     embedding: Optional[list[float]] = None  # → vector cosine (if backend supports)
     categories: Optional[list[str]] = None
+    # Whether ONE word of ``text`` is enough to find a memory. ``None`` is the store's own option
+    # (``memory_any_term``); ``True`` or ``False`` is this question's, whatever the store says. Only a
+    # search reads it: ``adjust_feedback_score`` WRITES to what it matches, and keeps its own rule.
+    any_term: Optional[bool] = None
+
+
+def wants_any_term(query: Optional[RetrievalQuery], default: bool) -> bool:
+    """Whether one word of this question is enough: what the question says, or ``default``, the store's
+    option, when it does not say. PURE: one rule, one place, so the two adapters cannot drift and a
+    third one inherits it."""
+    asked = getattr(query, "any_term", None)        # a query of a caller's own may not have the field
+    return bool(default if asked is None else asked)
 
 
 @dataclass

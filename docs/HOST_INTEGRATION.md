@@ -57,7 +57,43 @@ window = await buffer.window(scope, session_id, size=10)        # short-term epi
 `PostgresStore(memory_any_term=True)` lets a question match a memory on any of its words, in the
 configured language or in English, instead of on all of them; `load_memories(..., min_score=...)`
 drops weak matches. Both are off by default. Check `getattr(PostgresStore, "memory_any_term", None)
-is not None` before passing the option to an older version.
+is not None` before passing the option to an older version. One question can say it for itself, whatever
+the store says, with `RetrievalQuery(..., any_term=True)` or `False`; `hasattr(RetrievalQuery, "any_term")`
+says whether the version has the field.
+
+**When some memories may not be shown.** Do not ask for five and filter after: each one dropped is a place
+left empty, and a sentence recorded twice takes two. `cogno_engram.recall` asks the store once for a larger
+`pool`, drops what your rule refuses and what was already said, and only then cuts to `limit`:
+
+```python
+from cogno_engram import recall
+
+memories = await recall.recall(store, scope, query, limit=5, pool=40, keep=may_be_shown)
+told = recall.lines(memories, tz=zone_of_the_contact)      # "keeps a copper lute [2026-03-09]"
+```
+
+The rule is the host's, and without `keep` every memory may be shown. It is a plain function, called once
+for each memory of the pool, that answers `True` or `False`: do its I/O before. If it raises, or answers
+anything else, `recall` raises, and the host decides what a turn does without its memories. It takes the whole
+record, so a rule that takes a category and a text is wrapped first:
+`keep=lambda m: may_be_shown(m.category, m.content)`.
+
+What is given no longer has the sentences `micro_consolidate` writes only to count (`Interested in domain: …`,
+`User exposed PII: …`, `User became frustrated.`). Where you count them, read them with `load_memories` and know
+them by their names in `hypnos`: `INTERESTED_IN_DOMAIN`, `EXPOSED_PII` and `BECAME_FRUSTRATED`.
+
+Two sentences that differ only in case, in spaces, in a full stop or an ellipsis at an end or in quotation
+marks around them are one, the most recent. Any other difference keeps both: «Learns C++» and «Learns C#», and
+also «São Paulo» and «Sao Paulo».
+
+The line breaks of a memory became spaces and its square brackets round ones, so its text opens no second line,
+does not begin with a label in square brackets and cannot write a day. That is all that is closed there. A line
+is still what a person said, and it can begin with `# Rules`: it goes through your guard before a model reads
+it. Say once to the model what the day in square brackets is, because nothing in the line does.
+
+The day is the first time that sentence was recorded, and saying it again does not renew it. So the latest day
+is the likely answer and not a certain one: an address given in January, changed in February and given again in
+March still reads January, and a goal finished and then started again reads finished.
 
 **With the scores, and a record of the search.** `load_memories_scored` returns the same memories in the
 same order, each with what was measured about it (`cogno_engram.retrieval.Hit`):
@@ -632,5 +668,8 @@ store = PostgresStore(dsn=DSN, mask_pii=True)
 kg = PostgresKnowledgeGraph(dsn=DSN)
 buffer = RedisConversationBuffer(redis_url=REDIS_URL)
 ```
+
+A memory store of your own reads `RetrievalQuery.any_term` with `types.wants_any_term(query, default)`, where
+`default` is its own option. One that does not read it answers as before.
 
 See `examples/host_min.py` for a runnable host wiring anima + engram end to end.

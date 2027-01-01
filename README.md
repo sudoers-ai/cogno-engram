@@ -85,6 +85,8 @@ The lexical score becomes the share of the query's words the memory carries, fro
 
 `min_score` works with or without the option. It compares the fused score (`0.60·vector + 0.40·lexical + 0.05·feedback` by default) and a missing signal counts as 0, so with default weights a query with text alone reaches 0.40 at most before feedback when any-term is on.
 
+**One question at a time.** `RetrievalQuery(text=..., any_term=True)` asks for any-term in that question, also on a store that has the option off, and `any_term=False` asks for every word on a store that has it on. `None`, the default, is the store's own option. Both searches of both stores read it. `adjust_feedback_score` does not, because it writes to what it matches, and the dictionaries are always the store's.
+
 **Nearest nodes under a scope filter — pgvector 0.8+ recommended.** One HNSW index serves every
 scope of `knowledge_nodes`, and the scope and audience conditions are applied to what the index
 returns; with the default `hnsw.ef_search` of 40, a scope whose nodes are all farther than 40 nodes
@@ -390,6 +392,23 @@ Every step raises `busy` when somebody is writing the graph, and `erase_contact`
 its answer and ask again, because only a `complete` one is a person erased.
 
 The order of a deletion, the carriers you bring and the wiring are in [docs/MAP_UPKEEP.md](docs/MAP_UPKEEP.md).
+
+## The few memories one turn is given — `cogno_engram.recall`
+
+Asking the store for five memories and filtering them afterwards leaves an empty place for each one dropped, and a sentence recorded twice takes two places. `recall` asks once for more than it will give, drops what your rule refuses and what was already said, and only then cuts:
+
+```python
+from cogno_engram import recall
+
+memories = await recall.recall(store, "acme/phone1", q, limit=5, pool=40, keep=may_be_shown)
+recall.lines(memories)                                 # ["keeps a copper lute [2026-03-09]", ...]
+```
+
+- **The rule is yours.** `keep(record)` says what may be shown. There is no default one: without it, every memory may be. It answers `True` or `False`, and `None` is a no. If it raises, `recall` raises, and any other answer is a `TypeError`: the promise of an `async` rule, or the text of a category, is always true and would show everything.
+- **One word of the question is enough** to find a memory, whatever the option of the store, unless the query says `any_term=False`. When the query has a vector, `PostgresStore` looks only at memories that have one.
+- **Only the `pool` is looked at.** A rule that refuses most of it leaves fewer than `limit`, so size the pool by how much your rule refuses.
+- **Nothing is said twice.** A goal is one line, in the last state recorded: "Completed goal: X", without "Started goal: X" too. The same sentence is given once, the most recent: case, spaces, a full stop or an ellipsis at an end and quotation marks around it do not make another. An accent, a symbol, a sign or another order of the words does: "avó" and "avô", "C++" and "C#", "€50" and "$50" are two lines each. What `micro_consolidate` writes only to count (a domain, a kind of personal data, a frustration) is not given back. `recall.tidy(records)` does this alone, over records you already have.
+- **Each with its day.** `recall.lines(records)` writes one memory on one line, with the day the store first recorded it, so an old value and the new one can be told apart. Its own line breaks become spaces and its square brackets round ones, so the day in square brackets is always the store's. The day is in UTC unless you pass `tz`, and `dated=False` leaves it out. It is not the last time the person said it: the same sentence said again keeps its first day, so an address given in January, changed in February and given again in March still reads January.
 
 ## Reranking
 

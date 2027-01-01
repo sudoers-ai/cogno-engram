@@ -100,6 +100,7 @@ from cogno_engram.types import (
     Session,
     TurnRecord,
     TurnTrace,
+    wants_any_term,
 )
 
 
@@ -448,14 +449,14 @@ class InMemoryStore:
         """``load_memories`` with what was measured beside each memory."""
         found = self._found(scope, query, limit, weights, min_score)
         text = (query.text if query is not None else "") or ""
-        asked = lexical.query_terms(text) if self.memory_any_term else text.split()
+        any_term = wants_any_term(query, self.memory_any_term)
+        asked = lexical.query_terms(text) if any_term else text.split()
         content_words = lexical.terms(text)
         out = []
         for place, (score, m) in enumerate(found, start=1):
             words = None                     # no word to look for: not measured, which is not 0
             if asked:
-                words = _term_coverage(asked, m.content) if self.memory_any_term \
-                    else _lexical(text, m.content)
+                words = _term_coverage(asked, m.content) if any_term else _lexical(text, m.content)
             out.append(Scored(m, retrieval.memory_hit(
                 m, position=place, question=content_words, lexical_score=words, score=score,
                 vector_score=retrieval.cosine(query.embedding if query else None, m.embedding),
@@ -478,7 +479,7 @@ class InMemoryStore:
             mems.sort(key=lambda m: (m.created_at or _now()), reverse=True)
             return [(None, m) for m in mems[:limit]]
 
-        any_term = self.memory_any_term and bool(query.text.strip())
+        any_term = wants_any_term(query, self.memory_any_term) and bool((query.text or "").strip())
         terms = lexical.query_terms(query.text) if any_term else []
         if any_term:                                      # equal scores: the newest first
             mems.sort(key=lambda m: (m.created_at or _now()), reverse=True)

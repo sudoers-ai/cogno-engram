@@ -4,8 +4,8 @@ cogno_engram.ingest — turn an uploaded file into a served version, in the back
 Two steps compose the store's write path in the only order that is safe, and :func:`ingest`
 runs them back to back:
 
-    prepare:  size ceiling → record the attempt (idempotent) → extract → chunk → ESTIMATE
-              → park as a draft (``awaiting_confirmation``) — nothing embedded, nothing spent
+    prepare:  size ceiling → record the attempt (idempotent) → extract → [withhold] → chunk
+              → ESTIMATE → park as a draft (``awaiting_confirmation``) — nothing embedded, nothing spent
     commit:   claim the draft → [gate(estimate)] → embed → stage → atomic swap
 
 and the commit returns what it spent. Splitting them is what lets an uploader SEE the cost —
@@ -22,6 +22,11 @@ newer upload that lands first makes this one ``superseded``.
 **Repeating is free.** The attempt is keyed by ``(document, sha256 of the bytes, embedding
 model)``: running the same job twice returns ``unchanged`` once the first one finished, or
 resumes the same version (chunks upserted by ordinal) when the first one died half-way.
+
+**What an author marked as not to be told is left out HERE.** ``withhold`` is a function of the
+caller, from text to text, applied to what was extracted before it is cut (``marked.without_marked`` is a
+ready one). It fails closed: when it raises, or gives back something else than that text with the same
+pages, the version ends in ``error``, and the text is not indexed as it came.
 
 **What it spends is RETURNED, not billed.** ``embedding_tokens``/``embedding_calls`` are the
 embedder's own count (``embed_with_usage``), summed over the calls this job made. Who pays for
@@ -40,7 +45,7 @@ import hashlib
 import logging
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Optional
 
@@ -97,6 +102,9 @@ CHARS_PER_TOKEN = 4
 
 #: Chunks staged per ``add_chunks`` call, so one statement never carries a whole book.
 STAGE_BATCH = 200
+
+#: What ends each page in the text ``withhold`` is handed.
+_PAGE = "\x0c"
 
 #: How long past its own ``timeout_s`` an extractor is waited for before this side gives up.
 #: The extractor owns the real deadline (it kills its own process); this is the belt for an
@@ -206,7 +214,44 @@ async def _extract(data: bytes, media_type: str, extractor: Any,
         # An extractor that ignored the page ceiling has already spent what it protects; its
         # output is still refused, so the ceiling holds for whoever wrote the extractor.
         raise ExtractionError(REASON_OVER_LIMIT, f"{len(extracted.pages)} pages")
-    return extracted
+    return replace(extracted, pages=tuple(replace(p, text=_clean(p.text)) for p in extracted.pages))
+
+
+def _withheld(extracted: Any, withhold: Callable[[str], str]) -> "tuple[Any, int]":
+    """``extracted`` without what ``withhold`` leaves out of it, and how many characters stayed out.
+
+    The pages go joined, so a passage that crosses two of them is read whole. A bookmark of a PDF is the
+    heading of every chunk under it: one whose title does not come back as it went leaves the outline, with
+    the deeper ones it holds. Raises ``ExtractionError`` where nothing of the text may be used."""
+    def kept(text: str) -> str:
+        try:
+            back = withhold(text)
+        except Exception as exc:                        # noqa: BLE001 — its message may quote the text
+            raise ExtractionError(REASON_INTERNAL, f"withhold raised {type(exc).__name__}") from exc
+        if not isinstance(back, str):
+            raise ExtractionError(REASON_INTERNAL, f"withhold gave back {type(back).__name__}")
+        return back
+
+    if isinstance(extracted, str):
+        text = kept(extracted)
+        return text, len(extracted) - len(text)
+    whole = "".join(p.text.replace(_PAGE, "\n") + _PAGE for p in extracted.pages)
+    text = kept(whole)
+    *pages, rest = text.split(_PAGE)
+    pages += [rest] if rest.strip() else []
+    if len(pages) != len(extracted.pages):
+        raise ExtractionError(REASON_INTERNAL, f"withhold gave back {len(pages)} pages of {len(extracted.pages)}")
+    outline: "list[Any]" = []
+    out, shut = len(whole) - len(text), 0
+    for entry in extracted.outline:
+        if not shut or entry.level <= shut:
+            shut = 0 if kept(entry.title) == entry.title else entry.level
+        if shut:
+            out += len(entry.title)
+        else:
+            outline.append(entry)
+    left = tuple(replace(page, text=part) for page, part in zip(extracted.pages, pages))
+    return replace(extracted, pages=left, outline=tuple(outline)), out
 
 
 def utc_now() -> datetime:
@@ -232,7 +277,8 @@ async def _fail(store: Any, owner_key: str, document_id: str, version: int, reas
 async def prepare(store: Any, owner_key: str, document_id: str, *, data: bytes, embed_model: str,
                   extractor: Any = None, limits: ExtractionLimits = ExtractionLimits(),
                   chunking: ChunkingConfig = DEFAULT_CHUNKING, keep_original: bool = True,
-                  ttl: timedelta = DRAFT_TTL, now: Optional[datetime] = None) -> IngestOutcome:
+                  ttl: timedelta = DRAFT_TTL, now: Optional[datetime] = None,
+                  withhold: Optional[Callable[[str], str]] = None) -> IngestOutcome:
     """STEP ONE: extract, chunk and ESTIMATE ``data`` as a new version, and park it as a draft
     (``awaiting_confirmation``) — without embedding anything.
 
@@ -245,6 +291,13 @@ async def prepare(store: Any, owner_key: str, document_id: str, *, data: bytes, 
     Outcomes: ``awaiting_confirmation``; ``unchanged`` (this content and model are already
     served); ``error`` (``reason`` from ``documents.VALID_KB_REASONS``); ``deleted``. Preparing the
     same content and model again re-prepares the SAME version, with a fresh expiry.
+
+    ``withhold`` takes the extracted text and gives back what may be indexed: a Markdown text whole, and the
+    pages of a PDF in one text, each ended by a form feed, as many as it was handed. What it leaves out is in
+    no chunk, in no heading path and in no estimate; the title, the stored original and its sha stay as they
+    are. A ``withhold`` that raises, or that answers anything but such a text, ends the version in
+    ``internal``, and one that leaves nothing in ``no_text``. It is not asked about a content that is already
+    served (``unchanged``), nor about a draft prepared without it.
     """
     require_owner(owner_key)
     require_model(embed_model, store.embedding_dim)
@@ -282,12 +335,16 @@ async def prepare(store: Any, owner_key: str, document_id: str, *, data: bytes, 
     try:
         try:
             extracted = await _extract(data, doc.media_type, extractor, limits)
+            if withhold is not None:
+                extracted, out = _withheld(extracted, withhold)
+                if out > 0:
+                    logger.info("event=kb_text_withheld document=%s version=%d chars=%d",
+                                document_id, number, out)
             if isinstance(extracted, str):
                 chunks = chunk_markdown(doc.title, extracted, chunking)
             else:
-                cleaned = [type(p)(number=p.number, text=_clean(p.text)) for p in extracted.pages]
-                chunks = chunk_pages(doc.title, cleaned, extracted.outline, chunking)
-                pages = len(cleaned)
+                chunks = chunk_pages(doc.title, extracted.pages, extracted.outline, chunking)
+                pages = len(extracted.pages)
         except ExtractionError as exc:
             logger.info("event=kb_extract_failed document=%s version=%d reason=%s detail=%s",
                         document_id, number, exc.reason, exc.detail)
@@ -422,7 +479,8 @@ async def ingest(store: Any, owner_key: str, document_id: str, *, data: bytes, e
                  chunking: ChunkingConfig = DEFAULT_CHUNKING,
                  gate: Optional[Callable[[int], Awaitable[bool]]] = None,
                  pace: Optional[Callable[[int], Awaitable[None]]] = None,
-                 keep_original: bool = True) -> IngestOutcome:
+                 keep_original: bool = True,
+                 withhold: Optional[Callable[[str], str]] = None) -> IngestOutcome:
     """Index ``data`` as a new version of ``document_id`` and serve it, or say why not — in one
     call: :func:`prepare` then :func:`commit`, back to back, with no confirmation in between.
 
@@ -430,14 +488,14 @@ async def ingest(store: Any, owner_key: str, document_id: str, *, data: bytes, e
     (its tokens are what the outcome reports), else ``embed(text) -> vector``. ``embed_model``
     is the label of THAT embedder (``documents.embed_model_label``); it is recorded on the
     version and a search compares only with chunks of the same label. ``extractor`` is a
-    ``documents.TextExtractor`` for PDF; Markdown needs none.
+    ``documents.TextExtractor`` for PDF; Markdown needs none. ``withhold`` is :func:`prepare`'s.
 
     Raises only for a STORE failure or a bug (after recording ``internal`` when it can);
     everything the uploader can act on is an outcome, not an exception.
     """
     prepared = await prepare(store, owner_key, document_id, data=data, embed_model=embed_model,
                              extractor=extractor, limits=limits, chunking=chunking,
-                             keep_original=keep_original)
+                             keep_original=keep_original, withhold=withhold)
     if prepared.status != INGEST_AWAITING or prepared.version is None:
         return prepared
     return await commit(store, owner_key, document_id, prepared.version, embedder=embedder,
@@ -486,7 +544,10 @@ async def reindex(store: Any, owner_key: str, document_id: str, *, embedder: Any
     """Rebuild the SERVED version from its stored original with ``embedder`` — the job a global
     model swap needs, one document at a time (``DocumentStore.stale_documents`` lists them).
     Until it finishes, the old version keeps being served and its chunks are searched by words
-    only (their model is not the query's)."""
+    only (their model is not the query's).
+
+    ``kwargs`` are :func:`ingest`'s. The stored original is the file as it was uploaded, so a caller that
+    prepares with a ``withhold`` hands the same one here: without it, what was left out comes back."""
     original = await store.get_original(owner_key, document_id)
     if original is None:
         gone = await store.get_document(owner_key, document_id) is None

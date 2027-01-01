@@ -47,6 +47,27 @@ differently: with the field absent both stores send the statements of before, by
 
 - **`InMemoryStore(memory_any_term=True)`** answers a query that has a vector and `None` for `text`, as `PostgresStore`
   does, instead of raising.
+## Unreleased — a passage an author marked as not to be told stays out of the index
+
+One parameter more in `ingest`, and one new pure module. Nothing that was there changes: without the parameter every
+chunk, estimate and log line is the previous one.
+
+### Added
+
+- **`withhold`** in `ingest.prepare`, `ingest.ingest` and, through them, `ingest.reindex`: a function of the caller, from
+  text to text, applied to what was extracted before it is cut. What it leaves out is in no chunk, in no heading path
+  and in no estimate. The title, the stored original and its sha are not touched. The pages of a PDF go to it in one
+  text, each ended by a form feed, so a passage that crosses a page is read whole, and a bookmark it changes leaves the
+  outline.
+- **It fails closed.** When `withhold` raises, or answers no text or another number of pages, the version ends in `error`
+  with `internal`. The text is never indexed as it came.
+- **`marked.without_marked(text, marks=…, says=…)`**: a passage that opens with one of the caller's marks goes, to the end
+  of its paragraph, of its list item or of its section, with the block it announces. A mark is read as a reader sees it.
+  A sentence quoted right after one of the caller's orders stays, alone. The library knows no mark, no order and no
+  language.
+- Log event `kb_text_withheld`, listed in `LOGGING.md`.
+- `docs/HOST_INTEGRATION.md`, «A passage nobody is to be told»: the rules, what an author has to know, and what a host
+  does with the documents that are already served, which are not cut again by themselves.
 
 ## Unreleased — the consolidation of a session can read shorter replies
 

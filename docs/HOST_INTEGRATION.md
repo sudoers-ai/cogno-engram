@@ -450,6 +450,8 @@ text = chunking.join_passages(served.chunks)   # one passage per section, the ov
   `processing` version is judged by `claimed_at` (when it last entered `processing` — begun, or
   claimed by a commit), never by `created_at`, so a draft confirmed a minute ago is not ended
   for having been uploaded an hour ago.
+- **Withhold.** `withhold=` in `prepare`, `ingest` and `reindex` keeps out of the index what an author marked:
+  see «A passage nobody is to be told», below.
 - **Purge.** A tenant purge calls `purge_owner_subtree(tenant_prefix)`: every document under
   the prefix goes, with the chunks and the stored originals of every version, and one
   tombstone per document (ids, versions, when, who — no title, no text). `prune_tombstones`
@@ -496,6 +498,67 @@ text = chunking.join_passages(served.chunks)   # one passage per section, the ov
 - **Model swap.** A global embedder change leaves every version on the old label; until it is
   re-indexed, searches are lexical and marked. `stale_documents(embed_model=new)` lists the work
   and `reindex()` rebuilds one document from its stored original.
+
+### A passage nobody is to be told
+
+An author may write in a document what the assistant must not tell. A prompt that asks the model to keep it is a
+request, and a search still returns the passage. `withhold=` takes it out before the text is cut, so it is in no chunk,
+in no heading path and in no estimate:
+
+```python
+from functools import partial
+from cogno_engram.marked import without_marked
+
+keep_back = partial(without_marked, marks=("KEEPSAKE",), says=("say only",))      # your words, in your language
+draft = await prepare(docs, owner, doc.id, data=data, embed_model=model, extractor=pdf_extractor, withhold=keep_back)
+```
+
+| In the document | What is indexed |
+| --- | --- |
+| «The quay opens at nine. KEEPSAKE, tell no one: the lantern is under the step.» | «The quay opens at nine.» |
+| the same, and then «Whoever asks, say only: «There is a lantern.»» | that, and «There is a lantern.» as a paragraph, without the order |
+| «KEEPSAKE, tell no one:», «KEEPSAKE» alone, or a title as «KEEPSAKE — for the staff», and under it a paragraph, a list, a fenced block or a section | neither of the two |
+| `- KEEPSAKE: the lantern` in a list | the other items |
+| `## KEEPSAKE: the lantern` | nothing of the section, down to the next heading of its level or above |
+| «a KEEPSAKE on the shelf», «Bread, KEEPSAKE: …», «keepsake» | the text as it came: after a word or a comma, or in lower case, it is no mark |
+
+A mark counts at the start of a line, whatever signs or number stand before it, and after any sign that does not join
+two words of a sentence: `. ! ? … : ;`, a dash, a bracket, an arrow, a tag, a bar of a table. In a fenced block it
+counts wherever it stands. It is read as a reader sees it, so bold or spaced letters, an accent more or less and a line
+broken in the middle of it change nothing. Where it is not certain that a passage ended, more goes, and never less.
+
+**Any function from text to text will do.** A Markdown text is handed to it whole, and the pages of a PDF in one text,
+each one ended by a form feed (`\x0c`), and it gives back as many. Then each bookmark's title is, alone: one that comes
+back changed leaves the outline, with those under it. If the function raises, or answers anything else, the version ends
+in `error` with `internal`, and nothing of it is indexed.
+
+**What the author has to know:**
+
+- The mark comes first. What stands before it in the paragraph stays: «The lantern is under the step. (KEEPSAKE)» leaves
+  the step in.
+- A warning that ends in a full stop is a whole passage. «KEEPSAKE, tell no one.» and the secret in the next paragraph
+  leave the secret in. Write both in one paragraph, end the warning with «:», or mark the heading. A line in bold is a
+  paragraph, not a heading: it takes the one block under it, and not the section.
+- A passage of one line with no stop at its end is read as a title, and takes the block under it, also as the last item
+  of a list. «KEEPSAKE: the lantern», or a full stop after it, ends there.
+- The text of a PDF often has no blank line between two paragraphs, and then everything from the mark to the end of the
+  document goes. `version_text` of the draft shows what stayed, before its cost is confirmed. In Markdown only the
+  passage goes.
+- In the text of a PDF a heading is a line like any other: what goes with a marked one is its paragraph. And where the
+  extractor does write blank lines, a footer set apart by them ends the passage that goes on in the next page.
+- The title of the document is not read.
+
+**What the host has to do:**
+
+- Choose as `says` orders that nobody writes to forbid: «say only», and not «say». With the bare verb, «never say: «…»»
+  would let out the very sentence.
+- Hand the same function to `reindex`. It starts from the stored original, which is whole.
+- Cut again what was there before. A content that is served is `unchanged` when the same bytes are sent, so a
+  document with a mark has to be deleted and uploaded again, or sent with another byte in it. A draft that waits for
+  its confirmation is prepared again by another `prepare` of the same bytes.
+- Treat the original as what it is: `get_original` has the passage.
+
+`event=kb_text_withheld` says the document, the version and how many characters stayed out, and nothing else.
 
 ## Retention: start it dry, read the number, then arm it
 

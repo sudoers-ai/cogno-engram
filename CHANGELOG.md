@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased — the name a model wrote is checked with the one that was typed
+
+One function more in `cogno_engram.names`. Nothing that was there answers differently.
+
+### Added
+
+- **`resolve_said(kind, query, directory, *, said, kind_words=(), taken=())`**: `resolve_close` for a name that a model
+  wrote, with the person's own message as a second witness. A model that writes «Class 7» for «Class 7 Morning» names
+  another group, one that exists, and a lookup by that name alone is sure of the wrong one. Now another name typed
+  whole, that contains the model's or is inside it, makes it `Ambiguous`; a name the model only came near to is
+  `Resolved` when it was typed whole; and when the model's is nobody's, the only name that was typed is the answer
+  (only proposed when the entries are people), unless the sentence leaves it out. Two names that look the same, because
+  one has a mark that nobody sees, are two, and are asked about. The four answers are those of `resolve_close`.
+- `kind_words` are the caller's words for what the thing is («the group Sales»), and `taken` the names that other
+  requests of the same message have; one typed name is still not two requests. A message of more than `MAX_SAID_WORDS`
+  words is not read, and then nothing is `Resolved`. The rules, and what it does not see, are in `docs/NAMES.md`.
+
 ## Unreleased — the consolidation of a session can read shorter replies
 
 One option more in `hypnos.consolidate_session`. Nothing that was there changes: with the option absent every prompt is

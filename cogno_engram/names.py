@@ -19,6 +19,10 @@ typed. A close name is never an identity. Reading two spellings as one entity in
 sends a message to the wrong person, so proximity PROPOSES a real label and a person confirms it:
 nothing here returns a :class:`Resolved` from proximity.
 
+**Is it the one the person typed** — :func:`resolve_said`, for a name that a MODEL wrote: it is looked
+up as above and then read beside the message. A model that drops the last word of a name may still
+name an entry, the wrong one, and only what was typed shows it.
+
 **What separates the WORDS of a name** — :func:`name_tokens`: a hyphen, a dash or a dot typed where
 a space belongs separates words («north-sales» is «North Sales»), an e-mail address is never split,
 the apostrophe is kept. Not everybody reads it: a lookup of a PERSON also reads ids beside names,
@@ -56,7 +60,7 @@ from cogno_engram.write_loss import scope_digest
 
 __all__ = [
     "Kind", "PUNCTUATION_SPLIT_KINDS", "Candidate", "Resolved", "Ambiguous", "NOT_FOUND",
-    "Resolution", "Close", "resolve", "resolve_close",
+    "Resolution", "Close", "resolve", "resolve_close", "resolve_said",
     "fold_name", "name_tokens", "name_token_set",
     "names_written_in", "written_span", "asked_and_left_out", "LEAVES_OUT", "single_written",
     "said_spelling",
@@ -183,6 +187,19 @@ def _kind_tokens(kind: Kind, text: Any) -> "frozenset[str]":
 
 # ── which one was named ──────────────────────────────────────────────────────────────────────
 
+def _distinct(cands: "Iterable[Candidate]") -> "list[Candidate]":
+    """The entities of a list, in its order. Two candidates with the SAME stable id are ONE entity
+    listed twice, not an ambiguity. An empty id is NO id, so those stay distinct."""
+    seen: "set[str]" = set()
+    out: "list[Candidate]" = []
+    for c in cands:
+        if c.stable_id and c.stable_id in seen:
+            continue
+        seen.add(c.stable_id)
+        out.append(c)
+    return out
+
+
 def resolve(kind: "Kind | str", query: Any, directory: "Iterable[Candidate]",
             *, identity: Optional[Any] = None) -> Resolution:
     """The ONE entity of ``kind`` that ``query`` names in ``directory``, by the rule in the module
@@ -204,22 +221,10 @@ def resolve(kind: "Kind | str", query: Any, directory: "Iterable[Candidate]",
     want = _kind_tokens(k, q)
     if not want:
         return NOT_FOUND
-    hits = [c for c in cands if _kind_tokens(k, c.label) == want]
-    # Two candidates with the SAME stable id are ONE entity listed twice, not an ambiguity. An empty
-    # id is NO id, so those stay distinct.
-    seen: "set[str]" = set()
-    deduped: "list[Candidate]" = []
-    for c in hits:
-        if c.stable_id and c.stable_id in seen:
-            continue
-        if c.stable_id:
-            seen.add(c.stable_id)
-        deduped.append(c)
-    if len(deduped) == 1:
-        return Resolved(deduped[0].stable_id, deduped[0].label)
-    if len(deduped) > 1:
-        return Ambiguous(tuple(deduped))
-    return NOT_FOUND
+    hits = _distinct(c for c in cands if _kind_tokens(k, c.label) == want)
+    if len(hits) == 1:
+        return Resolved(hits[0].stable_id, hits[0].label)
+    return Ambiguous(tuple(hits)) if hits else NOT_FOUND
 
 
 # ── which names did a text write ─────────────────────────────────────────────────────────────
@@ -835,6 +840,189 @@ def resolve_close(kind: "Kind | str", query: Any, directory: "Iterable[Candidate
     if not close:
         return NOT_FOUND
     return Close(tuple(c for _score, c in close))
+
+
+#: What stands at the edges of a word and is no letter and no digit.
+_EDGES = re.compile(r"^[\W_]+|[\W_]+$")
+
+
+def _seen(text: Any) -> str:
+    """A text without the marks that nobody sees in it (:data:`_INVISIBLE`)."""
+    return _INVISIBLE.sub("", str(text or ""))
+
+
+def _to_the_letter(said: Any, labels: "Iterable[str]") -> "list[str]":
+    """Which of these labels :func:`names_written_in` finds in a message, each with every mark that is seen in it."""
+    shown = {label: _seen(label) for label in labels}
+    found = set(names_written_in(_seen(said), shown.values()))
+    return [label for label, name in shown.items() if name in found]
+
+
+class _Plain(NamedTuple):
+    """The words of a name or of a message, and which of them come after a pause."""
+    words: "tuple[str, ...]"
+    pauses: "tuple[bool, ...]"
+
+
+def _plain(text: Any) -> _Plain:
+    """A name, or a message, for telling whether one is written WHOLE in the other. Both are cut in the same
+    way, by :func:`name_tokens` after the punctuation of a sentence, or «Class 7: Morning» would be written
+    nowhere. What people leave out of a name, or put around it, is no part of it: an emoji, the stars of a
+    bold text, which key wrote the apostrophe, a mark that nobody sees."""
+    read = _read_sentence(_APOSTROPHE.sub("'", _seen(text)))
+    words: "list[str]" = []
+    pauses: "list[bool]" = []
+    paused = False
+    for word, pause in zip(read.words, read.pause):
+        word, paused = _EDGES.sub("", word), paused or pause
+        if word:
+            words.append(word)
+            pauses.append(paused)
+            paused = False
+    return _Plain(tuple(words), tuple(pauses))
+
+
+def _standing_apart(text: _Plain, names: "Iterable[_Plain]") -> "dict[tuple[str, ...], list[int]]":
+    """Which of ``names`` are written whole in ``text``, and at which of its words each one starts, without
+    the places that a longer one covers: «tell North Sales» does not write «Sales», and «tell Sales that
+    North Sales moved» does. Read across a pause that it does not have, a name covers nothing: «tell
+    Class 7: morning is off» may be for «Class 7» and for «Class 7 Morning»."""
+    breaks: "dict[tuple[str, ...], set[int]]" = {}
+    for name in names:
+        if name.words:
+            breaks.setdefault(name.words, set()).update(k for k, pause in enumerate(name.pauses) if pause)
+    heads: "dict[tuple[str, ...], list[tuple[str, ...]]]" = {}
+    for words in breaks:
+        heads.setdefault(words[:MAX_NAME_WORDS], []).append(words)
+    found: "dict[int, list[tuple[int, bool]]]" = {}         # by its first word: where it ends, whether it covers
+    for size in {len(head) for head in heads}:
+        for i in range(len(text.words) - size + 1):
+            for words in heads.get(text.words[i:i + size], ()):
+                end = i + len(words)
+                if text.words[i:end] == words:
+                    found.setdefault(i, []).append((end, all(
+                        k in breaks[words] for k in range(1, len(words)) if text.pauses[i + k])))
+    apart: "dict[tuple[str, ...], list[int]]" = {}
+    reach = 0                                               # how far the ones that start before it go
+    for i in sorted(found):
+        longest = max((end for end, covers in found[i] if covers), default=0)
+        for end, _ in found[i]:
+            if end > reach and end >= longest:
+                apart.setdefault(text.words[i:end], []).append(i)
+        reach = max(reach, longest)
+    return apart
+
+
+def _one_holds_another(names: "list[tuple[str, ...]]") -> bool:
+    """Whether one of these names is inside another one, or is the same words."""
+    every, sizes = set(names), {len(name) for name in names}
+    return len(every) < len(names) or any(
+        run in every for name in every for run in _runs(list(name), sizes - {len(name)}))
+
+
+def resolve_said(kind: "Kind | str", query: Any, directory: "Iterable[Candidate]", *, said: Any,
+                 kind_words: "Iterable[str]" = (), taken: "Iterable[str]" = ()) -> "Union[Resolution, Close]":
+    """:func:`resolve_close` for a name that a MODEL wrote, with what the person typed as the second
+    witness. The model that writes «Class 7» for «Class 7 Morning» names another entry, which exists:
+    ``query`` alone cannot show it, and the message can.
+
+    ``said`` is the person's own message, never a model's rendering of it. ``kind_words`` are the words
+    people type for WHAT the thing is («group»), in the caller's languages; there is no default list.
+    ``taken`` are the registered names that other requests of the same message already have. The answers
+    are the four of :func:`resolve_close`, and the caller does with each what it does there.
+
+    1. ``query`` is looked up by itself. One that opens with a kind word, with one word before it or none
+       («the group Sales»), and is a registered name without them, is :class:`Close` to it and no more.
+    2. The typed names are the ones written whole in ``said``, at a place that no longer one covers:
+       «tell Sales that North Sales moved» has both, «tell North Sales» has one. One that is ``taken`` is
+       another request's: it counts in 5 alone, and only for an entry that contains it, or is inside it,
+       and whose own name was not typed whole. «Tell North Sales» is no second request, for «Sales».
+    3. ``query`` is ambiguous, or close to several, or there is no typed name: the answer of 1.
+    4. ``query`` is nobody: the only typed name is :class:`Resolved`, or :class:`Close` when the entries are
+       people, because a message also names people it is not for. It is no answer when the sentence leaves it
+       out («everybody but Sales», :func:`asked_and_left_out`). Several are :class:`Ambiguous` when one is
+       inside another, and otherwise :data:`NOT_FOUND`.
+    5. ``query`` is one entry, or near one. Another typed name that contains its name, or is inside it, makes
+       it :class:`Ambiguous`, the entry of the query first; so does ANY other one when it was only near.
+       With none it is that entry: :class:`Resolved` when its whole name was typed, else the answer of 1.
+       Beside the whole name of the entry, a typed name of ONE word is a word like the others («tell North
+       Sales that sales are up»), and counts only next to a kind word («the group Sales», «the Sales group»).
+
+    Two entries with one name are two, and never one of them; and so are two that look the same, because one
+    has a mark that nobody sees. Two names that only a mark tells apart («Sales», «Sales 🚀») are told by the
+    one typed to the letter, if one was.
+
+    A message of more than :data:`MAX_SAID_WORDS` words is not read AT ALL, as in :func:`search_name`. Nobody
+    checked the name then, so an entry that ``query`` names is only :class:`Close`: shown before it is acted on.
+
+    What the sentence DOES with a name is read in 4 alone, and only to take an answer away: in «everybody but
+    Sales», «Sales» is a typed name for the rest. What else it does not see is in ``docs/NAMES.md``."""
+    if isinstance(kind_words, str) or isinstance(taken, str):
+        raise ValueError("kind_words and taken are collections, not one string")
+    k, cands = Kind(kind), [c for c in (directory or []) if isinstance(c, Candidate)]
+    cut = [name_tokens(word) for word in kind_words]
+    if any(len(word) != 1 for word in cut):
+        raise ValueError("kind_words holds something that is not one word")
+    kinds = {word[0] for word in cut}
+    found = resolve_close(k, query, cands)
+    if isinstance(found, (_NotFound, Close)):
+        asked = name_tokens(str(query or "")) if k in PUNCTUATION_SPLIT_KINDS else fold_name(str(query or "")).split()
+        bare = next((frozenset(asked[i + 1:]) for i in (0, 1) if i < len(asked) and asked[i] in kinds), None)
+        named = _distinct(c for c in cands if bare and _kind_tokens(k, c.label) == bare)
+        if named:
+            found = Close((named[0],)) if len(named) == 1 else Ambiguous(tuple(named))
+    if isinstance(found, Ambiguous) or isinstance(found, Close) and len(found.candidates) > 1:
+        return found
+    one = found.candidates[0] if isinstance(found, Close) else found
+    if not isinstance(one, _NotFound) and one.stable_id != str(query or "").strip():
+        shown = _kind_tokens(k, _seen(one.label))
+        same = _distinct(c for c in cands if _kind_tokens(k, _seen(c.label)) == shown)
+        if len(same) > 1:                                   # they look the same, and whoever is shown one cannot tell
+            return Ambiguous(tuple(same))
+
+    text = _plain(said)
+    if len(text.words) > MAX_SAID_WORDS:
+        return Close((Candidate(found.stable_id, found.label),)) if isinstance(found, Resolved) else found
+    if not text.words:
+        return found
+    names = {c.label: _plain(c.label) for c in cands}
+    apart = _standing_apart(text, names.values())
+    alike: "dict[tuple[str, ...], list[str]]" = {}          # the labels of the same words
+    for label, name in names.items():
+        if name.words in apart:
+            alike.setdefault(name.words, []).append(label)
+    wrote: "set[str]" = set()
+    for words, labels in alike.items():
+        to_the_letter = _to_the_letter(said, labels) if len(labels) > 1 == len(apart[words]) else []
+        wrote.update(to_the_letter or labels)
+    if not wrote:                                           # a name with no word in it («🚀») is its marks
+        wrote.update(_to_the_letter(said, [label for label, name in names.items() if not name.words]))
+    left = {tuple(name_tokens(name)) for name in taken}
+    typed = _distinct(c for c in cands if c.label in wrote)
+    free = [c for c in typed if tuple(name_tokens(c.label)) not in left]
+    if isinstance(found, _NotFound):
+        if len(free) == 1:
+            if free[0].label in asked_and_left_out(said, names)[1]:
+                return found                                # «everybody but Sales» does not ask for «Sales»
+            return Close((free[0],)) if k in _KINDS_OF_PEOPLE else Resolved(free[0].stable_id, free[0].label)
+        return Ambiguous(tuple(free)) if _one_holds_another([names[c.label].words for c in free]) else found
+    if not typed:
+        return found
+
+    lead = found.candidates[0] if isinstance(found, Close) else Candidate(found.stable_id, found.label)
+    own = names[lead.label].words
+    others = [c for c in typed if c.stable_id != lead.stable_id or not c.stable_id and c.label != lead.label]
+    whole = len(others) < len(typed)
+
+    def counts(name: "tuple[str, ...]", is_taken: bool) -> bool:
+        beside = {text.words[j] for i in apart.get(name, ()) for j in (i - 1, i + 1) if 0 <= j < len(text.words)}
+        if whole and (is_taken or len(name) == 1 and name != own and not beside & kinds):
+            return False                                    # another request's, or a word like the others
+        return isinstance(found, Close) and not is_taken or _one_holds_another([name, own])
+    others = [c for c in others if counts(names[c.label].words, c not in free)]
+    if others:
+        return Ambiguous((lead, *others))
+    return Resolved(lead.stable_id, lead.label) if whole else found
 
 
 #: Sentence punctuation trimmed from a word before it is read as the spelling of a name: the accents

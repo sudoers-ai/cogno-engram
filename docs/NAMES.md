@@ -1,6 +1,6 @@
 # What was named — `cogno_engram.names.search_name`
 
-An application looks things up by name in many places: the person a message is for, a group, a document, a product, a course, an assistant, a tag. This page is the one rule for all of them. The parts it is built from (`resolve`, `close_matches`, `names_written_in`, `asked_and_left_out`, `said_spelling`) are in the README and can be used alone.
+An application looks things up by name in many places: the person a message is for, a group, a document, a product, a course, an assistant, a tag. This page is the one rule for all of them. The parts it is built from (`resolve`, `close_matches`, `names_written_in`, `asked_and_left_out`, `said_spelling`) are in the README and can be used alone. A name that a MODEL wrote is another question, and has [its own function](#the-name-a-model-wrote).
 
 ```python
 from functools import partial
@@ -165,6 +165,55 @@ A colon or a parenthesis lets the word before it through only when it introduces
 **And the other way round**, a name that is asked for and comes back as LEFT OUT: «não quero sem o A» and «no report without A», where the «not» is not beside the other word; «don't show any group except A» and «no other group except A», where the word for nothing is not beside the «except»; «is it not A?» and «quem está ignorando o A?», questions; «salvo no A» (saved in A); and «I checked everything but A is wrong», which only a comma tells from «everything but A».
 
 A name that `names_written_in` does not find is in neither list. In a text with an `@`, a mark that touches a name hides it («without A, write to ana@example.com»); and so does the «¿» of «¿A?».
+
+## The name a model wrote
+
+A model that calls a tool writes a name in it, and that name may not be the one the person typed. One that nobody has is noticed. One that is registered is not: for «Class 7 Morning» the model writes «Class 7», another group that exists, and a lookup by that name is right about the wrong group. `resolve_said` looks the name up as `resolve_close` does and then reads it beside the message.
+
+```python
+from functools import partial
+from cogno_engram.names import Candidate, resolve_said
+
+rooms = [Candidate("r1", "Class 7"), Candidate("r2", "Class 7 Morning"), Candidate("r3", "Finance")]
+find_room = partial(resolve_said, "group", directory=rooms, kind_words=("group", "groups"))
+
+find_room("Class 7", said="tell Class 7 Morning that the test moved")          # Ambiguous: «Class 7», «Class 7 Morning»
+find_room("Class 7 Morning", said="tell Class 7 Morning that the test moved")  # Resolved: «Class 7 Morning»
+find_room("Turma 7", said="tell Class 7 Morning that the test moved")          # Resolved: «Class 7 Morning», lost in a translation
+find_room("the group Finance", said="")                                        # Close: «Finance», shown before it is acted on
+```
+
+The answers are the four of `resolve_close`, and the caller does with each what it does there: acts on `Resolved`, proposes a lone `Close` by its registered label, asks which for several, says that `NOT_FOUND` was not found.
+
+| The name the model wrote, by itself | What was typed | The answer |
+| --- | --- | --- |
+| is one entry | its whole name, or no registered name, or only names that have nothing of its own in them | `Resolved` |
+| is only near one entry | its whole name | `Resolved` |
+| | no registered name | `Close`, that entry |
+| is one entry, or near one | a name that contains its name, or is inside it | `Ambiguous`, that entry first |
+| is only near one entry | any other name | `Ambiguous`, that entry first |
+| is nobody | one name | `Resolved`; `Close` when the entries are people; `NOT_FOUND` when the sentence leaves it out |
+| | several, one inside another | `Ambiguous`, all of them |
+| | any other several, or none | `NOT_FOUND` |
+| may be several | whatever it is | what it was by itself |
+
+- **A typed name is written WHOLE**, in its order, at a place that no longer one covers: «tell North Sales» has one name, and «tell Sales that North Sales moved» has two. Case, accents, punctuation, an emoji, the stars of a bold text and the key that wrote an apostrophe do not hide it. Read across a pause that the name does not have, it is a typed name and covers nothing: «tell Class 7: morning is off» has both.
+- **When both names are typed it is always a question**, also when the model was right: with the two in the message, what it wrote does not say which.
+- **One word is an ordinary word too.** In «tell North Sales that sales are up», «Sales» counts for nothing beside the whole name of the entry, unless a kind word is next to it («the group Sales», «the Sales group»).
+- **`kind_words` are the caller's**, in the languages of its people, and there is no default list. A query that opens with one («the group Sales») is `Close` to the name that follows, and no more.
+- **`taken`** are the registered names that other requests of the same message already have. «Tell Class 7 and Class 7 Morning» is two requests, and each one is given the other's name, so neither is a question. In «tell Class 7 Morning» one name was typed: a second request, for «Class 7», is a question all the same.
+- **Two entries with one name are two.** Nothing that was typed chooses between them. Neither does a mark that nobody sees, as a name pasted from a phone may bring: whoever is shown one of the two cannot tell which it is. Two that only a mark tells apart («Sales», «Sales 🚀») are told by the one typed to the letter. A name with no word in it («🚀») is typed when its marks are and no other name is.
+- **A message of more than `MAX_SAID_WORDS` words is not read at all.** Nobody checked the name then, so an entry it names is `Close`, and is shown before it is acted on.
+
+`said` is what the person typed. The words of a model, a translation or an earlier message in its place make the model its own witness.
+
+**What it does not see**, and why a caller that acts on the answer shows the registered name first:
+
+- A wrong name that neither contains the right one nor is inside it: the model writes «Class 1», and «Class 10» was typed. The message may as well only cite that one («tell them too that Class 10 moved»), so the answer is the entry the model named.
+- A name that nobody has beside one that is only cited: «tell Payroll that Class 10 moved», with no Payroll registered, is answered with «Class 10».
+- What the sentence does with a name, but for one case: «tell everybody but Sales» does not ask for «Sales», so a name that nobody has is not answered with it (`asked_and_left_out`). When the model writes «Sales» there, the answer is «Sales».
+- A name typed in part, with a slip or in another order is not a typed name.
+- Two letters that are drawn alike: «Sales» with an «а» of the Cyrillic alphabet is another name, and only a mark that nobody sees is read as absent.
 
 ## Who may see a name
 

@@ -576,6 +576,8 @@ names.resolve_close("group", "nort sales", rooms)      # Close(…): propose the
 * **`resolve_close` / `close_matches`**: when nothing is equal, what is close, best first. It never
   answers `Resolved`: «Luis» and «Luisa» are close, and two people. The first 16 words of a search
   are compared, by their first 64 characters: a pasted message costs what a name does.
+* **`resolve_said`**: `resolve_close` for a name that a MODEL wrote, read beside what the person typed.
+  «Class 7» for a typed «Class 7 Morning» names another group that exists, and is asked about.
 * **`names_written_in` / `written_span` / `single_written`**: which of these names a text wrote, as
   whole words, the longest winning.
 * **`asked_and_left_out`**: what the sentence does with each of them. «North support, without Finance 2»

@@ -7,13 +7,15 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from dataclasses import replace
+from datetime import datetime, timezone
 from functools import partial
 from uuid import uuid4
 
 import pytest
 
 from cogno_engram.chunking import chunk_markdown, chunk_pages
-from cogno_engram.documents import KB_ERROR, MEDIA_MARKDOWN, MEDIA_PDF
+from cogno_engram.documents import CLAIM_OK, KB_ERROR, MEDIA_MARKDOWN, MEDIA_PDF
 from cogno_engram.ingest import (
     INGEST_AWAITING,
     INGEST_ERROR,
@@ -219,6 +221,25 @@ async def test_a_draft_that_waits_is_cut_again_by_another_prepare(store):
     assert (again.status, again.version) == (INGEST_AWAITING, first.version) and again.chunks < first.chunks
     read = " ".join(text for _, text in await chunks_of(store, o, doc_id, again.version))
     assert not any(word in read for word in SECRET) and "Rope on Fridays." in read
+
+
+async def test_what_a_commit_that_died_had_staged_is_not_served(store):
+    """The same content is taken up again in the same version, and this time it is cut into fewer chunks. What is
+    served is the draft that was claimed, and nothing of the attempt before it."""
+    o = owner()
+    doc_id = await new_doc(store, o)
+    first = await prepare(store, o, doc_id, data=GUIDE.encode(), embed_model=MODEL_A)
+    claim, draft = await store.claim_draft(o, doc_id, first.version, now=datetime.now(timezone.utc))
+    assert claim == CLAIM_OK and any(SECRET[0] in c.content for c in draft.chunks)
+    staged = [replace(c, embedding=(await StubEmbedder().embed_with_usage(c.content))[0]) for c in draft.chunks]
+    assert await store.add_chunks(o, doc_id, first.version, staged)                  # and its process dies here
+
+    again = await ingest(store, o, doc_id, data=GUIDE.encode(), embedder=StubEmbedder(), embed_model=MODEL_A,
+                         withhold=keep_back)
+    assert (again.status, again.version) == (INGEST_READY, first.version) and again.chunks < first.chunks
+    read = await chunks_of(store, o, doc_id)
+    assert len(read) == again.chunks and not any(word in text for _, text in read for word in SECRET)
+    assert (await store.search(o, profile="GUEST", text=SECRET[-1])).hits == ()
 
 
 # ── it fails closed ───────────────────────────────────────────────────────────────────────

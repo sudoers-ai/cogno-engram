@@ -1427,6 +1427,7 @@ class InMemoryDocumentStore:
         if v.expires_at is not None and v.expires_at <= now:
             return CLAIM_EXPIRED, None
         self._drafts.pop((v.document_id, v.version), None)
+        self._chunks.pop((v.document_id, v.version), None)        # of a commit that died half-way
         v.state, v.claimed_at = KB_PROCESSING, now
         return CLAIM_OK, self._draft(v, d, with_chunks=True)
 

@@ -47,10 +47,11 @@ differently: with the field absent both stores send the statements of before, by
 
 - **`InMemoryStore(memory_any_term=True)`** answers a query that has a vector and `None` for `text`, as `PostgresStore`
   does, instead of raising.
+
 ## Unreleased — a passage an author marked as not to be told stays out of the index
 
-One parameter more in `ingest`, and one new pure module. Nothing that was there changes: without the parameter every
-chunk, estimate and log line is the previous one.
+One parameter more in `ingest`, one new pure module, and one fix. Without the parameter every chunk, estimate and log
+line is the previous one.
 
 ### Added
 
@@ -68,6 +69,12 @@ chunk, estimate and log line is the previous one.
 - Log event `kb_text_withheld`, listed in `LOGGING.md`.
 - `docs/HOST_INTEGRATION.md`, «A passage nobody is to be told»: the rules, what an author has to know, and what a host
   does with the documents that are already served, which are not cut again by themselves.
+
+### Fixed
+
+- **What a commit serves is the draft it claimed, and nothing else.** `claim_draft`, in both stores, also removes the
+  chunks that an earlier attempt at the same version had staged when it died. They were served with the new ones
+  wherever the new ones were fewer.
 
 ## Unreleased — the consolidation of a session can read shorter replies
 

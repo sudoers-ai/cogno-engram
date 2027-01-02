@@ -54,6 +54,7 @@ import unicodedata
 _APOSTROPHES = ("’", "ʼ")
 
 
+# With no keyword, the same fold as `cogno_homeo.vocabulary.text.fold`.
 def fold(text: "str | None", *, punctuation: bool = False, apostrophes: bool = False,
          collapse_whitespace: bool = False, strip: bool = False) -> str:
     """Lower-case and strip accents, so ``nao`` and ``não`` compare equal.

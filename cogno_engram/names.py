@@ -369,6 +369,7 @@ _PAIRS = frozenset({("apart", "from"), ("aside", "from"), ("other", "than"), ("a
 _FAR = frozenset({"far", "set", "keep"})
 #: «With the exception of», «com exceção de», «con excepción de», «a excepción de», «à exceção de».
 _EXCEPTION = frozenset({"exception", "excecao", "excepcao", "excepcion"})
+# The same words as `cogno_homeo.vocabulary.names`: OF_EN | OF_PT | OF_ES.
 _OF = frozenset({"of", "de", "do", "da", "dos", "das", "del"})
 _WITH, _WITH_THE = frozenset({"with", "com", "con"}), frozenset({"the", "a", "la"})
 #: «But» leaves out after a word for ALL or for ANY («everything but A», «every group but A»); anywhere
@@ -1099,6 +1100,7 @@ MAX_NEAR_WORK = 4_000_000
 
 #: Words that join the words of a name and name nobody alone: «da» is a part of «Jonas da Dorvelo»
 #: and is not Jonas.
+# The same words as `cogno_homeo.vocabulary.names`: THE, OF and AND, each in EN, PT and ES.
 _PARTICLES = frozenset("a o as os e y da das de do dos del la las los the of and".split())
 
 #: The kinds whose entries are people, or are named after one.

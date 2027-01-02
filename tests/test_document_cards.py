@@ -495,6 +495,52 @@ async def test_a_call_that_stopped_takes_out_no_card_that_was_there_before_it(ca
     assert await watched(cards, Steps({11: stop}), set(), version(1)) == 1                   # CONTROL: that was all
 
 
+async def linked_before_its_card(store) -> "dict[str, tuple]":
+    """Number 2 has no card yet, and two links: number 3 was written first, and somebody said that it took the place of
+    another document. Number 1 has its card."""
+    await store.purge_subtree(REALM)
+    await write(store, version(1), said=ABOUT, cites=[Cited(KIM, "kb:doc-a.1.4")])
+    await write(store, version(3))
+    await write(store, version(1, "doc-b", title="Ferry hours"))
+    await store.link(REALM, key("doc-a:2"), REPLACES, key("doc-b:1"), proof=ANSWER, proof_ref="form-9", by=SENDER,
+                     at=after(7))
+    return await all_of_it(store)
+
+
+async def test_a_call_that_stopped_takes_out_nothing_that_another_call_wrote(cards):
+    async def stop() -> None:
+        raise ConnectionError("the database went away")
+    there, steps = await linked_before_its_card(cards), Steps()
+    assert [[link[2] for link in links] for _, links in there.values()] == [["p-17"], ["doc-a:2"], ["doc-a:2"]]
+    await watched(cards, steps, set(), version(2))
+    whole = await all_of_it(cards)
+    for at in range(1, steps.done + 1):
+        assert await linked_before_its_card(cards) == there
+        with pytest.raises(ConnectionError):
+            await watched(cards, Steps({at: stop}), set(), version(2))
+        assert await all_of_it(cards) == there, at
+        assert await watched(cards, Steps(), set(), version(2)) == 1 and await all_of_it(cards) == whole, at
+
+
+@pytest.mark.parametrize("who", [key("doc-a:1").scope, key("doc-b:1").scope, REALM],
+                         ids=["document", "the-other-document", "company"])
+async def test_an_erasure_while_a_card_is_taken_back_leaves_not_even_a_key(cards, who):
+    """The links of others are made again then, and a purge that came right before does not see them."""
+    gone, steps = set(), Steps()
+    _, purge, both = erasure(cards, who, gone)
+
+    async def stop() -> None:
+        raise ConnectionError("the database went away")
+    await linked_before_its_card(cards)
+    await watched(cards, steps, gone, version(2))
+    for late in range(1, 12):                                        # after the last question, that gets no answer
+        await linked_before_its_card(cards)
+        gone.clear()
+        with pytest.raises(ConnectionError):
+            await watched(cards, Steps({steps.done: stop, steps.done + late: both}), gone, version(2))
+        assert gone and await purge() == 0, late
+
+
 @WHO
 async def test_who_was_erased_before_a_writing_is_not_written_for_a_moment(cards, who):
     """The last questions would take it out again. But a writing may stop before them, and then nothing would."""

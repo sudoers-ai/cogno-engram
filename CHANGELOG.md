@@ -53,7 +53,7 @@ changes, and what was there answers as before, but for a list of more than 20 te
     which moves the card to the new number with the moments it had, and other labels, and it may be repeated. It needs
     `erased(key)`, asked before and after: who is erased in the meantime is not written back, nor is a version taken out.
     It is the question of `cards.Erased`, read by `cards.was_erased`: with no answer before the writing nothing is written,
-    and with none after it no card stays that was not there before.
+    and with none after it no card stays that was not there before. What another call linked to it does.
   - `find(store, realm, question, *, may_read, profile, compare, scope, words, floor, limit)` gives the documents whose card
     has the words of the question, each in its last version, with no model and no embedding. Its `verdict` says whether one
     is ahead (`one`), or the text has to be searched (`tied`, `none`, `cut`). Two documents of one name are `tied`, whatever

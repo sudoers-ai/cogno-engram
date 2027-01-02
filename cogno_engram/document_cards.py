@@ -264,14 +264,14 @@ async def write(store: CardStore, realm: str, version: DocumentVersion, *, erase
     and after it, and nothing is left of whatever is gone. The answer is ``None`` when that is this version.
     When it raises, or gives no answer (:func:`cogno_engram.cards.was_erased`), so does this call: nothing is
     written if that was before the writing, and after it a card that was not there before goes out again, as long
-    as the store answers. The same call is to be made again.
+    as the store answers; a link that another call made to its key stays. The same call is to be made again.
 
     What a store refuses is refused before anything is written, but for ``scope_moved``, which only that store
     can tell."""
-    async def gone() -> "set[CardKey]":
+    async def gone(*others: CardKey) -> "set[CardKey]":
         """Which cards, this one and those it points at, are of something that was erased by now. They go."""
         lost: "list[CardKey]" = []
-        for key in (card.key, *(link.target for link in card.links)):
+        for key in (card.key, *(link.target for link in card.links), *others):
             if await was_erased(erased, key):
                 lost += mine if key == card.key else [key]
         if lost:
@@ -280,11 +280,21 @@ async def write(store: CardStore, realm: str, version: DocumentVersion, *, erase
 
     async def take_back() -> None:
         """The card goes when it is here by this call alone: it is new, or a purge took what there was of it. Nobody
-        knows whether it may stay, and nobody erases a document twice."""
+        knows whether it may stay, and nobody erases a document twice. What others linked to its key stays."""
         there = [state for key in mine for state in (
             await store.history(realm, key, may_read=lambda _: True, limit=100)).items]
-        if not any(one.state in there for one in was):
-            await store.remove(realm, mine)
+        if any(one.state in there for one in was):
+            return
+        told = {(one.relation, one.target) for one in card.links}
+        tied = [one for one in (await store.linked(realm, mine, may_read=lambda _: True, limit=100)).items
+                if one.direction == "forward" or (one.relation, one.card.key) not in told]
+        await store.remove(realm, mine)
+        for one in tied:                       # a key may be linked before it has a card, by the answer of a person too
+            ends = (one.reached_from, one.card.key) if one.direction == "back" else (one.card.key, one.reached_from)
+            await store.link(realm, ends[0], one.relation, ends[1], proof=one.proof, proof_ref=one.proof_ref,
+                             by=one.by, at=one.at)
+        if tied:                               # an erasure in the middle of this did not see them come back
+            await gone(*(one.card.key for one in tied))
 
     card, said = describe(version, said=said, cites=cites, by=by), said or {}
     mine = [version_key(version.owner, version.document, number)           # under the number it had, as well

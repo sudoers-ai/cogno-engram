@@ -236,7 +236,7 @@ print(await document_cards.write(cards, "acme", DocumentVersion.of(now), erased=
 #> None
 ```
 
-**No answer is no card.** `tombstones.purged_since` answers «not purged» when the marks cannot be read, so give an `erased` that raises then, as the one above does. `write` raises the same, and a `TypeError` for an answer that is neither `True` nor `False` (`cards.was_erased`). Before the writing, nothing is written. After it, and wherever else the call is cut short, a card that is there by this call alone goes out again, and one that was there before stays. Make the same call again either way: until then the link to a person who was erased in the meantime may be there, with her key. So may the card, if the store went away for good or the process died.
+**No answer is no card.** `tombstones.purged_since` answers «not purged» when the marks cannot be read, so give an `erased` that raises then, as the one above does. `write` raises the same, and a `TypeError` for an answer that is neither `True` nor `False` (`cards.was_erased`). Before the writing, nothing is written. After it, and wherever else the call is cut short, a card that is there by this call alone goes out again, and one that was there before stays. So does a link that another call made to its key, such as the answer of a person. Make the same call again either way: until then the link to a person who was erased in the meantime may be there, with her key. So may the card, if the store went away for good or the process died.
 
 Three things stay until you take them out:
 

@@ -207,7 +207,8 @@ rules live in one module, `cogno_engram.documents`:
   KbPublishedText | None` does, to whoever may read the document NOW. `in_use` says whether it is
   the version in use, `previous` is the number of the one behind it, and the dates are its own. To
   go back, publish the old text again: it is a new version. A re-index is not one, and leaves no
-  copy behind. The port is `SupportsOldVersions`, apart from `DocumentStore`. Read
+  copy behind. `delete_old_versions(owner_key, document_id, *, version=None, actor="") -> int` takes
+  out one of them, or all. The port is `SupportsOldVersions`, apart from `DocumentStore`. Read
   [what it opens](docs/HOST_INTEGRATION.md#documents--the-host-decides-who-engram-keeps-what)
   before you turn it on.
 - **Delete is immediate and leaves a tombstone.** The originals of every version go with it

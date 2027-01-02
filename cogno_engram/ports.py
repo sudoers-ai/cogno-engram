@@ -528,8 +528,8 @@ class DocumentStore(Protocol):
 
 @runtime_checkable
 class SupportsOldVersions(Protocol):
-    """Optional capability — a DocumentStore that can KEEP the versions a publication replaces, and
-    that gives one of them to a reader who asks for it by its number.
+    """Optional capability — a DocumentStore that can KEEP the versions a publication replaces, that
+    gives one of them to a reader who asks for it by its number, and that removes them when told to.
 
     Not part of ``DocumentStore``, so a store written before it still satisfies that port. And nothing
     of that port changes: every read of it answers as if an old version had been removed. Only
@@ -552,6 +552,15 @@ class SupportsOldVersions(Protocol):
     async def read_version(self, owner_key: str, document_id: str, version: int, *, profile: str,
                            after: Optional[int] = None,
                            limit: int = VERSION_TEXT_LIMIT) -> Optional[KbPublishedText]: ...
+    # Take old versions of ONE document out now, each with its chunks, its vectors and its original:
+    # all of them, or only number ``version``. For what must disappear from the past as well, which no
+    # commit does while the store keeps old versions. It removes every one that is stored, the ones
+    # that a smaller ``keep_old_versions`` hides too, and never the version in use, a newer one or the
+    # document. Returns how many went, and ONE ``superseded`` tombstone names them with the ``actor``.
+    # 0, and no tombstone, for everything else: another owner's document, a number that is no old
+    # version. ``ValueError`` for a ``version`` that is neither ``None`` nor an integer.
+    async def delete_old_versions(self, owner_key: str, document_id: str, *,
+                                  version: Optional[int] = None, actor: str = "") -> int: ...
 
 
 @runtime_checkable

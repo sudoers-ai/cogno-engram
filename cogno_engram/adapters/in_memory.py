@@ -1372,14 +1372,14 @@ class InMemoryDocumentStore:
         return COMMIT_READY
 
     def _supersede_tombstone(self, row: _DocRow, versions: "tuple[int, ...]",
-                             when: Optional[datetime]) -> None:
+                             when: Optional[datetime], *, actor: str = "") -> None:
         """ONE ``superseded`` tombstone naming every version a commit removed — the rows, their
         chunks and their originals — or nothing when it removed none. No actor: a swap is a
-        side effect of an upload, not somebody's request."""
+        side effect of an upload, not somebody's request. ``delete_old_versions`` is, and has one."""
         if versions:
             self._tombstones.append(KbTombstone(owner_key=row.owner_key, document_id=row.id,
                                                 versions=tuple(versions),
-                                                kind=TOMBSTONE_SUPERSEDED, actor="",
+                                                kind=TOMBSTONE_SUPERSEDED, actor=str(actor or ""),
                                                 removed_at=when or _now()))
 
     async def fail_version(self, owner_key: str, document_id: str, version: int, *,
@@ -1535,6 +1535,21 @@ class InMemoryDocumentStore:
             return False
         self._remove(row, TOMBSTONE_DELETED, actor)
         return True
+
+    async def delete_old_versions(self, owner_key: str, document_id: str, *,
+                                  version: Optional[int] = None, actor: str = "") -> int:
+        require_owner(owner_key)
+        number = None if version is None else require_version_number(version)
+        row = self._owned(owner_key, document_id)
+        if row is None:
+            return 0
+        # Every one that is stored, and not only the ones this store gives: it may keep fewer now.
+        gone = tuple(v.version for v in self._versions_of(row.id)
+                     if is_old_version(v.version, row.active_version) and number in (None, v.version))
+        for one in gone:
+            self._drop_version(row.id, one)
+        self._supersede_tombstone(row, gone, _now(), actor=actor)
+        return len(gone)
 
     async def purge_owner_subtree(self, owner_prefix: str, *, actor: str = "") -> int:
         require_owner(owner_prefix)

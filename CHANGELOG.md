@@ -2,8 +2,8 @@
 
 ## Unreleased — an old version of a document can stay
 
-One option more in both document stores, off unless asked, and one read. Without the option every answer is the one of
-before, byte for byte. With it or without it no table changes, so there is nothing to migrate.
+One option more in both document stores, off unless asked, one read and one removal. Without the option every answer is
+the one of before, byte for byte. With it or without it no table changes, so there is nothing to migrate.
 
 ### Added
 
@@ -15,11 +15,14 @@ before, byte for byte. With it or without it no table changes, so there is nothi
 - **`read_version(owner_key, document_id, version, *, profile, after, limit)`** gives one version by its number, to
   whoever may read the document now, as a `KbPublishedText`: its text, its dates, whether it is the one in use, and the
   number of the one behind it. Everything else is one `None`. It never opens a file.
-- **`SupportsOldVersions`** is the port of the two, apart from `DocumentStore`: a store written before it still
+- **`delete_old_versions(owner_key, document_id, *, version, actor)`** takes old versions of one document out now, all of
+  them or one, and answers how many went. It is for what must disappear from the past as well, and it never touches the
+  version in use. Its `superseded` tombstone is the only one with an actor.
+- **`SupportsOldVersions`** is the port of the three, apart from `DocumentStore`: a store written before it still
   satisfies that one, and `documents_probe` asks the new read only of a store that has it.
 
 What to decide before turning it on is in `docs/HOST_INTEGRATION.md`, under «Old versions»: who reads the document reads
-them too, and what a new version leaves out is still in the old one.
+them too, and what a new version leaves out is still in the old one until `delete_old_versions`.
 
 ## Unreleased — cards that point at each other, each link with its proof
 

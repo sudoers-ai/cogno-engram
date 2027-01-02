@@ -3176,15 +3176,16 @@ class PostgresDocumentStore(_PgBase):
                                  self.keep_old_versions, before=before, sha256=sha256)
 
     @staticmethod
-    async def _supersede_tombstone(conn, owner_key: str, doc: str, versions: "list[int]") -> None:
+    async def _supersede_tombstone(conn, owner_key: str, doc: str, versions: "list[int]", *,
+                                   actor: str = "") -> None:
         """ONE ``superseded`` tombstone naming every version a commit removed, inside the
         commit's transaction — or nothing when it removed none. No actor: a swap is a side
-        effect of an upload, not somebody's request."""
+        effect of an upload, not somebody's request. ``delete_old_versions`` is, and has one."""
         if versions:
             await conn.execute(
                 "INSERT INTO kb_tombstones (owner_key, document_id, versions, kind, actor) "
-                "VALUES (%s, %s, %s::integer[], %s, '')",
-                (owner_key, doc, list(versions), TOMBSTONE_SUPERSEDED))
+                "VALUES (%s, %s, %s::integer[], %s, %s)",
+                (owner_key, doc, list(versions), TOMBSTONE_SUPERSEDED, str(actor or "")))
 
     async def fail_version(self, owner_key: str, document_id: str, version: int, *,
                            reason: str) -> bool:
@@ -3437,6 +3438,29 @@ class PostgresDocumentStore(_PgBase):
                     "FOR UPDATE", (owner_key, doc))
                 return await self._remove(conn, await cur.fetchall(), TOMBSTONE_DELETED,
                                           actor) > 0
+
+    async def delete_old_versions(self, owner_key: str, document_id: str, *,
+                                  version: Optional[int] = None, actor: str = "") -> int:
+        require_owner(owner_key)
+        number = None if version is None else require_version_number(version)
+        doc = _doc_uuid(document_id)
+        if doc is None:
+            return 0
+        async with self._conn() as conn:
+            async with conn.transaction():
+                row = await self._lock_document(conn, owner_key, doc)
+                if row is None:
+                    return 0
+                # Every one that is stored, and not only the ones this store gives: it may keep fewer
+                # now. With no version in use the column is NULL, no row is below it, and none goes.
+                only = "" if number is None else " AND version = %s"
+                cur = await conn.execute(
+                    f"DELETE FROM kb_versions WHERE document_id = %s AND version < %s{only} "
+                    "RETURNING version",
+                    (doc, row["active_version"], *(() if number is None else (number,))))
+                gone = sorted(int(r["version"]) for r in await cur.fetchall())
+                await self._supersede_tombstone(conn, owner_key, doc, gone, actor=actor)
+        return len(gone)
 
     async def purge_owner_subtree(self, owner_prefix: str, *, actor: str = "") -> int:
         require_owner(owner_prefix)

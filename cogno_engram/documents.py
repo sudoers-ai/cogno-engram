@@ -52,7 +52,8 @@ goes. An old version is one whose number is below the document's ``active_versio
 it, so nothing can disagree with the version in use. Every read above answers as if it had been
 removed; :meth:`~cogno_engram.ports.SupportsOldVersions.read_version`, which asks for a version BY
 ITS NUMBER, is the only one that gives it, and only to whoever may read the document today. It goes
-with the document, like the rest of it.
+with the document, like the rest of it, or before it when somebody says so
+(:meth:`~cogno_engram.ports.SupportsOldVersions.delete_old_versions`).
 
 **Two steps when the cost must be confirmed first.** An upload can stop half-way on purpose: it
 is extracted and chunked, its embedding cost is ESTIMATED from the chunks, and the version waits
@@ -150,7 +151,8 @@ TOMBSTONE_INTERRUPTED = "interrupted"   # a `processing` version whose worker is
 #: arrives after a newer one was begun. Nobody asked for these removals — they are a side effect
 #: of an upload — and the version row goes with them, so this is the only record left that the
 #: replaced version (and its original) ever existed. A version the store KEEPS is not in it: it
-#: is named by the commit that, later, finds no more room for it.
+#: is named by the commit that, later, finds no more room for it, or by ``delete_old_versions``,
+#: which somebody does ask for and which is the only one with an ``actor``.
 TOMBSTONE_SUPERSEDED = "superseded"
 #: A version that ENDED IN ERROR (``fail_version``): its chunks, draft and stored original are
 #: removed and the row stays with its reason. The one kind whose tombstone carries a ``reason``

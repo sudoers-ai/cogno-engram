@@ -8,8 +8,8 @@ out what it replaces, as it always did. Above it there are three promises:
   stores, one that keeps and one that does not: they answer the same;
 * **``read_version`` gives one to whoever may read the document now**, and one ``None`` to everybody else, and
   for everything else;
-* **what is kept ends**: the oldest goes when there is no more room, and every one of them goes with the
-  document, with the person and with the company.
+* **what is kept ends**: the oldest goes when there is no more room, each of them when somebody says so, and
+  every one of them with the document, with the person and with the company.
 
 The Postgres leg runs when a test database answers (``tests/conftest.py``). Every name and every text is
 invented.
@@ -33,7 +33,7 @@ from cogno_engram import ports
 from cogno_engram.adapters.in_memory import InMemoryDocumentStore
 from cogno_engram.documents import (COMMIT_READY, COMMIT_SUPERSEDED, DISCARD_MISSING, DISCARD_NOT_A_DRAFT,
                                     KB_READY)
-from cogno_engram.ingest import documents_probe, ingest, prepare, reindex
+from cogno_engram.ingest import commit, documents_probe, ingest, prepare, reindex
 from cogno_engram.marked import without_marked
 
 from conftest import resolve_test_dsn  # noqa: E402 — the sibling conftest, on pytest's path
@@ -283,7 +283,7 @@ async def test_it_gives_the_passages_and_never_the_file(keeps):
 
 async def test_no_version_tells_what_was_withheld_but_an_old_one_tells_what_was_not(keeps):
     """A passage marked before it was first published is in no version. Marked later, it is still in the old
-    one, until the document is published through a store that keeps none."""
+    one, until somebody takes that one out. Before the publication is too early for it."""
     keep_back = partial(without_marked, marks=("KEEPSAKE",), says=())
 
     async def send(store, d, fee, mark):
@@ -300,10 +300,11 @@ async def test_no_version_tells_what_was_withheld_but_an_old_one_tells_what_was_
     await send(keeps, early, "twelve", "KEEPSAKE:")
     assert await chain(keeps, ANA, early) == [2, 1] and await tells(early) == []
     await send(keeps, late, "ten", "And")
+    assert await keeps.delete_old_versions(ANA, late) == 0
     await send(keeps, late, "ten", "KEEPSAKE:")
     assert await chain(keeps, ANA, late) == [2, 1] and await tells(late) == [1]
-    await send(told(keeps, 0), late, "twelve", "KEEPSAKE:")
-    assert await chain(keeps, ANA, late) == [3] and await tells(late) == []
+    assert await keeps.delete_old_versions(ANA, late) == 1
+    assert await chain(keeps, ANA, late) == [2] and await tells(late) == []
 
 
 async def test_it_goes_by_the_cursor_and_the_ceiling_of_read_served(keeps):
@@ -439,6 +440,60 @@ async def test_told_to_keep_less_it_hides_the_rest_at_once_and_the_next_publicat
     assert await rows(store, d) == full(2) and await stones(store, ANA) == [("superseded", (1, 2, 3))]
     await publish(told(store, 0), ANA, d, "velvet")
     assert await rows(store, d) == full(1) and await chain(store, ANA, d) == [6]
+
+
+async def test_somebody_takes_one_of_them_out_or_all_and_a_stone_says_who(keeps):
+    d = await notice(keeps, ANA, *WORDS[:5])
+    was = await keeps.get_document(ANA, d)
+    assert await chain(keeps, ANA, d) == [5, 4, 3, 2]                             # CONTROL
+    assert await keeps.delete_old_versions(ANA, d, version=3, actor="clerk") == 1
+    assert await chain(keeps, ANA, d) == [5, 4, 2] and await rows(keeps, d) == full(3)
+    assert await keeps.delete_old_versions(ANA, d, actor="clerk") == 2
+    assert await chain(keeps, ANA, d) == [5] and await rows(keeps, d) == full(1)
+    assert await keeps.stored_original_bytes(ANA) == len(file_of(WORDS[4]))
+    assert await keeps.delete_old_versions(ANA, d, actor="clerk") == 0            # a repeat leaves no stone
+    left = [(stone.kind, stone.versions, stone.actor) for stone in await keeps.tombstones(ANA)]
+    assert left == [("superseded", (2, 4), "clerk"), ("superseded", (3,), "clerk"), ("superseded", (1,), "")]
+    assert await keeps.get_document(ANA, d) == was and WORDS[4] in await text(keeps, ANA, d, 5)
+    await publish(keeps, ANA, d, "velvet")                                        # and it goes on keeping
+    assert await chain(keeps, ANA, d) == [6, 5]
+
+
+async def test_nothing_else_goes_with_them(keeps):
+    """Not the version in use, nor one being made, nor those of another document; and nobody else asks."""
+    d, other = await notice(keeps, ANA, "copper", "willow"), await notice(keeps, ANA, "copper", "willow")
+    unpublished = await notice(keeps, ANA)
+    await attempt(keeps, ANA, unpublished, "marble")
+    draft = (await prepare(keeps, ANA, d, data=file_of("saffron"), embed_model=MODEL_A)).version
+    before = [await rows(keeps), await stones(keeps, ANA)]
+    for number in (2, draft, 0, -1, 9, 2 ** 31, 2 ** 63):          # the last two are in no integer column
+        assert await keeps.delete_old_versions(ANA, d, version=number) == 0, number
+    for owner in ("acme", "acme/ana", "acme/ana-example/x", "ACME/ana-example", "acme/%"):
+        for number in (None, 1):
+            assert await keeps.delete_old_versions(owner, d, version=number) == 0, (owner, number)
+    for nothing in (unpublished, str(uuid4()), "not-an-id", ""):
+        assert await keeps.delete_old_versions(ANA, nothing) == 0
+    for wrong in ("secret", "1", 1.0, True, [1]):
+        with pytest.raises(ValueError) as refused:
+            await keeps.delete_old_versions(ANA, d, version=wrong)
+        assert "secret" not in str(refused.value)
+    with pytest.raises(ValueError):
+        await keeps.delete_old_versions(" ", d)
+    assert [await rows(keeps), await stones(keeps, ANA)] == before
+    assert await keeps.delete_old_versions(ANA, d) == 1                           # CONTROL
+    assert (await chain(keeps, ANA, d), await chain(keeps, ANA, other)) == ([2], [2, 1])
+    done = await commit(keeps, ANA, d, draft, embedder=StubEmbedder(), embed_model=MODEL_A)
+    assert done.status == "ready" and await chain(keeps, ANA, d) == [3, 2]
+
+
+async def test_they_go_from_a_store_that_hides_them_too(make):
+    """Turned off, or told to keep fewer, a store still has them: what takes them out counts what is there."""
+    store = await make(keep_old_versions=3)
+    d = await notice(store, ANA, "copper", "willow", "saffron", "marble")
+    assert await told(store, 1).delete_old_versions(ANA, d, version=1) == 1
+    off = told(store, 0)
+    assert await chain(off, ANA, d) == [4] and await rows(store, d) == full(3)    # CONTROL: hidden, and there
+    assert await off.delete_old_versions(ANA, d) == 2 and await rows(store, d) == full(1)
 
 
 @pytest.mark.parametrize("what", ["document", "person", "company"])

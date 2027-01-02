@@ -6,6 +6,8 @@ answers. These tests DROP the ``kb_*`` tables.
 * the option changes no table: it works over the ones that were there, and none of them is written again;
 * publications at once leave one version in use and, behind it, only what was in use before;
 * an erasure among publications leaves nothing behind;
+* old versions taken out among publications take with them nothing but old versions;
+* so does the command that the guide gives for the whole database;
 * whoever reads an old version while others publish gets one version whole, or ``None``, never a mixture;
 * ``read_version`` does not open the table of the files;
 * it sends the same statements however many versions are kept and however many passages they have.
@@ -16,6 +18,8 @@ Every name and every text is invented.
 from __future__ import annotations
 
 import asyncio
+import re
+from pathlib import Path
 
 import pytest
 
@@ -24,8 +28,8 @@ from cogno_engram.ingest import documents_probe
 
 from conftest import resolve_test_dsn  # noqa: E402 — the sibling conftest, on pytest's path
 from documents_support import EMB_DIM, KB_TABLES, MODEL_A, fresh_postgres
-from old_versions_support import (NOTHING, WORDS, begin, chain, full, notice, passages_of, publish, rows,
-                                  stones, text, told)
+from old_versions_support import (NOTHING, WORDS, attempt, begin, chain, full, notice, passages_of, publish,
+                                  rows, stones, text, told)
 
 DSN = resolve_test_dsn()      # ENGRAM_TEST_DSN, else `engram_test` on the local server
 
@@ -106,6 +110,40 @@ async def test_an_erasure_among_publications_leaves_nothing_behind(off):
         erase = on.delete_document(ANA, d) if turn % 2 else on.purge_owner_subtree("acme")
         *ended, erased = await asyncio.gather(*(_sends(on, d, word) for word in WORDS[2:6]), erase)
         assert erased == 1 and await rows(on) == NOTHING, ended
+
+
+async def test_old_ones_taken_out_among_publications_take_nothing_else(off):
+    on, in_use, asked = told(off, 3), "willow", 0
+    d = await notice(on, ANA, "copper", in_use)
+    for _ in range(10):
+        words = [word for word in WORDS if word != in_use][:4]
+        *ended, one, two = await asyncio.gather(*(_sends(on, d, word) for word in words),
+                                                on.delete_old_versions(ANA, d, actor="clerk"),
+                                                on.delete_old_versions(ANA, d, actor="clerk"))
+        last = max(number for number, outcome in ended if outcome == COMMIT_READY)
+        in_use, asked = next(word for word, (number, _) in zip(words, ended) if number == last), asked + one + two
+        numbers = await chain(on, ANA, d)
+        assert numbers[0] == last and in_use in await text(on, ANA, d, last)
+        assert await rows(on, d) == full(len(numbers))
+    left = await on.tombstones(ANA)
+    gone = [number for stone in left for number in stone.versions]
+    assert sorted([*gone, *await chain(on, ANA, d)]) == list(range(1, 43))          # 2 + 10 times 4, each once
+    assert sum(len(stone.versions) for stone in left if stone.actor == "clerk") == asked > 0
+
+
+async def test_so_does_the_command_of_the_guide_for_every_document(off, conn):
+    """What it gives for the day when the library goes back to one that does not know the option."""
+    page = (Path(__file__).resolve().parents[1] / "docs" / "HOST_INTEGRATION.md").read_text(encoding="utf-8")
+    [command] = re.findall(r"`(DELETE FROM kb_versions [^`]*)`", page)
+    on, bruno = told(off, 5), "acme-2/bruno-example"
+    d, other, new = await notice(on, ANA, *WORDS[:3]), await notice(on, bruno, *WORDS[3:5]), await notice(on, ANA)
+    begun = await attempt(on, ANA, d, "velvet")
+    await attempt(on, ANA, new, "walnut")                              # its first one: nothing is in use yet
+    assert (await rows(on, d), await rows(on, other)) == (full(4), full(2))          # CONTROL
+    assert (await conn.execute(command)).rowcount == 3
+    assert (await chain(on, ANA, d), await chain(on, bruno, other)) == ([3], [2])
+    assert [await rows(on, one) for one in (d, other, new)] == [full(2), full(1), full(1)]
+    assert await on.commit_version(ANA, d, begun, pages=0) == COMMIT_READY           # what was on its way goes on
 
 
 async def test_a_reader_gets_one_version_whole_while_others_publish(off):

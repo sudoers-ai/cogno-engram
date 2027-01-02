@@ -217,6 +217,20 @@ async def test_an_unknown_failure_reason_is_stored_as_internal(docs):
     assert (await docs.get_document(o, doc.id)).latest.reason == "internal"
 
 
+async def test_the_commit_of_the_version_in_use_repeated_takes_nothing_out(docs):
+    """Whoever lost the answer of a commit asks again. Another version begun meanwhile does not make it a late
+    one: it is in use, and it goes on answering until the other one takes its place."""
+    o = owner()
+    doc_id = await publish(docs, o)
+    newer = await docs.begin_version(o, doc_id, sha256="newer", embed_model=MODEL_A, size_bytes=1)
+    for _ in range(2):
+        assert await docs.commit_version(o, doc_id, 1, pages=0) == COMMIT_READY
+    assert (await docs.get_document(o, doc_id)).active.version == 1
+    assert await ids(docs, o, "EMPLOYEE") == [doc_id] and await docs.tombstones(o) == []
+    assert await docs.commit_version(o, doc_id, newer.version, pages=0) == COMMIT_READY          # CONTROL
+    assert await docs.commit_version(o, doc_id, 1, pages=0) == COMMIT_SUPERSEDED
+
+
 async def test_an_older_version_committed_late_is_superseded_not_swapped_in(docs):
     o = owner()
     doc = await docs.create_document(o, title="M", profiles=["GUEST"], media_type=MEDIA_MARKDOWN)

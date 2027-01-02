@@ -3127,6 +3127,8 @@ class PostgresDocumentStore(_PgBase):
                 v = await cur.fetchone()
                 if v is None or is_old_version(number, row["active_version"]):
                     return COMMIT_SUPERSEDED      # a newer version's swap discarded it, or kept it
+                if v["state"] == KB_READY and row["active_version"] == number:
+                    return COMMIT_READY           # a repeat, whatever was begun after it
                 if number != int(v["newest"]):
                     cur = await conn.execute(
                         "DELETE FROM kb_versions WHERE document_id = %s AND version = %s "
@@ -3134,8 +3136,6 @@ class PostgresDocumentStore(_PgBase):
                     gone = [int(r["version"]) for r in await cur.fetchall()]
                     await self._supersede_tombstone(conn, owner_key, doc, gone)
                     return COMMIT_SUPERSEDED
-                if v["state"] == KB_READY and row["active_version"] == number:
-                    return COMMIT_READY
                 if v["state"] != KB_PROCESSING:
                     return COMMIT_SUPERSEDED
                 await conn.execute(

@@ -254,7 +254,8 @@ retention expires; that retention is the operator's decision.
 
 `CardStore` (`cogno_engram.cards`) keeps what a memory, the graph and a document cannot: which notice replaced which, or
 the message that told us a fact. A card has a **key**, **dated states**, and **links** to other cards, which exist only
-with a proof. Nothing in the library calls it. It uses no model and no embedding, and it does not search text.
+with a proof. Nothing in the library calls it unless you hand it one. It uses no model and no embedding, and it does not
+search text.
 
 ```python
 from datetime import datetime, timezone
@@ -282,6 +283,24 @@ found = await cards.linked("acme", [kim], may_read=lambda key: key.scope.startsw
 `PostgresCardStore` keeps them in three tables of their own, which `ensure_cards_schema(conn)` creates and `ensure_schema`
 does not. An erasure that comes while you are writing is yours to notice, at both ends of a link. How, the contract and the
 thirteen reasons for a refusal are in [docs/CARDS.md](docs/CARDS.md).
+
+### What each memory was made of
+
+`cogno_engram.origins` is the one that writes cards here. Hand an `Origins` to a pass of `hypnos`, and every memory it
+saves points at the last message that was read to make it. A memory that is said again gets one link more. A link that is
+`exact` is the message it came from. Any other says by when it had been said, and which turns were read:
+
+```python
+from cogno_engram.origins import VOCABULARY, Origins, origins_of
+
+cards = InMemoryCardStore(VOCABULARY)
+await hypnos.periodic_consolidate(store, backend, scope=scope, session_id=session_id,
+                                  origins=Origins(cards, "acme", erased=erased_since_this_began))
+found = await origins_of(cards, "acme", memories, may_read=lambda key: key.scope == scope)
+```
+
+The cards have keys and no text, no model is asked where a memory is from, and the rows of the memories stay as they are.
+What a link proves, and the five things it does not know, are in [docs/ORIGINS.md](docs/ORIGINS.md).
 
 ## Edge curation — who asserted it decides whether it is spoken
 

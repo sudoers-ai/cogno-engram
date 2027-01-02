@@ -157,6 +157,8 @@ for m in hypnos.micro_consolidate(turn, prev_turn):             # LLM-free
     await store.save_memory(m)
 ```
 
+To keep the message each one came from too, see [below](#what-each-memory-was-made-of).
+
 ## Sleep-time consolidation (host schedules)
 
 ```python
@@ -596,7 +598,8 @@ in `error` with `internal`, and nothing of it is indexed.
 ## Cards — the words, the reader and the erasure are yours
 
 `CardStore` (`cogno_engram.cards`) says which thing comes from which: a notice and the one it takes the place of, a fact
-and the message it was said in. The contract is in [CARDS.md](CARDS.md). Nothing here calls it, so what is yours is:
+and the message it was said in. The contract is in [CARDS.md](CARDS.md). Nothing here calls it unless you hand it over, so
+what is yours is:
 
 - **The tables.** `ensure_schema` does not create them. Call `ensure_cards_schema(conn)` from your migration, on the
   database where the cards live.
@@ -609,6 +612,22 @@ and the message it was said in. The contract is in [CARDS.md](CARDS.md). Nothing
 - **The erasure.** The purge of a contact or of a tenant calls `purge_subtree(prefix)` beside the ones of the other stores,
   and a writer that began before asks for BOTH ends of its link ([how](CARDS.md#erasing)).
 - **What was cut.** Show `truncated` wherever you show the cards.
+
+### What each memory was made of
+
+`cogno_engram.origins` links every memory to the last message that was read to make it, and to each later one that says it
+again. The contract, and what a link does not know, is in [ORIGINS.md](ORIGINS.md). Yours:
+
+- **The words** of `origins.VOCABULARY`, in the vocabulary of your card store. With no other cards, it is the whole of it.
+- **One `Origins` for each pass**, with the company as its `realm`, and `erased`, which reads the mark of `card.scope` with
+  the moment that pass began, and raises when it cannot ([why](ORIGINS.md#erasing)). Hand it to `periodic_consolidate` and
+  to `consolidate_session`.
+- **The first tier.** In the loop after each turn, `await links.keep(store, m, TurnsRead.of([turn], THIS_TURN))` in the
+  place of `store.save_memory(m)`. When the person is waiting, `save` now, and `link` in the background.
+- **The memories you write yourself**, such as a note or a reminder, come from no turn. Save them as before.
+- **The erasure** of a person calls `cards.purge_subtree(scope)` beside `store.purge_scope(scope)`.
+- **The ids.** `store.save_memory` answers with the id of the row. A store of your own has to do the same.
+- **What you say of a day.** «On» that day only when the link is `exact`, and «by» that day when it is not.
 
 ## Retention: start it dry, read the number, then arm it
 

@@ -129,7 +129,9 @@ class MemoryStore(Protocol):
                            limit: int = 1000, offset: int = 0) -> "tuple[list[TurnTrace], int]": ...
 
     # ── memories ─────────────────────────────────────────────────────────
-    async def save_memory(self, memory: MemoryRecord) -> None: ...   # upsert
+    # An upsert. It answers with the id of the row, a new one or the one that was there, and ``memory`` takes
+    # the id and the day of that row where it had none. ``None``: a store that cannot say.
+    async def save_memory(self, memory: MemoryRecord) -> Optional[str]: ...
     # ``min_score`` drops the memories whose fused score (``weights.vector * cosine +
     # weights.lexical * lexical + weights.feedback * feedback``) is below it, an absent signal
     # counting as 0. ``None`` returns the best ``limit`` whatever they score. It says nothing

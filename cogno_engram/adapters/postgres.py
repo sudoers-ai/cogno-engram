@@ -1743,11 +1743,11 @@ class PostgresStore(_PgBase):
             voiced_by=r["voiced_by"], created_at=r["created_at"])
 
     # ── memories ─────────────────────────────────────────────────────────
-    async def save_memory(self, memory: MemoryRecord) -> None:
+    async def save_memory(self, memory: MemoryRecord) -> Optional[str]:
         _require_scope(memory.scope)
         mid = memory.id or str(uuid4())
         async with self._conn() as conn:
-            await conn.execute(
+            cur = await conn.execute(
                 # `first_heard_by` is written on INSERT and DELIBERATELY absent from the
                 # DO UPDATE: the column answers "who did the contact tell this to FIRST", so the
                 # second persona to hear the same fact must not overwrite the first. The
@@ -1758,9 +1758,16 @@ class PostgresStore(_PgBase):
                    VALUES (%s, %s, %s, %s, %s, %s::vector, %s)
                    ON CONFLICT (scope, category, content) DO UPDATE SET
                        confidence = EXCLUDED.confidence,
-                       embedding  = COALESCE(EXCLUDED.embedding, memories.embedding)""",
+                       embedding  = COALESCE(EXCLUDED.embedding, memories.embedding)
+                   RETURNING id, created_at""",
                 (mid, memory.scope, memory.category, memory.content, memory.confidence,
                  _vec(memory.embedding), memory.first_heard_by))
+            row = await cur.fetchone()
+        # The row that is there, which on a conflict is not the one this call brought.
+        stored = str(row["id"])
+        memory.id = memory.id or stored
+        memory.created_at = memory.created_at or row["created_at"]
+        return stored
 
     async def load_memories(self, scope: str, *, query: Optional[RetrievalQuery] = None,
                             limit: int = 50,

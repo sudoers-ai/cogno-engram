@@ -125,8 +125,8 @@ async def test_a_value_and_its_moment_come_back_as_they_were_kept(store):
 
 # ── what is refused, and what is beside it ───────────────────────────────────────────────
 
-def put(at=NEW, fields=None, day=MORNING):
-    return lambda store: store.put(REALM, at, stated(title="Times") if fields is None else fields, at=day)
+def put(at=NEW, fields=None, day=MORNING, **how):
+    return lambda store: store.put(REALM, at, stated(title="Times") if fields is None else fields, at=day, **how)
 
 
 def link(source=NEW, relation="replaces", target=OLD, **other):
@@ -145,6 +145,7 @@ CASES = [
     ("unknown_kind", put(key("n", "parcel")), put()),
     ("unknown_kind", link(target=key("n", "parcel")), link()),
     ("unknown_field", put(fields=stated(title="Times", colour="red")), put(fields=stated(title="Times", until=7))),
+    ("unknown_field", put(keep=["colour"]), put(keep=["until"])),
     ("unknown_author", put(fields=stated("porter", title="Times")), put(fields=stated("importer", title="Times"))),
     ("unknown_author", link(by="porter"), link(by="importer")),
     ("unknown_relation", link(relation="cancels"), link()),
@@ -244,6 +245,114 @@ async def test_writers_at_once_leave_one_state_or_all_and_no_link_without_its_en
         assert (named, naming) in ((["ana-example"], ["times:2"]), ([], []))
 
 
+async def test_a_field_that_is_kept_stays_as_the_last_state_has_it(store):
+    """Two writers know two things of one card. Each says its own, and neither puts out what the other said."""
+    async def now() -> "dict[str, tuple]":
+        return {name: (one.value, one.by) for name, one in (await states(store, NEW)).items[0].fields.items()}
+    assert await put(fields=stated(title="Summer"), keep=["until", "tags"])(store) == 1       # nothing to keep yet
+    assert await put(fields=stated("importer", title="Early", until=7), keep=["title"])(store) == 2
+    assert await now() == {"title": ("Summer", "clerk"), "until": (7, "importer")}            # with its own author
+    assert await put(fields=stated(title="Winter"), keep=["until", "until"])(store) == 3
+    assert await put(fields=stated(title="Winter"), day=after(1), keep=["until"])(store) == 3      # the same again
+    assert await put(fields=stated(title="Winter"))(store) == 4                               # out it goes
+    assert await put(fields=stated(title="Spring"), keep=["until"])(store) == 5              # and no older one is asked
+    assert await put(fields=stated(title="Autumn"), keep=["title", "until", "tags"])(store) == 5        # all there is
+    assert await now() == {"title": ("Spring", "clerk")}
+    for turn in range(6):
+        await asyncio.gather(put(fields=stated(title=f"T{turn}"), keep=["until", "tags"])(store),
+                             put(fields=stated(until=turn), keep=["title", "tags"])(store),
+                             put(fields=stated(tags=[str(turn)]), keep=["title", "until"])(store))
+        assert await now() == {"title": (f"T{turn}", "clerk"), "until": (turn, "clerk"),
+                               "tags": ((str(turn),), "clerk")}
+    for wrong in ("until", [7], [""]):
+        with pytest.raises(ValueError, match="a closed list"):
+            await put(keep=wrong)(store)
+
+
+# ── another ref ──────────────────────────────────────────────────────────────────────────
+
+def rename(old=OLD, new=NEW, realm=REALM):
+    return lambda store: store.rename(realm, old, new)
+
+
+async def whole(store, *of: CardKey) -> "list[object]":
+    """All that the reads say of these cards: their states, and every link they have."""
+    return [(await states(store, one, limit=100)).items for one in of] + [
+        {(link.reached_from.ref, link.direction, link.relation, link.card.key.ref, link.proof, link.proof_ref, link.by,
+          link.at) for link in (await walk(store, one, limit=100)).items} for one in of]
+
+
+async def test_a_card_takes_another_ref_with_its_states_and_the_links_of_both_sides(store):
+    keys, moved = await chain(store, 3), key("n-2b")
+    for number in (1, 2):
+        await put(keys[1], stated(title=f"Times {number}"), after(number))(store)
+    await tie(store, keys[1], "names", PERSON, 4, proof_ref="line-4", by="importer")
+    kept, links = await whole(store, keys[1])
+    assert len(kept) == 2 and len(links) == 3
+    assert await rename(keys[1], moved)(store) is True
+    assert await whole(store, moved) == [kept, {(moved.ref, *link[1:]) for link in links}]
+    assert await whole(store, keys[1]) == [(), set()]                          # nothing is known by the old one
+    assert refs(await walk(store, keys[2], depth=5, relations=["replaces"])) == ["n-2b", "n-1"]
+    assert refs(await walk(store, PERSON)) == ["n-2b"]
+    assert await rename(keys[1], moved)(store) is False is await rename(key("never"), key("ever"))(store)
+    assert await whole(store, moved) == [kept, {(moved.ref, *link[1:]) for link in links}]
+    assert await put(moved, stated(title="Times 3"))(store) == 3               # and its numbers go on from there
+    assert await store.purge_subtree(REALM) == 4                               # the three, and the person: no other
+
+
+@pytest.mark.parametrize("old, new, left", [
+    ({"title": "a", "until": 1}, {}, [{"title": "a", "until": 1}]),
+    ({}, {"title": "b"}, [{"title": "b"}]),
+    ({"title": "a"}, {"title": "a"}, [{"title": "a"}]),
+    ({"title": "a"}, {"title": "b"}, [{"title": "a"}]),
+    ({"title": "a"}, {"title": "b", "until": 2}, [{"title": "a", "until": 2}, {"title": "a"}]),
+], ids=["only-the-old", "only-the-new", "the-same", "the-old-wins", "the-new-adds"])
+async def test_two_cards_under_one_ref_become_one(store, old, new, left):
+    """What the card that moves says stays. What only the other one said is added, and its links too."""
+    for at, said, far in ((NEW, new, "times:9"), (OLD, old, "times:0")):
+        await tie(store, at, "replaces", key(far), proof_ref=f"of-{at.ref}")
+        await tie(store, at, "names", PERSON, proof_ref=f"of-{at.ref}")
+        if said:
+            await put(at, stated(**said), after(len(far)))(store)
+    await tie(store, NEW, "replaces", OLD)                                     # which goes: they are one card now
+    assert await rename()(store) is True and await whole(store, OLD) == [(), set()]
+    kept, links = await whole(store, NEW)
+    assert [{name: one.value for name, one in state.fields.items()} for state in kept] == left
+    assert [state.n for state in kept] == list(range(len(left), 0, -1))
+    assert {(link[3], link[5]) for link in links} == {
+        ("times:0", "of-times:1"), ("times:9", "of-times:2"), ("ana-example", "of-times:1")}
+    assert await rename()(store) is False and await store.purge_subtree(REALM) == 4
+
+
+async def test_a_ref_that_no_card_may_take_is_refused_with_nothing_changed(store):
+    await put(OLD)(store)
+    await put(key("times:2", scope=ANA))(store)
+    before = await whole(store, OLD)
+    for why, wrong in (("scope_moved", rename()),                                      # somebody else has that ref
+                       ("scope_moved", rename(new=key("times:3", scope=ANA))),
+                       ("scope_moved", rename(key("times:1", scope=ANA), key("times:3", scope=ANA))),
+                       ("itself", rename(new=OLD)), ("wrong_kinds", rename(new=key("times:3", "fact"))),
+                       ("unknown_kind", rename(key("n", "parcel"), key("m", "parcel"))),
+                       ("other_realm", rename(realm="gull")), ("other_realm", rename(new=key("n", scope="gull")))):
+        with pytest.raises(CardRefused, match=f"^{why}$"):
+            await wrong(store)
+    with pytest.raises(TypeError, match="CardKey"):
+        await rename(new="times:3")(store)
+    assert await whole(store, OLD) == before and await store.purge_subtree(REALM) == 2
+    assert await rename()(store) is False and await store.purge_subtree(REALM) == 0    # nor does asking leave a key
+
+
+async def test_a_card_that_moves_while_others_write_is_lost_by_none_of_them(store):
+    for turn in range(6):
+        await put(OLD, stated(title="Times"))(store)
+        await asyncio.gather(rename()(store), put(NEW, stated(until=turn), keep=["title"])(store),
+                             tie(store, key("times:3"), "replaces", NEW), tie(store, NEW, "names", PERSON))
+        [last, *_] = (await states(store, NEW)).items
+        assert {name: one.value for name, one in last.fields.items()} == {"title": "Times", "until": turn}
+        assert sorted(refs(await walk(store, NEW))) == ["ana-example", "times:3"]
+        assert await whole(store, OLD) == [(), set()] and await store.purge_subtree(REALM) == 3
+
+
 # ── the wall ─────────────────────────────────────────────────────────────────────────────
 
 HOSTILE = ("a", "ab", "a/b", "a/bc", "a%", "a_", "a\\", "a/%", "a/_", "A", "a ", "á", "a/b/c", "%", "_", "\\", "a'b")
@@ -261,10 +370,12 @@ async def test_no_realm_ever_reads_or_changes_another(store):
         inside = other == realm or other.startswith(f"{realm}/")
         for theirs in of[other]:
             calls = [store.cards(realm, "notice", scope=theirs.scope, may_read=anybody),
+                     store.last(realm, [theirs], may_read=anybody),
                      store.history(realm, theirs, may_read=anybody),
                      store.linked(realm, [theirs], depth=3, may_read=anybody)]
             if other != realm:
                 calls += [store.put(realm, theirs, stated(title=realm), at=MORNING), store.remove(realm, [theirs]),
+                          store.rename(realm, theirs, CardKey(theirs.scope, "notice", "n")),
                           tie(store, theirs, "replaces", key("n", scope=realm), realm=realm),
                           tie(store, key("n", scope=realm), "replaces", theirs, realm=realm)]
             for call in calls:
@@ -278,8 +389,15 @@ async def test_no_realm_ever_reads_or_changes_another(store):
                 given = [getattr(getattr(one, "card", one), "state", one) for one in getattr(found, "items", [None])]
                 leaked += any(state is None or state.fields["title"].value != realm for state in given)
                 assert bool(given) == (other == realm)                     # its own it does read
-    assert (asked, leaked) == (len(HOSTILE) ** 2 * 6 + len(HOSTILE) * (len(HOSTILE) - 1) * 8, 0)
+    assert (asked, leaked) == (len(HOSTILE) ** 2 * 8 + len(HOSTILE) * (len(HOSTILE) - 1) * 10, 0)
     for realm, (one, two) in of.items():
+        for other, (theirs, _) in of.items():
+            if other == realm or other.startswith(f"{realm}/"):            # a scope of its own, or another's under it
+                found = await store.keys(realm, "notice", scope=theirs.scope, may_read=anybody)
+                assert found.items == ((one, two) if other == realm else ())
+                continue
+            with pytest.raises(CardRefused, match="^other_realm$"):
+                await store.keys(realm, "notice", scope=theirs.scope, may_read=anybody)
         mine = (await store.cards(realm, "notice", may_read=anybody)).items
         assert [(card.key, card.state.n, card.state.fields["title"].value) for card in mine] == [
             (one, 1, realm), (two, 1, realm)]
@@ -348,7 +466,8 @@ async def test_only_true_lets_a_card_be_read(store):
     await put(keys[0])(store)
 
     def reads(rule):
-        return notices(store, rule), states(store, keys[0], rule), walk(store, keys[0], may_read=rule)
+        return (notices(store, rule), states(store, keys[0], rule), walk(store, keys[0], may_read=rule),
+                store.keys(REALM, "notice", may_read=rule), store.last(REALM, keys, may_read=rule))
     promise = asyncio.sleep(0, True)                                       # what an ``async`` rule answers
     for rule in (lambda _: "yes", lambda _: 1, lambda _: 0, lambda _: None, lambda _: promise, None):
         for read in reads(rule):
@@ -358,9 +477,9 @@ async def test_only_true_lets_a_card_be_read(store):
     for read in reads(lambda _: 1 // 0):
         with pytest.raises(ZeroDivisionError):
             await read
-    assert [await read for read in reads(lambda _: False)] == [NOTHING] * 3
+    assert [await read for read in reads(lambda _: False)] == [NOTHING] * 5
     assert all([(await read).items for read in reads(anybody)])
-    for name in ("cards", "history", "linked"):
+    for name in ("cards", "history", "linked", "keys", "last"):
         with pytest.raises(TypeError, match="may_read"):
             await getattr(store, name)(REALM, keys[0])
     await tie(store, keys[3], "replaces", keys[0])                         # so two links reach the fourth
@@ -379,6 +498,8 @@ async def test_what_may_not_be_read_is_not_given_nor_walked_through(store):
     assert refs(await walk(store, keys[4], depth=20)) == ["n-4", "n-3", "n-2", "n-1"]
     assert refs(await walk(store, keys[4], depth=20, may_read=but_the_third)) == ["n-4"]
     assert refs(await notices(store, but_the_third)) == ["n-1", "n-2", "n-4", "n-5"]
+    assert (await store.keys(REALM, "notice", may_read=but_the_third)).items == (*keys[:2], *keys[3:])
+    assert refs(await store.last(REALM, keys[::-1], may_read=but_the_third)) == ["n-5", "n-4", "n-2", "n-1"]
     # Nobody can tell a card that they may not see from one that was never written.
     for read, of, rule in product((states, walk), (keys[2], key("never")), (but_the_third,)):
         assert await read(store, of, may_read=rule) == NOTHING
@@ -391,8 +512,9 @@ async def test_a_bare_key_does_not_tell_of_the_card_that_points_at_it(store):
 
     async def given(rule):
         return [await store.cards(REALM, "person", may_read=rule), await states(store, PERSON, rule),
-                await walk(store, PERSON, may_read=rule)]
-    assert await tie(store, NEW, "names", PERSON) and await given(herself) == [NOTHING] * 3
+                await walk(store, PERSON, may_read=rule), await store.keys(REALM, "person", may_read=rule),
+                await store.last(REALM, [PERSON], may_read=rule)]
+    assert await tie(store, NEW, "names", PERSON) and await given(herself) == [NOTHING] * 5
     assert refs((await given(anybody))[2]) == ["times:2"]                  # whoever may read both is given the link
     await put(PERSON, stated(role="crew"))(store)
     assert [refs((await given(rule))[0]) for rule in (herself, anybody)] == [["ana-example"]] * 2       # and now a card
@@ -416,6 +538,31 @@ async def test_cards_come_in_their_last_state_newest_first_and_a_cut_says_so(sto
     for limit, told in ((1, True), (2, False)):
         kept = await states(store, key("d"), limit=limit)
         assert ([one.n for one in kept.items], kept.truncated) == ([2, 1][:limit], told)
+
+
+async def test_the_keys_come_by_their_ref_and_the_last_states_as_they_were_asked_for(store, monkeypatch):
+    lives = {"b": f"{ANA}-2", "a": f"{ANA}/notes", "A": ANA, "c:10": BOARD, "c:9": BOARD}
+    for day, (ref, scope) in enumerate(lives.items()):
+        for title in ("first", ref):
+            await put(key(ref, scope=scope), stated(title=title), after(day))(store)
+    await tie(store, key("c:9"), "replaces", key("c:0"))                       # a bare key
+    of = {ref: key(ref, scope=scope) for ref, scope in {**lives, "c:0": BOARD, "never": BOARD}.items()}
+
+    async def keys(**how):
+        return await store.keys(REALM, "notice", **{"may_read": anybody, **how})
+    assert await keys() == Found((of["A"], of["a"], of["b"], of["c:10"], of["c:9"]), False)
+    assert await keys(scope=ANA) == Found((of["A"], of["a"]), False) and await keys(scope=f"{REALM}/%") == NOTHING
+    asked = [of[ref] for ref in ("c:9", "never", "b", "c:0", "A", "b")]
+    found = await store.last(REALM, [*asked, key("b"), key("A", "fact", ANA)], may_read=anybody)
+    assert refs(found) == ["c:9", "b", "A"] and not found.truncated
+    assert [(one.state.n, one.state.fields["title"].value) for one in found.items] == [(2, "c:9"), (2, "b"), (2, "A")]
+    assert found.items[1] == (await notices(store, scope=f"{ANA}-2")).items[0]
+    for most, cut in ((5, False), (3, True)):                                  # five of them, and then there are more
+        for module in ("cards", "adapters.postgres"):
+            monkeypatch.setattr(f"cogno_engram.{module}.KEY_ROWS", most)
+        assert await keys() == Found((of["A"], of["a"], of["b"], of["c:10"], of["c:9"])[:most], cut)
+    assert await keys(may_read=lambda one: one == of["c:9"]) == Found((), True)
+    assert await keys(scope=ANA) == Found((of["A"], of["a"]), False)           # as many as there are
 
 
 async def test_a_ring_ends_and_a_chain_stops_where_it_was_asked_to(store):
@@ -480,15 +627,20 @@ async def test_the_rows_that_one_statement_leaves_are_never_cut_in_silence(store
 async def test_what_is_out_of_range_is_a_value_error(store):
     many = [key(f"n-{n}") for n in range(101)]
     assert await walk(store, *many[:100], depth=20, limit=100) == NOTHING
+    assert await store.last(REALM, [key(f"n-{n}") for n in range(READ_ROWS)], may_read=anybody) == NOTHING
     for read in (walk(store, NEW, limit=0), walk(store, NEW, limit=101), walk(store, NEW, limit=True),
                  walk(store, NEW, limit=2.0), walk(store, NEW, depth=0), walk(store, NEW, depth=21), walk(store),
                  walk(store, *many), walk(store, NEW, direction="up"), notices(store, limit=101),
-                 states(store, NEW, limit=0)):
+                 states(store, NEW, limit=0), store.last(REALM, [], may_read=anybody),
+                 store.last(REALM, [key(f"n-{n}") for n in range(READ_ROWS + 1)], may_read=anybody),
+                 store.keys("", "notice", may_read=anybody), store.keys(REALM, "notice", may_read=anybody, scope=" ")):
         with pytest.raises(ValueError, match="must be"):
             await read
     for why, read in (("unknown_relation", walk(store, NEW, relations=["cancels"])),
                       ("unknown_relation", walk(store, NEW, relations="names")),
                       ("unknown_kind", store.cards(REALM, "parcel", may_read=anybody)),
+                      ("unknown_kind", store.keys(REALM, "parcel", may_read=anybody)),
+                      ("unknown_kind", store.last(REALM, [NEW, key("n", "parcel")], may_read=anybody)),
                       ("unknown_kind", states(store, key("n", "parcel"))),
                       ("unknown_kind", walk(store, key("n", "parcel")))):
         with pytest.raises(CardRefused, match=f"^{why}$"):
@@ -575,7 +727,7 @@ async def test_the_probe_runs_every_read_writes_nothing_and_says_what_it_met(cap
 
     async def gone(*_):
         raise LookupError("no such table")
-    for read in ("_cards", "_states", "_level"):
+    for read in ("_cards", "_keys", "_last", "_states", "_level"):
         broken = InMemoryCardStore(FERRY)
         setattr(broken, read, gone)
         verdict = await probe_cards_schema(broken)

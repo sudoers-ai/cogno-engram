@@ -2,7 +2,7 @@
 
 Memories hold what one person said, the graph what is related to what, and documents what somebody wrote to be read. None of them keeps where a **thing** comes from: which notice replaced which, or the message that told us a fact. In the graph a node is known by its label, so two notices called «Summer times» would be merged.
 
-A card is small: a **key**, **dated states**, and **links** to other cards, which exist only with a proof. Nothing in this library calls the store unless you hand it one: `cogno_engram.origins` keeps in it the last message read to make each memory ([ORIGINS.md](ORIGINS.md)). It uses no model and no embedding, it does not search text, and it logs nothing.
+A card is small: a **key**, **dated states**, and **links** to other cards, which exist only with a proof. Nothing in this library calls the store unless you hand it one: `cogno_engram.origins` keeps in it the last message read to make each memory ([ORIGINS.md](ORIGINS.md)), and `cogno_engram.document_cards` the card of a document ([DOCUMENT_CARDS.md](DOCUMENT_CARDS.md)). Each has its words ready. The store uses no model and no embedding, it does not search text, and it logs nothing.
 
 | Word | What it is |
 | --- | --- |
@@ -54,8 +54,10 @@ await store.link("acme", new, "names", kim, proof="role_line", proof_ref="upload
 * **`put`** answers with the number of the card's last state. A state is whole, and not a change to the one before: a field you leave out is not in it, and that is how you say that nobody knows it. Saying again what the last state says writes nothing, whatever the day. Nothing changes a state once it is written.
 * **`link`** starts at the NEW card and ends at the old one, which stays as it was. The answer is `True` when the link is new. When there was one already it is `False`, and that one keeps its proof and its day. A link has a proof or does not exist: it carries no confidence and no status. `at` is the day of what it tells, such as the message or the new version. Either end may be a card that nobody wrote yet, and is then kept as a bare key.
 * **An author in `guesses`** (a model) writes `predicted` fields and no others, and is the only one who may. It cannot link.
+* **`keep`, in `put`,** is for two writers that know two things of one card. Each says its own and names in `keep` the fields of the other: those stay as the last state has them, whatever `fields` says. It is one transaction, so neither puts out what the other said.
+* **`rename(realm, old, new)`** gives a card another `ref`, when the id of the thing has changed. The two keys have one kind and one scope. Its states and its links, of both sides, go with it, and nothing is known by the old one. If there is a card under the new `ref`, the two become one: what the card that moves says stays, and it takes from the other the fields and the links that it does not have. `False` says that there was nothing to move.
 
-**Writing and erasing do not ask who may**: that is yours to settle before the call. And their answers tell that a card is there: a number above 1, a `False`, a `scope_moved`, how many were removed. Pass them on only to somebody who may read that card.
+**Writing and erasing do not ask who may**: that is yours to settle before the call. And their answers tell that a card is there: a number above 1, the `False` of a link, the `True` of a `rename`, a `scope_moved`, how many were removed. Pass them on only to somebody who may read that card.
 
 ## Reading
 
@@ -75,12 +77,14 @@ for one in found.items:
 | Read | What it gives |
 | --- | --- |
 | `cards(realm, kind, *, may_read, scope=None, limit=100)` | the cards of a kind that say something, each in its last state, the newest `at` first. With `scope`, only those of that subtree. A bare key is not among them: to somebody who may read it, and not the card that points at it, it would tell that there is one |
+| `keys(realm, kind, *, may_read, scope=None)` | only the keys of those cards, by `ref`, and at most 10 000 of them. No state is read, so it is how to see all there is before you choose |
+| `last(realm, keys, *, may_read)` | the cards of those keys, each in its last state, in the order you name them. There are 1 to 1 000 keys. One that says nothing is not in the answer |
 | `history(realm, key, *, may_read, limit=20)` | the states of a card, from the last to the first |
 | `linked(realm, starts, *, may_read, relations=None, direction="both", depth=1, limit=20)` | the links found on a walk from `starts`: the nearest first, and of those the newest. `back` follows the links, from new to old, and `forward` goes against them |
 
 A link is given once, as a `LinkedCard`: the card it led to, the key it was `reached_from`, the relation, the direction, the depth, the proof, its author and its day. Whoever may read both cards is given the id of the proof, and whether they may open what it names is yours to ask. When two links lead to one card, both are given, and the walk goes on from it only once, so a ring ends. `depth` goes from 1 to 20, `limit` from 1 to 100, and there are 1 to 100 starts.
 
-Every read answers `Found(items, truncated)`. `truncated` is `True` when there was more: past `limit`, or past the 1 000 rows that a statement looks at. Show it, or your page hides what the store told you. Three things to know:
+Every read answers `Found(items, truncated)`. `truncated` is `True` when there was more: past `limit`, past the 10 000 keys of `keys`, or past the 1 000 rows that any other statement looks at. Show it, or your page hides what the store told you. Three things to know:
 
 * a walk that ended at its `depth` is not cut, because that is what was asked for;
 * the rows are read before `may_read` is asked. So a card with thousands of links that this reader may not see can answer with few of them, or none, and `truncated`: name the `relations` or the `scope` you want. In an answer shorter than `limit`, `truncated` tells the reader that hundreds of those rows were about cards they may not see, and never which. Where even that is too much, keep the word to yourself;
@@ -102,7 +106,7 @@ async def link_unless_erased(marks, began, realm, source, relation, target, **sa
     return await store.link(realm, source, relation, target, **said)
 ```
 
-A mark is about ONE scope. If you erase a whole realm under one mark, ask for the realm too.
+A mark is about ONE scope. If you erase a whole realm under one mark, ask for the realm too. An erasure that comes between the question and the write is not seen by it. Ask again after you wrote, and erase again when the answer is yes: [the card of a document](DOCUMENT_CARDS.md#erasing) is written like that.
 
 ## Why one was refused
 
@@ -111,24 +115,24 @@ A mark is about ONE scope. If you erase a whole realm under one mark, ask for th
 | `reason` | What happened |
 | --- | --- |
 | `other_realm` | a key, either end of a link or the `scope` of a read does not live in the realm |
-| `scope_moved` | the realm has that `kind` and `ref` already, under another scope |
+| `scope_moved` | the realm has that `kind` and `ref` already, under another scope; or a `rename` names two scopes |
 | `unknown_kind` | the vocabulary does not list the kind |
-| `unknown_field` | it does not list that field for that kind |
+| `unknown_field` | it does not list that field for that kind, in the state or in `keep` |
 | `unknown_relation` | it does not list the relation |
 | `unknown_author` | it does not list who wrote it |
-| `wrong_kinds` | the relation does not go from the one kind to the other |
+| `wrong_kinds` | the relation does not go from the one kind to the other; or a `rename` names two kinds |
 | `wrong_proof` | that is not what may prove the relation |
 | `guessed` | an author that guesses linked, or wrote a field that is not `predicted`; or another author wrote one that is |
-| `itself` | both ends of the link are one card |
+| `itself` | both ends of the link are one card; or a `rename` gives the `ref` that the card has |
 | `bad_ref` | the `ref` of a key or of a proof is not an id |
 | `bad_value` | a value too long, nested, or with a line break or a control character in it; an origin that is not one of the three; a state with no field |
 | `bad_moment` | a moment with no zone, or in the first or the last year there is |
 
-Everything else is a plain `ValueError` (a blank realm, scope or prefix, or one of more than 512 characters; a number out of its range) or a `TypeError` (a key that is not a `CardKey`; a `may_read` that is no function, or that does not answer a bool).
+Everything else is a plain `ValueError` (a blank realm, scope or prefix, or one of more than 512 characters; a number out of its range; a `keep` that is one text) or a `TypeError` (a key that is not a `CardKey`; a `may_read` that is no function, or that does not answer a bool).
 
 ## A store of your own
 
-`cards.CardStoreBase` is the body of every store: the wall, the closed lists, `may_read`, the order of an answer and the cut. A store of your own writes the seven methods it names, which are given only what passed there and never decide who may read.
+`cards.CardStoreBase` is the body of every store: the wall, the closed lists, `may_read`, the order of an answer and the cut. A store of your own writes the ten methods it names, which are given only what passed there and never decide who may read.
 
 ## In Postgres
 

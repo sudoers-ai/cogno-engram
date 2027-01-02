@@ -1,7 +1,7 @@
 """
 cogno_engram.ports — the capability-scoped Protocols (hexagonal ports).
 
-Four independent ports, each matching the data model that fits it:
+Five independent ports, each matching the data model that fits it:
 
   * ``MemoryStore``       — sessions / turns / memories + hybrid retrieval
                             (relational/document with optional vector search)
@@ -9,6 +9,8 @@ Four independent ports, each matching the data model that fits it:
   * ``KnowledgeGraph``    — nodes / edges / multi-hop walk (graph-shaped)
   * ``DocumentStore``     — published documents: versions, chunks, hybrid search
                             (see ``cogno_engram.documents``)
+  * ``CardStore``         — cards that point at each other, each link with its proof
+                            (see ``cogno_engram.cards``)
 
 There is deliberately NO universal "any DB" store — forcing one interface over
 relational + KV + graph collapses to a lowest-common-denominator that throws
@@ -26,6 +28,7 @@ from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from typing import Any, Collection, Iterable, Mapping, Optional, Protocol, Sequence, runtime_checkable
 
+from cogno_engram.cards import Card, CardField, CardKey, CardState, CardVocabulary, Found, LinkedCard, MayRead
 from cogno_engram.documents import (
     KbChunk,
     KbDocument,
@@ -518,3 +521,33 @@ class DocumentStore(Protocol):
     # work list of a re-index after a global model swap. Cross-owner on purpose (like
     # ``MemoryStore.memory_scopes``): the swap is global, and so is the list.
     async def stale_documents(self, *, embed_model: str, limit: int = 100) -> list[KbDocument]: ...
+
+
+@runtime_checkable
+class CardStore(Protocol):
+    """Cards that point at each other: ``cogno_engram.cards`` has the words, ``docs/CARDS.md`` the contract.
+
+    ``realm`` is the wall: no key from outside it is taken. ``may_read(key) -> bool`` is REQUIRED: there is no
+    default. No card is asked about twice, and one it does not answer ``True`` for is not given and not walked
+    through. What the vocabulary does not list is a ``CardRefused``, before anything is written."""
+
+    vocabulary: CardVocabulary
+
+    # The number of the last state. The fields of the last one again write nothing. ``at``: what it is ABOUT.
+    async def put(self, realm: str, key: CardKey, fields: Mapping[str, CardField], *, at: datetime) -> int: ...
+    # From the NEW card to the old one. ``False``: there was such a link already, and it stays as it was.
+    async def link(self, realm: str, source: CardKey, relation: str, target: CardKey, *, proof: str,
+                   proof_ref: str, by: str, at: datetime) -> bool: ...
+    # The cards of one kind in their last state, the newest first. ``scope`` narrows them to a subtree.
+    async def cards(self, realm: str, kind: str, *, may_read: MayRead, scope: Optional[str] = None,
+                    limit: int = 100) -> Found[Card]: ...
+    # The states of one card, the last first.
+    async def history(self, realm: str, key: CardKey, *, may_read: MayRead,
+                      limit: int = 20) -> Found[CardState]: ...
+    # The links that a walk from ``starts`` meets, each given once: near before far, and then new before old.
+    async def linked(self, realm: str, starts: Iterable[CardKey], *, may_read: MayRead,
+                     relations: Optional[Iterable[str]] = None, direction: str = "both", depth: int = 1,
+                     limit: int = 20) -> Found[LinkedCard]: ...
+    # Out go the cards, with their states and every link to or from them, all at once. It counts the cards.
+    async def remove(self, realm: str, keys: Iterable[CardKey]) -> int: ...
+    async def purge_subtree(self, prefix: str) -> int: ...

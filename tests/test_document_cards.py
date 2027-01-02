@@ -15,6 +15,7 @@ The Postgres leg runs when a test database answers (``tests/conftest.py``). Ever
 from __future__ import annotations
 
 import ast
+import asyncio
 import contextlib
 import inspect
 import logging
@@ -337,11 +338,11 @@ async def before_it(store) -> None:
     await write(store, version(2), said=DATED)
 
 
-async def watched(store, steps: Steps, gone: "set[str]") -> "int | None":
+async def watched(store, steps: Steps, gone: "set[str]", what: DocumentVersion = AGAIN) -> "int | None":
     async def erased(one: CardKey) -> bool:
         await steps()
         return not gone.isdisjoint((REALM, one.scope, one.ref))
-    return await write(Watched(store, steps), AGAIN, erased=erased, **CALL)
+    return await write(Watched(store, steps), what, erased=erased, **CALL)
 
 
 async def test_a_call_that_stops_anywhere_is_finished_by_the_same_call(cards):
@@ -349,15 +350,17 @@ async def test_a_call_that_stops_anywhere_is_finished_by_the_same_call(cards):
     await before_it(cards)
     number = await watched(cards, steps, set())
     whole, many = await all_of_it(cards), steps.done
-    assert number == 2 and many == 13 and set(whole) == {"doc-a:1", "doc-a:3"}               # CONTROL: nothing stops it
+    assert number == 2 and many == 14 and set(whole) == {"doc-a:1", "doc-a:3"}               # CONTROL: nothing stops it
 
-    async def stop() -> None:
-        raise ConnectionError("the database went away")
-    for at in range(1, many + 1):
+    for at, more in product(range(1, many + 1), (0, 99)):            # it fails once, or the database is gone for good
         await cards.purge_subtree(REALM)
         await before_it(cards)
-        with pytest.raises(ConnectionError):
-            await watched(cards, Steps({at: stop}), set())
+        said = iter(range(100))
+
+        async def stop() -> None:
+            raise ConnectionError(f"number {next(said)}")
+        with pytest.raises(ConnectionError, match="^number 0$"):     # what went wrong first is what the caller is told
+            await watched(cards, Steps({n: stop for n in range(at, at + more + 1)}), set())
         assert await watched(cards, Steps(), set()) == 2
         assert await all_of_it(cards) == whole, at
 
@@ -446,6 +449,52 @@ async def test_a_call_that_stopped_leaves_nothing_of_who_was_erased_when_it_is_m
         await nothing_is_left(cards, who, (purged, stopped))
 
 
+@pytest.mark.parametrize("who", [key("doc-a:1").scope, REALM], ids=["document", "company"])
+async def test_a_call_that_stopped_leaves_no_card_of_who_was_erased_meanwhile(cards, who):
+    """Nobody may come to make that call again, and nobody erases a document twice: what it wrote goes with it."""
+    steps, gone = Steps(), set()
+    await before_it(cards)
+    await watched(cards, steps, gone)
+    _, _, both = erasure(cards, who, gone)
+
+    async def stop() -> None:
+        raise ConnectionError("the database went away")
+
+    async def last_words() -> None:
+        await both()
+        await stop()
+    for purged, stopped in moments(cards, steps.done):
+        await cards.purge_subtree(REALM)
+        await before_it(cards)
+        gone.clear()
+        what = Steps({purged: last_words} if purged == stopped else {purged: both, stopped: stop})
+        with contextlib.suppress(ConnectionError):
+            await watched(cards, what, gone)
+        assert await all_of_it(cards) == {}, (purged, stopped)
+
+
+async def test_a_call_that_stopped_takes_out_no_card_that_was_there_before_it(cards):
+    async def stop() -> None:
+        raise asyncio.CancelledError                                 # the deadline of a job, or the end of the process
+    await before_it(cards)
+    old, _ = (await all_of_it(cards))["doc-a:2"]
+    for at in range(1, 15):
+        await cards.purge_subtree(REALM)
+        await before_it(cards)
+        with pytest.raises(asyncio.CancelledError):
+            await watched(cards, Steps({at: stop}), set())
+        there = await all_of_it(cards)
+        assert there.pop("doc-a:1") and len(there) == 1, at          # under one number or under the other, with what
+        [(states, _)] = there.values()                               # a model said of it
+        assert states[-len(old):] == old, at
+    await cards.purge_subtree(REALM)
+    for at in range(1, 11):                                          # and of a document that had none, none stays
+        with pytest.raises(asyncio.CancelledError):
+            await watched(cards, Steps({at: stop}), set(), version(1))
+        assert await all_of_it(cards) == {}, at
+    assert await watched(cards, Steps({11: stop}), set(), version(1)) == 1                   # CONTROL: that was all
+
+
 @WHO
 async def test_who_was_erased_before_a_writing_is_not_written_for_a_moment(cards, who):
     """The last questions would take it out again. But a writing may stop before them, and then nothing would."""
@@ -453,7 +502,7 @@ async def test_who_was_erased_before_a_writing_is_not_written_for_a_moment(cards
         raise ConnectionError("the database went away")
     gone: "set[str]" = set()
     _, purge, both = erasure(cards, who, gone)
-    for at in range(1, 14):
+    for at in range(1, 15):
         await cards.purge_subtree(REALM)
         await before_it(cards)
         await both()

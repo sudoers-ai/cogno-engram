@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Optional, Union
@@ -262,7 +263,8 @@ async def write(store: CardStore, realm: str, version: DocumentVersion, *, erase
     ``erased`` is asked about this version, about the one before it and about each person, before the writing
     and after it, and nothing is left of whatever is gone. The answer is ``None`` when that is this version.
     When it raises, or gives no answer (:func:`cogno_engram.cards.was_erased`), so does this call: nothing is
-    written if that was before the writing, and after it the same call is to be made again.
+    written if that was before the writing, and after it a card that was not there before goes out again, as long
+    as the store answers. The same call is to be made again.
 
     What a store refuses is refused before anything is written, but for ``scope_moved``, which only that store
     can tell."""
@@ -275,6 +277,14 @@ async def write(store: CardStore, realm: str, version: DocumentVersion, *, erase
         if lost:
             await store.remove(realm, lost)
         return set(lost)
+
+    async def take_back() -> None:
+        """The card goes when it is here by this call alone: it is new, or a purge took what there was of it. Nobody
+        knows whether it may stay, and nobody erases a document twice."""
+        there = [state for key in mine for state in (
+            await store.history(realm, key, may_read=lambda _: True, limit=100)).items]
+        if not any(one.state in there for one in was):
+            await store.remove(realm, mine)
 
     card, said = describe(version, said=said, cites=cites, by=by), said or {}
     mine = [version_key(version.owner, version.document, number)           # under the number it had, as well
@@ -289,11 +299,17 @@ async def write(store: CardStore, realm: str, version: DocumentVersion, *, erase
     if card.key in lost:
         return None
     card = replace(card, links=tuple(link for link in card.links if link.target not in lost))
-    for old in mine[1:]:
-        await store.rename(realm, old, card.key)
-    number = await _tell(store, realm, card, keep, by)
-    # Once more: an erasure in the middle of this did not see what was written after it.
-    return None if card.key in await gone() else number
+    was = (await store.last(realm, mine, may_read=lambda _: True)).items
+    try:
+        for old in mine[1:]:
+            await store.rename(realm, old, card.key)
+        number = await _tell(store, realm, card, keep, by)
+        # Once more: an erasure in the middle of this did not see what was written after it.
+        return None if card.key in await gone() else number
+    except BaseException:                      # one that failed, or was cut short, may have written all the same
+        with suppress(Exception):
+            await take_back()
+        raise
 
 
 # ── finding it ──────────────────────────────────────────────────────────────────────────────

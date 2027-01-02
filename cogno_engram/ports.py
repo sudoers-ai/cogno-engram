@@ -33,6 +33,7 @@ from cogno_engram.documents import (
     KbChunk,
     KbDocument,
     KbDraft,
+    KbPublishedText,
     KbSearchResult,
     KbServedText,
     VERSION_TEXT_LIMIT,
@@ -398,7 +399,8 @@ class DocumentStore(Protocol):
     # ── ingestion (see cogno_engram.ingest) ──────────────────────────────
     # Idempotent by ``(document, sha256, embed_model)``: an attempt at content+model already
     # recorded returns THAT version (``ready`` → nothing to do; ``processing``/``error`` → reset
-    # to ``processing`` and resumed) instead of numbering a new one. ``None`` when the document
+    # to ``processing`` and resumed) instead of numbering a new one. An OLD version a store kept is
+    # not looked at: its content sent again is a new version. ``None`` when the document
     # does not exist under ``owner_key``. ``original`` is refused past the store's ceiling BEFORE
     # anything is written.
     # ``now`` stamps ``claimed_at`` (the caller's clock; the store's own when omitted).
@@ -415,7 +417,8 @@ class DocumentStore(Protocol):
     # The ATOMIC SWAP: in one transaction the version becomes ``ready`` and served, and every
     # OLDER version (its chunks and its original) is removed, leaving ONE tombstone
     # (``superseded``) that names them. A version whose commit arrives after a newer one was
-    # begun is removed the same way (``COMMIT_SUPERSEDED``, and a tombstone naming it). Returns
+    # begun is removed the same way (``COMMIT_SUPERSEDED``, and a tombstone naming it). A store
+    # told to keep old versions removes fewer of them (``SupportsOldVersions``). Returns
     # ``documents.COMMIT_*``.
     async def commit_version(self, owner_key: str, document_id: str, version: int, *,
                              pages: int) -> str: ...
@@ -521,6 +524,43 @@ class DocumentStore(Protocol):
     # work list of a re-index after a global model swap. Cross-owner on purpose (like
     # ``MemoryStore.memory_scopes``): the swap is global, and so is the list.
     async def stale_documents(self, *, embed_model: str, limit: int = 100) -> list[KbDocument]: ...
+
+
+@runtime_checkable
+class SupportsOldVersions(Protocol):
+    """Optional capability — a DocumentStore that can KEEP the versions a publication replaces, that
+    gives one of them to a reader who asks for it by its number, and that removes them when told to.
+
+    Not part of ``DocumentStore``, so a store written before it still satisfies that port. And nothing
+    of that port changes: every read of it answers as if an old version had been removed. Only
+    ``stored_original_bytes`` counts its file, because an erasure is checked with it.
+    """
+
+    #: How many old versions of a document stay beside the one in use, from 0 (none) to
+    #: ``documents.MAX_OLD_VERSIONS``. At each commit the newest of them stay, among those that were in
+    #: use, and the rest goes with the ``superseded`` tombstone (``documents.old_versions_kept``).
+    keep_old_versions: int
+
+    # The text of ONE version, for a reader: the one in use, or an old one this store keeps. WHO may
+    # read it is who may read the document TODAY, by the one filter of the reader path: this owner,
+    # ``profile`` among the published ones, and a version in use. The ``after`` and the ``limit`` are
+    # those of ``read_served``. ``None`` is the one answer for everything else: another owner's, another
+    # profile's, a version that was never in use (a draft, one being built, one that failed), one that
+    # is gone, a number nobody has. So neither the number nor the id tells a reader that there is
+    # something they may not see. ``ValueError`` for a ``version`` that is not an integer. It reads
+    # chunks, and never an original.
+    async def read_version(self, owner_key: str, document_id: str, version: int, *, profile: str,
+                           after: Optional[int] = None,
+                           limit: int = VERSION_TEXT_LIMIT) -> Optional[KbPublishedText]: ...
+    # Take old versions of ONE document out now, each with its chunks, its vectors and its original:
+    # all of them, or only number ``version``. For what must disappear from the past as well, which no
+    # commit does while the store keeps old versions. It removes every one that is stored, the ones
+    # that a smaller ``keep_old_versions`` hides too, and never the version in use, a newer one or the
+    # document. Returns how many went, and ONE ``superseded`` tombstone names them with the ``actor``.
+    # 0, and no tombstone, for everything else: another owner's document, a number that is no old
+    # version. ``ValueError`` for a ``version`` that is neither ``None`` nor an integer.
+    async def delete_old_versions(self, owner_key: str, document_id: str, *,
+                                  version: Optional[int] = None, actor: str = "") -> int: ...
 
 
 @runtime_checkable

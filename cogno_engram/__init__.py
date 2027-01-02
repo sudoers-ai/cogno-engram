@@ -18,6 +18,7 @@ from cogno_engram.ports import (
     DocumentStore,
     KnowledgeGraph,
     MemoryStore,
+    SupportsOldVersions,
     SupportsScoredNodes,
     SupportsScoredSearch,
     SupportsVectorSearch,
@@ -27,6 +28,7 @@ from cogno_engram.documents import (
     KbChunk,
     KbDocument,
     KbHit,
+    KbPublishedText,
     KbSearchResult,
     KbServedText,
     KbTextChunk,
@@ -93,11 +95,11 @@ __all__ = [
     "__version__",
     # ports
     "MemoryStore", "SupportsVectorSearch", "ConversationBuffer", "KnowledgeGraph",
-    "DocumentStore", "SupportsScoredSearch", "SupportsScoredNodes",
+    "DocumentStore", "SupportsScoredSearch", "SupportsScoredNodes", "SupportsOldVersions",
     # documents (see cogno_engram.documents / .chunking / .ingest)
     "documents", "chunking", "ingest", "ingest_document", "documents_probe", "IngestOutcome",
     "KbDocument", "KbVersion", "KbChunk", "KbHit", "KbSearchResult", "KbTombstone",
-    "KbVersionText", "KbTextChunk", "KbServedText",
+    "KbVersionText", "KbTextChunk", "KbServedText", "KbPublishedText",
     "TextExtractor", "embed_model_label", "KB_EMBED_SPACE_UNAVAILABLE",
     # cards that point at each other (see cogno_engram.cards)
     "cards", "Card", "CardField", "CardKey", "CardRefused", "CardRelation", "CardState", "CardStore",

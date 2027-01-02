@@ -52,6 +52,7 @@ from cogno_engram.documents import (
     KbDocument,
     KbDraft,
     KbHit,
+    KbPublishedText,
     KbSearchResult,
     KbServedText,
     KbTextChunk,
@@ -60,6 +61,7 @@ from cogno_engram.documents import (
     KbVersionText,
     OriginalTooLarge,
     VERSION_TEXT_LIMIT,
+    assemble_published_text,
     assemble_served_text,
     assemble_version_text,
     REASON_EXPIRED,
@@ -67,12 +69,16 @@ from cogno_engram.documents import (
     clamp_unit,
     hit_order_key,
     hybrid_score,
+    is_old_version,
+    old_versions_kept,
     owner_in_subtree,
     profile_can_read,
     require_model,
+    require_old_versions,
     require_owner,
     require_profile,
     require_vector,
+    require_version_number,
     sanitize_profiles,
     sanitize_reason,
     section_headings,
@@ -1139,10 +1145,15 @@ class InMemoryDocumentStore:
     them. :attr:`original_reads` counts every read of that mapping, for the test that proves it.
     """
 
+    #: See ``ports.SupportsOldVersions``. On the class too, so a caller can ask whether this version
+    #: of the library knows the option before passing it.
+    keep_old_versions: int = 0
+
     def __init__(self, *, embedding_dim: int = 768,
-                 max_original_bytes: int = DEFAULT_MAX_BYTES) -> None:
+                 max_original_bytes: int = DEFAULT_MAX_BYTES, keep_old_versions: int = 0) -> None:
         self.embedding_dim = int(embedding_dim)
         self.max_original_bytes = int(max_original_bytes)
+        self.keep_old_versions = require_old_versions(keep_old_versions)
         self._docs: dict[str, _DocRow] = {}
         self._versions: dict[tuple[str, int], _VersionRow] = {}
         self._chunks: dict[tuple[str, int], dict[int, KbChunk]] = {}
@@ -1185,6 +1196,12 @@ class InMemoryDocumentStore:
     def _owned(self, owner_key: str, document_id: str) -> Optional[_DocRow]:
         row = self._docs.get(str(document_id or ""))
         return row if row is not None and row.owner_key == owner_key else None
+
+    def _kept(self, document_id: str, below: int, *, before: Optional[int] = None,
+              sha256: str = "") -> "tuple[int, ...]":
+        """``old_versions_kept`` over the versions of this document below ``below``."""
+        return old_versions_kept(((v.version, v.state, v.sha256) for v in self._versions_of(document_id)
+                                  if v.version < below), self.keep_old_versions, before=before, sha256=sha256)
 
     def _drop_version(self, document_id: str, version: int) -> None:
         self._drafts.pop((document_id, version), None)
@@ -1239,7 +1256,7 @@ class InMemoryDocumentStore:
             return None
         self.original_reads += 1
         kept = self._originals.get((row.id, v))
-        return kept[1] if kept is not None else None
+        return kept[1] if kept is not None and not is_old_version(v, row.active_version) else None
 
     async def version_text(self, owner_key: str, document_id: str, *,
                            version: Optional[int] = None, page: Optional[int] = None,
@@ -1259,7 +1276,7 @@ class InMemoryDocumentStore:
         elif v.state == KB_AWAITING_CONFIRMATION and (row.id, v.version) in self._drafts:
             source = self._drafts[(row.id, v.version)]["chunks"]
         else:
-            return None                    # processing, error — nothing whole to show
+            return None                    # processing, error, an old one — nothing whole to show
         wanted = text_page_filter(page, v.pages)
         fetched = sorted((c for c in source if c.ordinal > start
                           and (wanted is None or c.page == wanted)),
@@ -1288,7 +1305,8 @@ class InMemoryDocumentStore:
         claimed = now or _now()
         now = _now()
         for v in self._versions_of(row.id):
-            if v.sha256 == sha256 and v.embed_model == embed_model:
+            if (v.sha256 == sha256 and v.embed_model == embed_model
+                    and not is_old_version(v.version, row.active_version)):
                 if v.state != KB_READY:
                     v.state, v.reason, v.finished_at = KB_PROCESSING, "", None
                     v.claimed_at = claimed
@@ -1329,8 +1347,8 @@ class InMemoryDocumentStore:
         if row is None:
             return COMMIT_DELETED
         v = self._versions.get((row.id, int(version)))
-        if v is None:
-            return COMMIT_SUPERSEDED              # discarded by a newer version's swap
+        if v is None or is_old_version(v.version, row.active_version):
+            return COMMIT_SUPERSEDED              # a newer version's swap discarded it, or kept it
         newest = self._versions_of(row.id)[-1].version
         if v.version != newest:
             self._drop_version(row.id, v.version)
@@ -1343,24 +1361,25 @@ class InMemoryDocumentStore:
         staged = self._chunks.get((row.id, v.version), {})
         v.state, v.reason, v.finished_at = KB_READY, "", _now()
         v.pages, v.chunks = int(pages), len(staged)
+        kept = self._kept(row.id, v.version, before=row.active_version, sha256=v.sha256)
         row.active_version = v.version
         row.updated_at = v.finished_at
         replaced = tuple(old.version for old in self._versions_of(row.id)
-                         if old.version < v.version)
+                         if old.version < v.version and old.version not in kept)
         for number in replaced:
             self._drop_version(row.id, number)
         self._supersede_tombstone(row, replaced, v.finished_at)
         return COMMIT_READY
 
     def _supersede_tombstone(self, row: _DocRow, versions: "tuple[int, ...]",
-                             when: Optional[datetime]) -> None:
+                             when: Optional[datetime], *, actor: str = "") -> None:
         """ONE ``superseded`` tombstone naming every version a commit removed — the rows, their
         chunks and their originals — or nothing when it removed none. No actor: a swap is a
-        side effect of an upload, not somebody's request."""
+        side effect of an upload, not somebody's request. ``delete_old_versions`` is, and has one."""
         if versions:
             self._tombstones.append(KbTombstone(owner_key=row.owner_key, document_id=row.id,
                                                 versions=tuple(versions),
-                                                kind=TOMBSTONE_SUPERSEDED, actor="",
+                                                kind=TOMBSTONE_SUPERSEDED, actor=str(actor or ""),
                                                 removed_at=when or _now()))
 
     async def fail_version(self, owner_key: str, document_id: str, version: int, *,
@@ -1388,8 +1407,9 @@ class InMemoryDocumentStore:
                           version: int) -> Optional[KbVersion]:
         require_owner(owner_key)
         row = self._owned(owner_key, document_id)
-        return self._version(self._versions.get((row.id, int(version)))) if row is not None \
-            else None
+        if row is None or is_old_version(int(version), row.active_version):
+            return None
+        return self._version(self._versions.get((row.id, int(version))))
 
     # ── the two-step ingestion ───────────────────────────────────────────
     async def save_draft(self, owner_key: str, document_id: str, version: int, *, chunks,
@@ -1478,7 +1498,7 @@ class InMemoryDocumentStore:
         require_owner(owner_key)
         row = self._owned(owner_key, document_id)
         v = self._versions.get((row.id, int(version))) if row is not None else None
-        if v is None:
+        if row is None or v is None or is_old_version(v.version, row.active_version):
             return DISCARD_MISSING
         if v.state == KB_ERROR and v.reason == REASON_DISCARDED:
             return DISCARD_OK                                   # a repeat: nothing more to do
@@ -1515,6 +1535,21 @@ class InMemoryDocumentStore:
             return False
         self._remove(row, TOMBSTONE_DELETED, actor)
         return True
+
+    async def delete_old_versions(self, owner_key: str, document_id: str, *,
+                                  version: Optional[int] = None, actor: str = "") -> int:
+        require_owner(owner_key)
+        number = None if version is None else require_version_number(version)
+        row = self._owned(owner_key, document_id)
+        if row is None:
+            return 0
+        # Every one that is stored, and not only the ones this store gives: it may keep fewer now.
+        gone = tuple(v.version for v in self._versions_of(row.id)
+                     if is_old_version(v.version, row.active_version) and number in (None, v.version))
+        for one in gone:
+            self._drop_version(row.id, one)
+        self._supersede_tombstone(row, gone, _now(), actor=actor)
+        return len(gone)
 
     async def purge_owner_subtree(self, owner_prefix: str, *, actor: str = "") -> int:
         require_owner(owner_prefix)
@@ -1579,7 +1614,31 @@ class InMemoryDocumentStore:
         found = served.get(str(document_id or ""))
         if found is None:
             return None
-        row, v = found
+        return self._slice(*found, start, size)
+
+    async def read_version(self, owner_key: str, document_id: str, version: int, *, profile: str,
+                           after: Optional[int] = None,
+                           limit: int = VERSION_TEXT_LIMIT) -> Optional[KbPublishedText]:
+        require_owner(owner_key)
+        require_profile(profile)
+        number = require_version_number(version)
+        _, start, size = text_window(None, after, limit)
+        # WHO may read is asked of the document, by the filter of every other reader; WHICH versions
+        # there are to read, of the rule that kept them. Only then is the number looked at.
+        served = {row.id: (row, v) for row, v in self._served(owner_key, profile)}
+        found = served.get(str(document_id or ""))
+        if found is None:
+            return None
+        row, in_use = found
+        kept = self._kept(row.id, in_use.version)
+        if number != in_use.version and number not in kept:
+            return None
+        v = self._versions[(row.id, number)]
+        return assemble_published_text(self._slice(row, v, start, size), in_use=in_use.version, kept=kept,
+                                       created_at=v.created_at, finished_at=v.finished_at)
+
+    def _slice(self, row: _DocRow, v: _VersionRow, start: int, size: int) -> KbServedText:
+        """One version's chunks past ``start``, for a reader who may read it."""
         source = self._chunks.get((row.id, v.version), {}).values()
         fetched = sorted((c for c in source if c.ordinal > start),
                          key=lambda c: c.ordinal)[:size + 1]

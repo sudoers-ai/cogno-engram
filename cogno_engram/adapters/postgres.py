@@ -68,6 +68,7 @@ from cogno_engram.documents import (
     KbDocument,
     KbDraft,
     KbHit,
+    KbPublishedText,
     KbSearchResult,
     KbServedText,
     KbTextChunk,
@@ -76,16 +77,21 @@ from cogno_engram.documents import (
     KbVersionText,
     OriginalTooLarge,
     VERSION_TEXT_LIMIT,
+    assemble_published_text,
     assemble_served_text,
     assemble_version_text,
     chunk_id,
     clamp_unit,
     hit_order_key,
     hybrid_score,
+    is_old_version,
+    old_versions_kept,
     require_model,
+    require_old_versions,
     require_owner,
     require_profile,
     require_vector,
+    require_version_number,
     sanitize_profiles,
     sanitize_reason,
     section_headings,
@@ -2783,13 +2789,17 @@ _VERSION_SELECT = (
     "v.expires_at, v.claimed_at, (o.document_id IS NOT NULL) AS has_original "
     "FROM kb_versions v LEFT JOIN kb_originals o "
     "  ON o.document_id = v.document_id AND o.version = v.version ")
-# THE filter of the reader path — one string, so the four reads that serve a reader
-# (`readable_documents`, the search itself, the models the search reports, and `read_served`)
-# cannot drift: this owner, this profile among the published ones, the SERVED version, in state
-# ready.
+# THE filter of the reader path — one string, so the five reads that serve a reader
+# (`readable_documents`, the search itself, the models the search reports, `read_served` and
+# `read_version`) cannot drift: this owner, this profile among the published ones, the SERVED
+# version, in state ready.
 _SERVED = (f"JOIN kb_versions v ON v.document_id = d.id AND v.version = d.active_version "
            f"AND v.state = '{KB_READY}' "
            "WHERE d.owner_key = %s AND %s = ANY(d.profiles)")
+# `documents.is_old_version`, the other way round and in SQL: with the alias of a table that has a
+# version before it, a row that is NOT an old version of `d`. A read that takes a number says it, so
+# an old version a store kept answers like one that is gone. Without old versions it drops nothing.
+_NOT_OLD = "version >= COALESCE(d.active_version, 0)"
 _OWNER_SUBTREE = "(d.owner_key = %s OR d.owner_key LIKE %s ESCAPE '\\')"
 
 
@@ -2813,16 +2823,21 @@ class PostgresDocumentStore(_PgBase):
     cascades what the write made). No interleaving leaves a chunk without its document.
     """
 
+    #: See ``ports.SupportsOldVersions``. On the class too, so a caller can ask whether this version
+    #: of the library knows the option before passing it.
+    keep_old_versions: int = 0
+
     def __init__(self, *, dsn: Optional[str] = None, pool=None,
                  ts_config: str = DEFAULT_TS_CONFIG, unaccent: bool = False,
                  embedding_dim: int = DEFAULT_EMBEDDING_DIM,
-                 max_original_bytes: int = DEFAULT_MAX_BYTES) -> None:
+                 max_original_bytes: int = DEFAULT_MAX_BYTES, keep_old_versions: int = 0) -> None:
         super().__init__(dsn=dsn, pool=pool, ts_config=ts_config)
         # The SAME (ts_config, unaccent) the schema was built with: the name is derived by the
         # one function both sides call, so the question and the chunks fold alike.
         self._ts = documents_ts_config(ts_config, unaccent=unaccent)
         self.embedding_dim = int(embedding_dim)
         self.max_original_bytes = int(max_original_bytes)
+        self.keep_old_versions = require_old_versions(keep_old_versions)
 
     # ── rows → records ───────────────────────────────────────────────────
     async def _records(self, conn, rows: "list[Any]") -> "list[KbDocument]":
@@ -2926,7 +2941,7 @@ class PostgresDocumentStore(_PgBase):
             cur = await conn.execute(
                 "SELECT o.data FROM kb_originals o JOIN kb_documents d ON d.id = o.document_id "
                 "WHERE d.owner_key = %s AND o.document_id = %s "
-                "  AND o.version = COALESCE(%s::integer, d.active_version)",
+                f"  AND o.version = COALESCE(%s::integer, d.active_version) AND o.{_NOT_OLD}",
                 (owner_key, doc, version))
             row = await cur.fetchone()
         return bytes(row["data"]) if row is not None else None
@@ -2984,7 +2999,7 @@ class PostgresDocumentStore(_PgBase):
                         "ORDER BY 1 LIMIT %s",
                         (doc, number, start, wanted, wanted, size + 1))
                 else:
-                    return None                # processing, error — nothing whole to show
+                    return None        # processing, error, an old one — nothing whole to show
                 rows = await cur.fetchall()
         return assemble_version_text(
             document_id=doc, version=number, state=v["state"], pages=int(v["pages"] or 0),
@@ -3022,12 +3037,13 @@ class PostgresDocumentStore(_PgBase):
             return None
         async with self._conn() as conn:
             async with conn.transaction():
-                if await self._lock_document(conn, owner_key, doc) is None:
+                row = await self._lock_document(conn, owner_key, doc)
+                if row is None:
                     return None
                 cur = await conn.execute(
                     "SELECT version, state FROM kb_versions "
-                    "WHERE document_id = %s AND sha256 = %s AND embed_model = %s",
-                    (doc, sha256, embed_model))
+                    "WHERE document_id = %s AND sha256 = %s AND embed_model = %s AND version >= %s",
+                    (doc, sha256, embed_model, row["active_version"] or 0))
                 same = await cur.fetchone()
                 if same is not None:
                     number = int(same["version"])
@@ -3104,12 +3120,13 @@ class PostgresDocumentStore(_PgBase):
                 if row is None:
                     return COMMIT_DELETED
                 cur = await conn.execute(
-                    "SELECT state, (SELECT max(version) FROM kb_versions WHERE document_id = %s) "
+                    "SELECT state, sha256, "
+                    "(SELECT max(version) FROM kb_versions WHERE document_id = %s) "
                     "AS newest FROM kb_versions WHERE document_id = %s AND version = %s",
                     (doc, doc, number))
                 v = await cur.fetchone()
-                if v is None:
-                    return COMMIT_SUPERSEDED
+                if v is None or is_old_version(number, row["active_version"]):
+                    return COMMIT_SUPERSEDED      # a newer version's swap discarded it, or kept it
                 if number != int(v["newest"]):
                     cur = await conn.execute(
                         "DELETE FROM kb_versions WHERE document_id = %s AND version = %s "
@@ -3133,24 +3150,42 @@ class PostgresDocumentStore(_PgBase):
                 # Older versions go with their chunks and originals (cascade) in the SAME
                 # transaction — the swap is whole or it did not happen — and so does the
                 # tombstone naming them: the numbers come from the DELETE itself (RETURNING), so
-                # the record is exactly what the cascade took.
+                # the record is exactly what the cascade took. The ones this store keeps are left
+                # as they are: not a column of them changes.
+                kept = await self._kept(conn, doc, number, before=row["active_version"],
+                                        sha256=v["sha256"])
                 cur = await conn.execute(
                     "DELETE FROM kb_versions WHERE document_id = %s AND version < %s "
-                    "RETURNING version", (doc, number))
+                    "AND NOT (version = ANY(%s::integer[])) RETURNING version",
+                    (doc, number, list(kept)))
                 replaced = sorted(int(r["version"]) for r in await cur.fetchall())
                 await self._supersede_tombstone(conn, owner_key, doc, replaced)
         return COMMIT_READY
 
+    async def _kept(self, conn, doc: str, below: int, *, before: Optional[int] = None,
+                    sha256: str = "") -> "tuple[int, ...]":
+        """``old_versions_kept`` over the versions of this document below ``below``. A store that
+        keeps none asks the database nothing."""
+        if not self.keep_old_versions:
+            return ()
+        cur = await conn.execute(
+            "SELECT version, state, sha256 FROM kb_versions WHERE document_id = %s AND version < %s",
+            (doc, below))
+        return old_versions_kept([(int(r["version"]), r["state"], r["sha256"])
+                                  for r in await cur.fetchall()],
+                                 self.keep_old_versions, before=before, sha256=sha256)
+
     @staticmethod
-    async def _supersede_tombstone(conn, owner_key: str, doc: str, versions: "list[int]") -> None:
+    async def _supersede_tombstone(conn, owner_key: str, doc: str, versions: "list[int]", *,
+                                   actor: str = "") -> None:
         """ONE ``superseded`` tombstone naming every version a commit removed, inside the
         commit's transaction — or nothing when it removed none. No actor: a swap is a side
-        effect of an upload, not somebody's request."""
+        effect of an upload, not somebody's request. ``delete_old_versions`` is, and has one."""
         if versions:
             await conn.execute(
                 "INSERT INTO kb_tombstones (owner_key, document_id, versions, kind, actor) "
-                "VALUES (%s, %s, %s::integer[], %s, '')",
-                (owner_key, doc, list(versions), TOMBSTONE_SUPERSEDED))
+                "VALUES (%s, %s, %s::integer[], %s, %s)",
+                (owner_key, doc, list(versions), TOMBSTONE_SUPERSEDED, str(actor or "")))
 
     async def fail_version(self, owner_key: str, document_id: str, version: int, *,
                            reason: str) -> bool:
@@ -3194,7 +3229,7 @@ class PostgresDocumentStore(_PgBase):
         async with self._conn() as conn:
             cur = await conn.execute(
                 _VERSION_SELECT + "JOIN kb_documents d ON d.id = v.document_id "
-                "WHERE d.owner_key = %s AND v.document_id = %s AND v.version = %s",
+                f"WHERE d.owner_key = %s AND v.document_id = %s AND v.version = %s AND v.{_NOT_OLD}",
                 (owner_key, doc, int(version)))
             row = await cur.fetchone()
         return _version_from_row(row) if row is not None else None
@@ -3336,7 +3371,8 @@ class PostgresDocumentStore(_PgBase):
             return DISCARD_MISSING
         async with self._conn() as conn:
             async with conn.transaction():
-                if await self._lock_document(conn, owner_key, doc) is None:
+                held = await self._lock_document(conn, owner_key, doc)
+                if held is None or is_old_version(int(version), held["active_version"]):
                     return DISCARD_MISSING
                 cur = await conn.execute(
                     "SELECT state, reason FROM kb_versions WHERE document_id = %s AND version = %s "
@@ -3402,6 +3438,29 @@ class PostgresDocumentStore(_PgBase):
                     "FOR UPDATE", (owner_key, doc))
                 return await self._remove(conn, await cur.fetchall(), TOMBSTONE_DELETED,
                                           actor) > 0
+
+    async def delete_old_versions(self, owner_key: str, document_id: str, *,
+                                  version: Optional[int] = None, actor: str = "") -> int:
+        require_owner(owner_key)
+        number = None if version is None else require_version_number(version)
+        doc = _doc_uuid(document_id)
+        if doc is None:
+            return 0
+        async with self._conn() as conn:
+            async with conn.transaction():
+                row = await self._lock_document(conn, owner_key, doc)
+                if row is None:
+                    return 0
+                # Every one that is stored, and not only the ones this store gives: it may keep fewer
+                # now. With no version in use the column is NULL, no row is below it, and none goes.
+                only = "" if number is None else " AND version = %s"
+                cur = await conn.execute(
+                    f"DELETE FROM kb_versions WHERE document_id = %s AND version < %s{only} "
+                    "RETURNING version",
+                    (doc, row["active_version"], *(() if number is None else (number,))))
+                gone = sorted(int(r["version"]) for r in await cur.fetchall())
+                await self._supersede_tombstone(conn, owner_key, doc, gone, actor=actor)
+        return len(gone)
 
     async def purge_owner_subtree(self, owner_prefix: str, *, actor: str = "") -> int:
         require_owner(owner_prefix)
@@ -3492,18 +3551,59 @@ class PostgresDocumentStore(_PgBase):
                 v = await cur.fetchone()
                 if v is None:
                     return None
-                number = int(v["version"])
                 # The SERVED version's number, from the filter above — a version still being
                 # built has chunks in `kb_chunks` too, and only this number keeps them out; a
                 # draft's chunks live in `kb_drafts`, which this read never joins.
+                return await self._slice(conn, doc, v, start, size)
+
+    async def read_version(self, owner_key: str, document_id: str, version: int, *, profile: str,
+                           after: Optional[int] = None,
+                           limit: int = VERSION_TEXT_LIMIT) -> Optional[KbPublishedText]:
+        require_owner(owner_key)
+        profile = require_profile(profile)
+        number = require_version_number(version)
+        _, start, size = text_window(None, after, limit)
+        doc = _doc_uuid(document_id)
+        if doc is None:
+            return None
+        async with self._conn() as conn:
+            # ONE snapshot, as in `read_served`: a swap between two of these reads could remove the
+            # version whose chunks the next one asks for.
+            async with conn.transaction():
+                await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                # WHO may read is asked of the document, by the filter of every other reader (`v` is
+                # the version in use); `w` is the one asked for, in any state.
                 cur = await conn.execute(
-                    "SELECT ordinal, heading_path, page, content FROM kb_chunks "
-                    "WHERE document_id = %s AND version = %s AND ordinal > %s "
-                    "ORDER BY ordinal LIMIT %s",
-                    (doc, number, start, size + 1))
-                rows = await cur.fetchall()
+                    "SELECT d.title, v.version AS in_use, w.version, w.pages, w.created_at, "
+                    "w.finished_at FROM kb_documents d "
+                    f"JOIN kb_versions w ON w.document_id = d.id AND w.version = %s {_SERVED} "
+                    "AND d.id = %s",
+                    (number, owner_key, profile, doc))
+                w = await cur.fetchone()
+                if w is None:
+                    return None
+                # WHICH versions there are to read is for the rule that kept them to say. A draft, one
+                # being built and one that failed are in neither.
+                in_use = int(w["in_use"])
+                kept = await self._kept(conn, doc, in_use)
+                if number != in_use and number not in kept:
+                    return None
+                part = await self._slice(conn, doc, w, start, size)
+        return assemble_published_text(part, in_use=in_use, kept=kept, created_at=w["created_at"],
+                                       finished_at=w["finished_at"])
+
+    @staticmethod
+    async def _slice(conn, doc: str, v: Any, start: int, size: int) -> KbServedText:
+        """One version's chunks past ``start``, for a reader who may read it, inside the snapshot that
+        found it. ``v`` has its ``version`` and its ``pages``, and the document's ``title``."""
+        cur = await conn.execute(
+            "SELECT ordinal, heading_path, page, content FROM kb_chunks "
+            "WHERE document_id = %s AND version = %s AND ordinal > %s "
+            "ORDER BY ordinal LIMIT %s",
+            (doc, int(v["version"]), start, size + 1))
+        rows = await cur.fetchall()
         return assemble_served_text(
-            document_id=doc, version=number, title=v["title"], pages=int(v["pages"] or 0),
+            document_id=doc, version=int(v["version"]), title=v["title"], pages=int(v["pages"] or 0),
             fetched=[KbTextChunk(ordinal=int(r["ordinal"]), page=r["page"],
                                  heading_path=tuple(r["heading_path"] or ()),
                                  text=chunk_text(r["content"], tuple(r["heading_path"] or ())))

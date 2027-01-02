@@ -132,7 +132,8 @@ rules live in one module, `cogno_engram.documents`:
   removes `t1` and every `t1/…`, never `t10`.
 - **Opaque reader labels, no wildcard.** A document is published to `profiles`; every reader
   call (`search`, `readable_documents`, `read_served`) takes `profile` as a REQUIRED keyword
-  and a blank one is refused. Only the SERVED version in state `ready` is ever read.
+  and a blank one is refused. Only the SERVED version in state `ready` is ever read, unless a
+  reader asks for an old one by its number (`read_version`, below).
 - **One model per version, never mixed.** Every version records the `embed_model` label
   (`embed_model_label("ollama:nomic-embed-text:latest", 768)`) it was indexed with. A search is
   handed one vector plus that label; if any readable chunk has another label (a global model
@@ -148,9 +149,10 @@ rules live in one module, `cogno_engram.documents`:
   fails. It returns the embedder's own usage (`embedding_tokens`, `embedding_calls`) and takes
   a `gate` (refuse before embedding: zero calls) and a `pace` (tokens per minute). The swap
   removes every OLDER version — its chunks and its stored original with it — and leaves ONE
-  `superseded` tombstone naming them, so there is no version history: after a swap the old
-  original is gone (`get_original(version=old)` is `None`) and the tombstone is the record that
-  it existed. A version whose commit arrives after a newer one was begun is removed the same way.
+  `superseded` tombstone naming them. Unless the store was told to keep some (below), there is no
+  version history: after a swap the old original is gone (`get_original(version=old)` is `None`)
+  and the tombstone is the record that it existed. A version whose commit arrives after a newer one
+  was begun is removed the same way.
 - **Or in two steps, when the cost must be confirmed first.** `prepare()` extracts, chunks and
   ESTIMATES, and parks the version in `awaiting_confirmation` — no embedder, no gate, nothing
   spent; a bad file fails HERE. `estimated_tokens` and `expires_at` (prepare's clock + 24 h) are
@@ -197,6 +199,18 @@ rules live in one module, `cogno_engram.documents`:
   contact's path. The chunks overlap; `chunking.join_passages(chunks, previous=None)` gives one
   passage per run of the same section and page with each repeated head removed — the inverse of
   the chunker's own overlap, beside it.
+- **Old versions can stay, for whoever asks for one by its number.** A store built with
+  `keep_old_versions=N` (0, the default, to `documents.MAX_OLD_VERSIONS`, which is 100) leaves the
+  last N versions that were in use, each of them whole, and the swap removes only the rest. No
+  table changes, and no read above gives one: not a search, not a list, not `get_original`.
+  `read_version(owner_key, document_id, version, *, profile, after=None, limit=50) ->
+  KbPublishedText | None` does, to whoever may read the document NOW. `in_use` says whether it is
+  the version in use, `previous` is the number of the one behind it, and the dates are its own. To
+  go back, publish the old text again: it is a new version. A re-index is not one, and leaves no
+  copy behind. `delete_old_versions(owner_key, document_id, *, version=None, actor="") -> int` takes
+  out one of them, or all. The port is `SupportsOldVersions`, apart from `DocumentStore`. Read
+  [what it opens](docs/HOST_INTEGRATION.md#documents--the-host-decides-who-engram-keeps-what)
+  before you turn it on.
 - **Delete is immediate and leaves a tombstone.** The originals of every version go with it
   (they live in their own table, which no search joins); a job finishing after the delete
   writes nothing.

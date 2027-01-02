@@ -486,15 +486,44 @@ text = chunking.join_passages(served.chunks)   # one passage per section, the ov
   each chunk repeats from the one before — only the head the chunker itself writes
   (`_tail(prev, overlap_chars)` followed by a joiner), so two sections that share a heading are
   never glued into one; pass `previous=` (the chunk before the slice) on a continuation.
+- **Old versions.** With `keep_old_versions=N` on the store, a publication leaves the last N versions
+  that were in use, and `read_version` gives one of them by its number, to compare it with what the
+  document says now. Take the number from `previous`, beginning at the version in use, and never from
+  a subtraction: an attempt that was never in use took a number too. Before you turn it on:
+  - **Who reads the document reads its old versions.** The labels belong to the document. Opening it
+    to one more label opens what it used to say as well: when that is not for them, delete the old
+    versions first.
+  - **What a new version leaves out is still in the old one.** When something must disappear, publish
+    the new text and THEN call `delete_old_versions(owner, doc.id, actor=...)`, which takes them all
+    out, or one with `version=`. Before the publication is too early: what is in use becomes an old
+    version with it. Deleting the document, or a purge, removes them all as well.
+  - **It takes room.** Each old version has its passages, its vectors and its file, which no read
+    gives. Past N the oldest goes first, and only then is it in a `superseded` tombstone.
+  - **Give the same N to every store you build.** It belongs to the object and not to the tables. A
+    process that publishes with a smaller one removes the rest, and one that reads with 0 gives none.
+  - **It begins when you turn it on.** What had been replaced is gone. With a smaller N, and with 0,
+    the rest is hidden at once and still stored, until the next publication of that document or
+    `delete_old_versions`.
+  - **Before you go back to a library that does not know the option, remove them.** To it they are
+    versions like any other: it gives their record and their file by the number, and an old file sent
+    again answers `unchanged` while another one is in use. In Postgres, once nothing keeps them any
+    more, and with no tombstone:
+    `DELETE FROM kb_versions v USING kb_documents d WHERE d.id = v.document_id AND v.version < d.active_version;`
+  - **Only what was in use is an old version**: not a draft, nor an attempt that failed or was
+    overtaken, nor the copy that a re-index replaces, whose file is the same. The version in use then
+    has the number and the dates of the re-index; its `sha256` is what says that the file did not change.
+  - **Ask whether the library knows the option** before passing it to an older one:
+    `getattr(PostgresDocumentStore, "keep_old_versions", None) is not None`.
 - **The removal trail.** `tombstones(owner_prefix)` (newest first) is where every removal of a
   version's content is recorded — `deleted`, `purged`, `expired`, `discarded`, `interrupted`,
   `superseded` and `failed`. `superseded` is the commit's own: ONE per commit naming every
   version it removed (the versions the swap replaced, or a version whose commit arrived after a
   newer one was begun), with no actor — nobody asked for it, it is a side effect of an upload.
+  With an actor, it is what `delete_old_versions` took out.
   `failed` is `fail_version`'s: the version ended in `error`, its chunks, draft and original
   went, and the stone carries the version's `reason` (the closed alphabet — never the detail a
   failure raised); `reason` is blank on every other kind. Only the SERVED version (and a draft
-  or a version still being built) keeps its original: a host that offers "download the
+  or a version still being built) gives its original: a host that offers "download the
   original" offers it for those, and reads an older version's absence from the trail, never
   re-extracts it.
 - **Model swap.** A global embedder change leaves every version on the old label; until it is
@@ -558,6 +587,8 @@ in `error` with `internal`, and nothing of it is indexed.
 - Cut again what was there before. A content that is served is `unchanged` when the same bytes are sent, so a
   document with a mark has to be deleted and uploaded again, or sent with another byte in it. A draft that waits for
   its confirmation is prepared again by another `prepare` of the same bytes.
+- Where the store keeps old versions, call `delete_old_versions` once the new text is in use. The one it replaced is an
+  old version now, with the passage in it, and `read_version` gives it as it was indexed, without asking your function.
 - Treat the original as what it is: `get_original` has the passage.
 
 `event=kb_text_withheld` says the document, the version and how many characters stayed out, and nothing else.

@@ -486,6 +486,23 @@ text = chunking.join_passages(served.chunks)   # one passage per section, the ov
   each chunk repeats from the one before — only the head the chunker itself writes
   (`_tail(prev, overlap_chars)` followed by a joiner), so two sections that share a heading are
   never glued into one; pass `previous=` (the chunk before the slice) on a continuation.
+- **Old versions.** With `keep_old_versions=N` on the store, a publication leaves the last N versions
+  that were in use, and `read_version` gives one of them by its number, to compare it with what the
+  document says now. Take the number from `previous`, beginning at the version in use, and never from
+  a subtraction: an attempt that was never in use took a number too. Before you turn it on:
+  - **Who reads the document reads its old versions.** The labels belong to the document. Opening it
+    to one more label opens what it used to say as well.
+  - **What a new version leaves out is still in the old one.** When something must disappear, publish
+    the new text through a store built WITHOUT the option: its swap removes every older version. No
+    call removes one old version alone. Deleting the document, or a purge, removes them all.
+  - **It takes room.** Each old version has its passages, its vectors and its file, which no read
+    gives. Past N the oldest goes first, and only then is it in a `superseded` tombstone.
+  - **It begins when you turn it on.** What had been replaced is gone. With a smaller N the rest is
+    hidden at once, and the next publication of that document removes it.
+  - **Only what was in use is an old version**: not a draft, nor an attempt that failed or was
+    overtaken, nor the copy that a re-index replaces, whose file is the same.
+  - **Ask whether the library knows the option** before passing it to an older one:
+    `getattr(PostgresDocumentStore, "keep_old_versions", None) is not None`.
 - **The removal trail.** `tombstones(owner_prefix)` (newest first) is where every removal of a
   version's content is recorded — `deleted`, `purged`, `expired`, `discarded`, `interrupted`,
   `superseded` and `failed`. `superseded` is the commit's own: ONE per commit naming every
@@ -494,7 +511,7 @@ text = chunking.join_passages(served.chunks)   # one passage per section, the ov
   `failed` is `fail_version`'s: the version ended in `error`, its chunks, draft and original
   went, and the stone carries the version's `reason` (the closed alphabet — never the detail a
   failure raised); `reason` is blank on every other kind. Only the SERVED version (and a draft
-  or a version still being built) keeps its original: a host that offers "download the
+  or a version still being built) gives its original: a host that offers "download the
   original" offers it for those, and reads an older version's absence from the trail, never
   re-extracts it.
 - **Model swap.** A global embedder change leaves every version on the old label; until it is
@@ -558,6 +575,8 @@ in `error` with `internal`, and nothing of it is indexed.
 - Cut again what was there before. A content that is served is `unchanged` when the same bytes are sent, so a
   document with a mark has to be deleted and uploaded again, or sent with another byte in it. A draft that waits for
   its confirmation is prepared again by another `prepare` of the same bytes.
+- Where the store keeps old versions, send it with another byte through a store built without `keep_old_versions`.
+  Through the one that keeps them, the old version stays, with the passage in it.
 - Treat the original as what it is: `get_original` has the passage.
 
 `event=kb_text_withheld` says the document, the version and how many characters stayed out, and nothing else.

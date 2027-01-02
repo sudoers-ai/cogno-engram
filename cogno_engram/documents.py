@@ -46,6 +46,14 @@ The swap leaves one too: the versions it replaces go with their chunks and origi
 ``superseded`` tombstone names them; so does a version that ends in ``error`` (``failed``, with
 the reason from the closed alphabet).
 
+**Unless the store is told to keep old versions** (``keep_old_versions``, 0 by default). Then the
+last ones that were in use stay whole, each behind the one that took its place, and only the rest
+goes. An old version is one whose number is below the document's ``active_version``: no column says
+it, so nothing can disagree with the version in use. Every read above answers as if it had been
+removed; :meth:`~cogno_engram.ports.SupportsOldVersions.read_version`, which asks for a version BY
+ITS NUMBER, is the only one that gives it, and only to whoever may read the document today. It goes
+with the document, like the rest of it.
+
 **Two steps when the cost must be confirmed first.** An upload can stop half-way on purpose: it
 is extracted and chunked, its embedding cost is ESTIMATED from the chunks, and the version waits
 in ``awaiting_confirmation`` — nothing embedded, nothing spent — until the uploader confirms it
@@ -141,7 +149,8 @@ TOMBSTONE_INTERRUPTED = "interrupted"   # a `processing` version whose worker is
 #: (with their chunks and originals, in the same transaction), and a version whose commit
 #: arrives after a newer one was begun. Nobody asked for these removals — they are a side effect
 #: of an upload — and the version row goes with them, so this is the only record left that the
-#: replaced version (and its original) ever existed.
+#: replaced version (and its original) ever existed. A version the store KEEPS is not in it: it
+#: is named by the commit that, later, finds no more room for it.
 TOMBSTONE_SUPERSEDED = "superseded"
 #: A version that ENDED IN ERROR (``fail_version``): its chunks, draft and stored original are
 #: removed and the row stays with its reason. The one kind whose tombstone carries a ``reason``
@@ -167,6 +176,12 @@ VALID_DISCARD_OUTCOMES: frozenset[str] = frozenset({DISCARD_OK, DISCARD_NOT_A_DR
 #: ships more than this many.
 VERSION_TEXT_LIMIT = 50
 VERSION_TEXT_MAX_LIMIT = 200
+
+# ── old versions ─────────────────────────────────────────────────────────────────────
+#: The most old versions of one document a store may be told to keep (``keep_old_versions``). Each
+#: of them is a whole version, with its chunks, its vectors and its original file, so there is no
+#: way to ask for all of them.
+MAX_OLD_VERSIONS = 100
 
 # ── claiming a draft for its commit ──────────────────────────────────────────────────
 #: How long an unconfirmed draft lives by default. A mechanism default — a host passes its own.
@@ -236,6 +251,49 @@ def owner_in_subtree(owner_key: str, prefix: str) -> bool:
     """``owner_key`` IS ``prefix`` or a ``prefix/…`` descendant — the store-wide subtree rule
     (``admin_turns`` uses the same). ``"t1"`` covers ``"t1/p"`` and never ``"t10"``."""
     return owner_key == prefix or owner_key.startswith(prefix + "/")
+
+
+# ── which version is old, and which old ones stay ────────────────────────────────────
+
+def require_old_versions(keep: object) -> int:
+    """How many old versions of a document a store keeps: an integer from 0 (none) to
+    :data:`MAX_OLD_VERSIONS`, or ``ValueError``. ``True`` is no number here, and there is no word
+    for «all»."""
+    if not isinstance(keep, int) or isinstance(keep, bool) or not 0 <= keep <= MAX_OLD_VERSIONS:
+        raise ValueError(f"keep_old_versions must be an integer from 0 to {MAX_OLD_VERSIONS}")
+    return keep
+
+
+def require_version_number(version: object) -> int:
+    """The number of a version, as an integer, or ``ValueError``. Any integer is a number: that no
+    version has it is for the read to say. The message does not repeat what came."""
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise ValueError(f"version must be an integer, not {type(version).__name__}")
+    return version
+
+
+def is_old_version(version: int, active: Optional[int]) -> bool:
+    """Whether ``version`` is older than the one in use, ``active``. PURE — the ONE rule both
+    adapters apply (the Postgres one also as ``version >= COALESCE(active_version, 0)``). While a
+    document has no version in use, none of them is old."""
+    return active is not None and version < active
+
+
+def old_versions_kept(older: "Iterable[tuple[int, str, str]]", keep: int, *,
+                      before: Optional[int] = None, sha256: str = "") -> tuple[int, ...]:
+    """Which of the versions below the one in use stay, the newest first. PURE — the ONE rule of
+    both adapters, for the commit that removes the rest and for the read that gives one.
+
+    ``older`` has ``(number, state, sha256)`` for each of them. One that was never in use (it is not
+    ``ready``) is no old version of the document; of the others, the ``keep`` newest stay.
+
+    A commit also says which version was in use ``before`` it, and the ``sha256`` of the file it puts
+    in its place. When they are the same file (a re-index: another model over the same bytes), the
+    document did not change, and the copy in the other model's space goes. Otherwise one change of
+    model would take the room of what had really changed."""
+    was_in_use = (number for number, state, sha in older
+                  if state == KB_READY and not (number == before and sha == sha256))
+    return tuple(sorted(was_in_use, reverse=True)[:keep])
 
 
 # ── the embedding model label ────────────────────────────────────────────────────────
@@ -538,6 +596,31 @@ class KbServedText:
     next_after: Optional[int] = None
 
 
+@dataclass(frozen=True)
+class KbPublishedText:
+    """A slice of the text of ONE version a reader asked for BY ITS NUMBER: the one in use, or an old
+    one the store kept (:meth:`~cogno_engram.ports.SupportsOldVersions.read_version`).
+
+    Apart from :class:`KbServedText`, which is always what the document says NOW: here ``in_use`` says
+    whether it still does. ``previous`` is the number of the kept version right behind this one, or
+    ``None`` when there is none, so a caller walks from the version in use to the oldest without a
+    list. ``created_at`` is when the version was begun (the file was sent) and ``finished_at`` when it
+    came into use; for a re-indexed document both are those of the re-index. ``title`` is the
+    document's, which has no versions. The rest is as in :class:`KbServedText`."""
+
+    document_id: str
+    version: int
+    title: str
+    pages: Optional[int]
+    in_use: bool
+    previous: Optional[int] = None
+    created_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    chunks: tuple[KbTextChunk, ...] = ()
+    has_more: bool = False
+    next_after: Optional[int] = None
+
+
 def assemble_served_text(*, document_id: str, version: int, title: str, pages: int,
                          fetched: Sequence[KbTextChunk], limit: int) -> KbServedText:
     """The ONE place a reader's slice becomes a :class:`KbServedText`, for both adapters — the
@@ -548,6 +631,16 @@ def assemble_served_text(*, document_id: str, version: int, title: str, pages: i
                         pages=int(pages) if int(pages or 0) > 0 else None, chunks=kept,
                         has_more=has_more,
                         next_after=kept[-1].ordinal if has_more and kept else None)
+
+
+def assemble_published_text(slice_: KbServedText, *, in_use: int, kept: Sequence[int],
+                            created_at: Optional[datetime],
+                            finished_at: Optional[datetime]) -> KbPublishedText:
+    """The ONE place a slice of a version asked for by its number becomes a :class:`KbPublishedText`,
+    for both adapters. ``kept`` is :func:`old_versions_kept`'s answer, the newest first."""
+    return KbPublishedText(**vars(slice_), in_use=slice_.version == in_use,
+                           previous=next((number for number in kept if number < slice_.version), None),
+                           created_at=created_at, finished_at=finished_at)
 
 
 def _is_int(x: object) -> bool:

@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased — an old version of a document can stay
+
+One option more in both document stores, off unless asked, and one read. Without the option every answer is the one of
+before, byte for byte. With it or without it no table changes, so there is nothing to migrate.
+
+### Added
+
+- **`keep_old_versions`**, in `InMemoryDocumentStore` and in `PostgresDocumentStore`: how many of the versions that a
+  publication replaces stay, from 0, the default, to `documents.MAX_OLD_VERSIONS` (100). They are the last ones that
+  were in use, and each of them is whole; the rest goes as it always did, with its `superseded` tombstone. No read that
+  was there gives one: not a search, not a list, not `get_version`, not `get_original`. A delete and a purge remove them
+  all.
+- **`read_version(owner_key, document_id, version, *, profile, after, limit)`** gives one version by its number, to
+  whoever may read the document now, as a `KbPublishedText`: its text, its dates, whether it is the one in use, and the
+  number of the one behind it. Everything else is one `None`. It never opens a file.
+- **`SupportsOldVersions`** is the port of the two, apart from `DocumentStore`: a store written before it still
+  satisfies that one, and `documents_probe` asks the new read only of a store that has it.
+
+What to decide before turning it on is in `docs/HOST_INTEGRATION.md`, under «Old versions»: who reads the document reads
+them too, and what a new version leaves out is still in the old one.
+
 ## Unreleased — cards that point at each other, each link with its proof
 
 One port more, with its two stores, and one module. Nothing in the library calls them, `ensure_schema` does not create

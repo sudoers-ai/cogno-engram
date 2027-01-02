@@ -588,3 +588,5 @@ async def documents_probe(store: Any, *, embed_model: str) -> None:
     await store.stale_documents(embed_model=embed_model, limit=1)
     await store.get_version(PROBE_OWNER, _PROBE_DOCUMENT, 1)
     await store.pending_drafts(PROBE_OWNER)
+    if hasattr(store, "read_version"):          # optional (`ports.SupportsOldVersions`)
+        await store.read_version(PROBE_OWNER, _PROBE_DOCUMENT, 1, profile=PROBE_PROFILE, limit=1)

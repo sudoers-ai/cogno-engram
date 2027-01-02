@@ -13,7 +13,7 @@ A card is small: a **key**, **dated states**, and **links** to other cards, whic
 | `CardVocabulary(fields, relations, authors, guesses)` | your closed lists |
 | `CardStore` | the port, with two adapters: `InMemoryCardStore(vocabulary)`, and `PostgresCardStore(vocabulary, dsn=…)` or `pool=…`. What one refuses, the other refuses with the same word |
 
-The value of a field may be `None`, a bool, an `int`, a `float` (neither `nan` nor `inf`), a text on one line (600 characters), or a list of such texts (20 of them, 120 characters each). A day goes in as a text, `2031-03-01`. A longer text belongs in a document, and the card says where it is.
+The value of a field may be `None`, a bool, an `int`, a `float` (neither `nan` nor `inf`), a text on one line (600 characters), or a list of such texts (200 of them, 120 characters each). A day goes in as a text, `2031-03-01`. A longer text belongs in a document, and the card says where it is.
 
 ## Wiring it
 

@@ -86,7 +86,7 @@ def test_a_ref_is_an_id_and_a_scope_is_never_blank():
 
 def test_a_value_is_short_flat_and_on_one_line():
     for value in ("x" * 10_240, "x" * 601, "two\nlines", "a\ttab", "nul\x00", "half \ud83d", "a\u2028break",
-                  "a\u2029break", float("nan"), float("-inf"), 10 ** 400, {"a": {"b": 1}}, ["x"] * 21, ["x" * 121], [7],
+                  "a\u2029break", float("nan"), float("-inf"), 10 ** 400, {"a": {"b": 1}}, ["x"] * 201, ["x" * 121], [7],
                   [["x"]], b"x", MORNING):
         assert refusal(lambda: CardField(value, "stated", "clerk")) == "bad_value"
     assert refusal(lambda: CardField("x", "certain", "clerk")) == "bad_value"
@@ -113,7 +113,7 @@ def test_a_mistake_in_the_vocabulary_is_found_before_there_is_a_store():
 
 async def test_a_value_and_its_moment_come_back_as_they_were_kept(store):
     values = [None, True, False, 0, -7, 10 ** 30, 1.5, 1e-7, 2.0, 1e300, -0.0, "", "x" * 600,
-              "Saída às 9h «já» 🚢", [], ["deck", "bar"], ["x" * 120] * 20]
+              "Saída às 9h «já» 🚢", [], ["deck", "bar"], ["x" * 120] * 200]
     for n, (value, at) in enumerate(zip(values, [FIRST, LAST, *map(after, range(len(values)))])):
         assert await store.put(REALM, key(f"n-{n}"), stated(title=value), at=at) == 1
         [state] = (await states(store, key(f"n-{n}"))).items

@@ -110,7 +110,7 @@ def test_a_card_says_what_the_store_knows_and_nothing_else():
     assert set(describe(version(1, sent_at=None)).fields) == {"title", "media_type", "profiles", "in_use_at"}
     assert set(describe(version(1, sent_at=None, profiles=[])).fields) == {"title", "media_type", "in_use_at"}
     assert describe(version(1, profiles=["TEAM", " GUEST ", "TEAM"])).fields["profiles"].value == ("GUEST", "TEAM")
-    for many in ([f"L{n}" for n in range(21)], ["x" * 121]):                     # more of them than a card takes
+    for many in ([f"L{n}" for n in range(201)], ["x" * 121]):                    # more of them than a card takes
         with pytest.raises(CardRefused, match="^bad_value$"):
             describe(version(1, profiles=many))
     assert describe(version(1, title="Summer\ntimetable " + "x" * 700)).fields["title"].value == "Summer timetable…"
@@ -855,6 +855,15 @@ async def test_an_old_version_is_for_whoever_could_read_it_then_and_may_read_it_
         with pytest.raises(TypeError, match=missing):
             await document_cards.find(cards, REALM, "quay", **{
                 name: one for name, one in (("profile", "GUEST"), ("may_read", anybody)) if name != missing})
+
+
+async def test_a_document_that_many_may_read_has_a_card_too(cards):
+    """A label may be a pair, as «who» at «which desk», so a document that is for everybody has many of them."""
+    labels = [f"{who}@{desk}" for who in ("GUEST", "CREW", "TEAM", "OWNER", "ROOM") for desk in range(9)]
+    await write(cards, version(1, profiles=labels))
+    for label in labels:
+        assert given(await find(cards, "summer timetable", profile=label)) == ["doc-a:1"], label
+    assert [given(await find(cards, "summer timetable", profile=one)) for one in ("GUEST", "GUEST@9")] == [[], []]
 
 
 @pytest.mark.parametrize("kind", KINDS)

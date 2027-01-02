@@ -122,7 +122,7 @@ class CardKey:
 class CardField:
     """One thing a state says, how it is known (:data:`ORIGINS`) and who wrote it. The value may be ``None``, a
     bool, a number (neither ``nan`` nor ``inf``), a text on one line (600 characters), or a list of such texts
-    (20 of them, 120 characters each). A whole number is kept as an ``int`` and a list as a ``tuple``, so every
+    (200 of them, 120 characters each). A whole number is kept as an ``int`` and a list as a ``tuple``, so every
     store gives back the same. When nobody knows it, leave the field out."""
     value: Value = field(repr=False)           # what a person wrote goes into no log by way of a repr
     origin: str
@@ -132,7 +132,7 @@ class CardField:
         value: Any = self.value
         if isinstance(value, (list, tuple)):
             value = tuple(value)
-            good = len(value) <= 20 and all(_text(item, 120) for item in value)
+            good = len(value) <= 200 and all(_text(item, 120) for item in value)
         elif isinstance(value, (int, float)) and not isinstance(value, bool):
             good = abs(value) <= sys.float_info.max          # NaN is not, nor an int no float can hold
             value = int(value) if good and value == int(value) else value

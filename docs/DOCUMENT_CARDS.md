@@ -11,7 +11,7 @@ Nothing here runs by itself. You call it, and it opens neither the document stor
 | Field | Who says it | What it is |
 | --- | --- | --- |
 | `title`, `media_type` | the document store | as the document has them |
-| `profiles` | the document store | the labels that may read the document, while this version is in use. A card takes 20 of them |
+| `profiles` | the document store | the labels that may read the document, while this version is in use. A card takes 200 of them: with more, `write` refuses the version (`bad_value`) |
 | `sent_at` | the document store | when the file was sent |
 | `in_use_at` | the document store | when the version came into use: it holds from there on |
 | `document_date` | you | the day that the document itself declares: `2031-03-01`, `2031-03` or `2031` |

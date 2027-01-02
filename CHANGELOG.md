@@ -38,7 +38,7 @@ and that the person said it again, when the pass was told what is recorded and n
 ## Unreleased — the card of a document, and finding one by its words
 
 One module more, and three calls and one argument more in the card store. Nothing in the library calls the module, no table
-changes, and nothing that was there answers differently.
+changes, and what was there answers as before, but for a list of more than 20 texts: a card now takes it.
 
 ### Added
 
@@ -70,6 +70,8 @@ changes, and nothing that was there answers differently.
 
 - A store built on `CardStoreBase` has three methods more to write, `_rename`, `_keys` and `_last`, and its `_put` is given
   the fields to keep.
+- A list in a field of a card takes 200 texts, and it took 20. A document that many may read has more labels than that, when
+  a label is a pair such as `STAFF@DESK`, and it could have no card.
 
 What a host has to do, and what an erasure leaves, is in `docs/DOCUMENT_CARDS.md`.
 

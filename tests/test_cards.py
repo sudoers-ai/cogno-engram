@@ -226,8 +226,8 @@ async def test_writers_at_once_leave_one_state_or_all_and_no_link_without_its_en
     assert sorted(await asyncio.gather(*(link()(store) for _ in range(8)))) == [False] * 7 + [True]
     for _ in range(6):                                            # the person is erased while a notice names her
         await asyncio.gather(link(NEW, "names", PERSON)(store), store.purge_subtree(ANA))
-        people = await store.cards(REALM, "person", may_read=anybody)
-        assert refs(await walk(store, NEW, relations=["names"])) == refs(people)
+        named, naming = refs(await walk(store, NEW, relations=["names"])), refs(await walk(store, PERSON))
+        assert (named, naming) in ((["ana-example"], ["times:2"]), ([], []))
 
 
 # ── the wall ─────────────────────────────────────────────────────────────────────────────
@@ -282,7 +282,7 @@ async def test_one_key_written_in_two_realms_is_two_cards(store):
         [state] = (await store.history(realm, old, may_read=anybody)).items
         [one] = (await store.linked(realm, [new], may_read=anybody)).items
         assert (state.at, one.at, one.card.state.fields["title"].value) == (after(day), after(day), realm)
-        assert (await store.cards(realm, "notice", may_read=anybody)).items == (one.card, Card(new))
+        assert (await store.cards(realm, "notice", may_read=anybody)).items == (one.card,)
     assert await store.remove("a", [old]) == 1 and await store.linked("a", [new], may_read=anybody) == NOTHING
     assert refs(await store.linked("a/b", [new], may_read=anybody)) == ["one"]
     assert await store.purge_subtree("a/b") == 3                           # a purge follows the scope, in every realm
@@ -306,7 +306,7 @@ async def test_a_purge_follows_the_scope_and_never_a_prefix(store):
 
 
 async def test_what_is_erased_leaves_no_state_and_no_link_of_either_side(store):
-    for at in (NEW, OLD, PERSON):
+    for at in (NEW, OLD, PERSON, key("times:3")):
         await put(at, stated(**{FERRY.fields[at.kind][0]: "x"}))(store)
     for new, relation, old in ((NEW, "replaces", OLD), (key("times:3"), "replaces", NEW), (NEW, "names", PERSON)):
         await tie(store, new, relation, old)
@@ -357,7 +357,8 @@ async def test_only_true_lets_a_card_be_read(store):
 
 async def test_what_may_not_be_read_is_not_given_nor_walked_through(store):
     keys = await chain(store, 5)
-    await put(keys[2])(store)
+    for one in keys:
+        await put(one)(store)
 
     def but_the_third(one):
         return one != keys[2]
@@ -369,6 +370,20 @@ async def test_what_may_not_be_read_is_not_given_nor_walked_through(store):
         assert await read(store, of, may_read=rule) == NOTHING
 
 
+async def test_a_bare_key_does_not_tell_of_the_card_that_points_at_it(store):
+    """She may read her own card, and not the notice that names her: nothing she is given may say that there is one."""
+    def herself(one):
+        return one == PERSON
+
+    async def given(rule):
+        return [await store.cards(REALM, "person", may_read=rule), await states(store, PERSON, rule),
+                await walk(store, PERSON, may_read=rule)]
+    assert await tie(store, NEW, "names", PERSON) and await given(herself) == [NOTHING] * 3
+    assert refs((await given(anybody))[2]) == ["times:2"]                  # whoever may read both is given the link
+    await put(PERSON, stated(role="crew"))(store)
+    assert [refs((await given(rule))[0]) for rule in (herself, anybody)] == [["ana-example"]] * 2       # and now a card
+
+
 # ── the reads ────────────────────────────────────────────────────────────────────────────
 
 async def test_cards_come_in_their_last_state_newest_first_and_a_cut_says_so(store):
@@ -378,12 +393,12 @@ async def test_cards_come_in_their_last_state_newest_first_and_a_cut_says_so(sto
     for bare in ("z", "e"):
         await tie(store, key("d"), "replaces", key(bare))
     everything = await notices(store)
-    assert refs(everything) == ["d", "c", "a", "b", "e", "z"] and not everything.truncated
-    assert everything.items[0].state.fields["title"].value == 9 and everything.items[-1].state is None
+    assert refs(everything) == ["d", "c", "a", "b"] and not everything.truncated                 # and not «e» nor «z»
+    assert everything.items[0].state.fields["title"].value == 9
     assert refs(await notices(store, scope=ANA)) == ["c", "b"]                    # what is under it, and not beside it
     assert await notices(store, scope=f"{REALM}/ana_example") == NOTHING
     for limit in range(1, 8):
-        assert await notices(store, limit=limit) == Found(everything.items[:limit], limit < 6)
+        assert await notices(store, limit=limit) == Found(everything.items[:limit], limit < 4)
     for limit, told in ((1, True), (2, False)):
         kept = await states(store, key("d"), limit=limit)
         assert ([one.n for one in kept.items], kept.truncated) == ([2, 1][:limit], told)
@@ -431,7 +446,8 @@ async def test_a_card_that_two_links_reach_is_in_both_and_is_walked_once(store):
 async def test_the_rows_that_one_statement_leaves_are_never_cut_in_silence(store):
     """1 200 notices name one person. Only the few that a reader may see are given, and the cut is said."""
     for start in range(0, 1_200, 20):
-        await asyncio.gather(*(tie(store, key(f"n-{n}"), "names", PERSON, n) for n in range(start, start + 20)))
+        await asyncio.gather(*(tie(store, key(f"n-{n}"), "names", PERSON, n) for n in range(start, start + 20)),
+                             *(put(key(f"n-{n}"), day=after(n))(store) for n in range(start, start + 20)))
 
     def sees(*numbers):
         return lambda one: one in (PERSON, *(key(f"n-{n}") for n in numbers))
@@ -439,6 +455,8 @@ async def test_the_rows_that_one_statement_leaves_are_never_cut_in_silence(store
         found = await walk(store, PERSON, may_read=sees(*numbers))
         assert (refs(found), found.truncated) == (given, True)
     assert await notices(store, sees()) == Found((), True)
+    newest = await notices(store, sees(1_199, 1_198, 300, 2))              # what is left out is the oldest
+    assert (refs(newest), newest.truncated) == (["n-1199", "n-1198", "n-300"], True)
     assert await store.remove(REALM, [key(f"n-{n}") for n in range(1_200 - READ_ROWS)]) == 200
     found = await walk(store, PERSON, may_read=sees(300))
     assert (refs(found), found.truncated) == (["n-300"], False)            # exactly as many as it reads

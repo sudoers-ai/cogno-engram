@@ -18,6 +18,7 @@ their tables, and nothing that was there answers differently.
 - **The `realm` is a wall**: a call begins with one and takes no key from outside it, not even to read.
 - **Every read needs `may_read(key)`**, and there is no default. No card is asked about twice. Only `True` lets one
   through, an answer that is not a bool raises a `TypeError`, and no walk passes through a card this reader may not see.
+  `cards` gives no bare key, which would tell whoever may read it that some other card points at it.
 - **`Found(items, truncated)`** is what every read answers, so an answer that was cut says so.
 - **`CardRefused`**, a `ValueError` whose `reason` is one of thirteen words (`cards.REASONS`). Its message is that word
   alone, without the value. Every one of them is in `docs/CARDS.md`.

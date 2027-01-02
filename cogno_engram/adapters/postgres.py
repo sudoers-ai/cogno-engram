@@ -3690,8 +3690,8 @@ class PostgresCardStore(CardStoreBase, _PgBase):
     async def _cards(self, realm: str, kind: str, scope: str) -> "list[Card]":
         return [_card_from_row(r) for r in await self._read(
             f"SELECT k.scope, k.kind, k.ref, k.created_at, {_STATE_COLS} FROM card_keys k {_LAST_STATE} "
-            f"WHERE k.realm = %s AND k.kind = %s AND {_CARD_SUBTREE} "
-            f'ORDER BY s.at DESC NULLS LAST, k.ref COLLATE "C" LIMIT {READ_ROWS + 1}',
+            f"WHERE k.realm = %s AND k.kind = %s AND {_CARD_SUBTREE} AND s.n IS NOT NULL "
+            f'ORDER BY s.at DESC, k.ref COLLATE "C" LIMIT {READ_ROWS + 1}',
             (realm, kind, scope, PostgresStore._subtree_like(scope)))]
 
     async def _states(self, realm: str, key: CardKey, most: int) -> "list[CardState]":

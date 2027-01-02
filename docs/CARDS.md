@@ -55,9 +55,11 @@ await store.link("acme", new, "names", kim, proof="role_line", proof_ref="upload
 * **`link`** starts at the NEW card and ends at the old one, which stays as it was. The answer is `True` when the link is new. When there was one already it is `False`, and that one keeps its proof and its day. A link has a proof or does not exist: it carries no confidence and no status. `at` is the day of what it tells, such as the message or the new version. Either end may be a card that nobody wrote yet, and is then kept as a bare key.
 * **An author in `guesses`** (a model) writes `predicted` fields and no others, and is the only one who may. It cannot link.
 
+**Writing and erasing do not ask who may**: that is yours to settle before the call. And their answers tell that a card is there: a number above 1, a `False`, a `scope_moved`, how many were removed. Pass them on only to somebody who may read that card.
+
 ## Reading
 
-The store does not know who is asking, so every read **needs** `may_read(key)`, a function of yours that answers `True` or `False`. Any other answer raises a `TypeError`: a text, a 1 or the promise of an `async` function would all pass for a yes. An exception of yours goes up as it is. No card is asked about twice in one read, and the starts are asked about too. A card this reader may not see is left out, and no walk passes through it. Nobody can tell it from a card that was never written.
+The store does not know who is asking, so every read **needs** `may_read(key)`, a function of yours that answers `True` or `False`. Any other answer raises a `TypeError`: a text, a 1 or the promise of an `async` function would all pass for a yes. An exception of yours goes up as it is. No card is asked about twice in one read, and the starts are asked about too. A card this reader may not see is left out, and no walk passes through it. Nobody can tell it from a card that was never written, unless there are hundreds of them (the second of the three things below).
 
 ```python
 def may_read(key):
@@ -72,7 +74,7 @@ for one in found.items:
 
 | Read | What it gives |
 | --- | --- |
-| `cards(realm, kind, *, may_read, scope=None, limit=100)` | the cards of a kind, each in its last state: the newest `at` first, and the bare keys at the end. With `scope`, only those of that subtree |
+| `cards(realm, kind, *, may_read, scope=None, limit=100)` | the cards of a kind that say something, each in its last state, the newest `at` first. With `scope`, only those of that subtree. A bare key is not among them: to somebody who may read it, and not the card that points at it, it would tell that there is one |
 | `history(realm, key, *, may_read, limit=20)` | the states of a card, from the last to the first |
 | `linked(realm, starts, *, may_read, relations=None, direction="both", depth=1, limit=20)` | the links found on a walk from `starts`: the nearest first, and of those the newest. `back` follows the links, from new to old, and `forward` goes against them |
 
@@ -81,7 +83,7 @@ A link is given once, as a `LinkedCard`: the card it led to, the key it was `rea
 Every read answers `Found(items, truncated)`. `truncated` is `True` when there was more: past `limit`, or past the 1 000 rows that a statement looks at. Show it, or your page hides what the store told you. Three things to know:
 
 * a walk that ended at its `depth` is not cut, because that is what was asked for;
-* the rows are read before `may_read` is asked. So a card with thousands of links that this reader may not see can answer with few of them, or none, and `truncated`: name the `relations` or the `scope` you want;
+* the rows are read before `may_read` is asked. So a card with thousands of links that this reader may not see can answer with few of them, or none, and `truncated`: name the `relations` or the `scope` you want. In an answer shorter than `limit`, `truncated` tells the reader that hundreds of those rows were about cards they may not see, and never which. Where even that is too much, keep the word to yourself;
 * `cards` looks at the last state of every card of the kind to find the newest ones, and `scope` is what narrows that.
 
 ## Erasing

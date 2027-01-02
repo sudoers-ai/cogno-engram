@@ -9,6 +9,7 @@ These tests DROP the ``card_*`` tables, and one of them the tables of the memory
 * a link falls with either of its cards, and no read would tell: the one left behind points at nobody;
 * writers and erasures at once never deadlock, and leave no link without its two cards;
 * a walk sends one statement for each level, however many cards the level has;
+* a list reads the cards that say something, and a bare key takes none of its rows;
 * a link between two realms, which only somebody's own SQL can write, is not walked.
 """
 
@@ -21,7 +22,7 @@ import pytest
 
 from cogno_engram.schema_probe import probe_cards_schema
 
-from cards_support import ANA, BOARD, CARD_TABLES, MORNING, REALM, anybody, fresh_postgres, key, stated, tie
+from cards_support import ANA, BOARD, CARD_TABLES, MORNING, REALM, anybody, fresh_postgres, key, refs, stated, tie
 from conftest import resolve_test_dsn  # noqa: E402 — the sibling conftest, on pytest's path
 
 DSN = resolve_test_dsn()      # ENGRAM_TEST_DSN, else `engram_test` on the local server
@@ -120,6 +121,19 @@ async def test_a_walk_sends_one_statement_for_each_level(pg, conn, monkeypatch):
         found = await pg.linked(REALM, [key("n-1")], direction="back", depth=depth, may_read=anybody)
         assert [one.depth for one in found.items] == [step for step in range(1, depth + 1) for _ in range(2)]
         assert 1 <= len(sent) <= depth + 1
+
+
+async def test_a_bare_key_takes_no_row_from_the_cards_that_say_something(pg, monkeypatch):
+    for module in ("cards", "adapters.postgres"):
+        monkeypatch.setattr(f"cogno_engram.{module}.READ_ROWS", 3)
+    await pg.put(REALM, key("times:1"), stated(title="Times"), at=MORNING)
+    for n in range(5):
+        await tie(pg, key("times:1"), "replaces", key(f"n-{n}"))
+    found = await pg.cards(REALM, "notice", may_read=anybody)
+    assert (refs(found), found.truncated) == (["times:1"], False)
+    for n in range(3):
+        await pg.put(REALM, key(f"n-{n}"), stated(title="Times"), at=MORNING)
+    assert (await pg.cards(REALM, "notice", may_read=anybody)).truncated                    # four that say something
 
 
 async def test_a_link_between_two_realms_written_by_hand_is_not_walked(pg, conn):

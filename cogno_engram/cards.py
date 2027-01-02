@@ -41,7 +41,7 @@ MayRead = Callable[["CardKey"], bool]
 Said = tuple[str, str, str, datetime]          #: of a link: its proof, the id of the proof, its author, its moment
 
 _REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,127}")
-_NO_STATE, _FIRST, _LAST = (datetime(year, 1, 1, tzinfo=timezone.utc) for year in (1, 2, 9999))
+_FIRST, _LAST = (datetime(year, 1, 1, tzinfo=timezone.utc) for year in (2, 9999))
 
 
 class CardRefused(ValueError):
@@ -308,9 +308,11 @@ class CardStoreBase:
         must(kind in tuple(self.vocabulary.fields), "unknown_kind")
         _bounded(limit, 100, "limit")
         asked = _asking(may_read)
-        rows = sorted(await self._cards(realm, kind, under), key=lambda card: card.key.ref)
-        rows.sort(key=lambda card: card.state.at if card.state else _NO_STATE, reverse=True)
-        return _first([card for card in rows[:READ_ROWS] if asked(card.key)], limit, len(rows) > READ_ROWS)
+        # Not a bare key: to whoever may read it, and not the card that points at it, it tells that there is one.
+        rows = [(card.state.at, card) for card in await self._cards(realm, kind, under) if card.state]
+        rows.sort(key=lambda row: row[1].key.ref)
+        rows.sort(key=lambda row: row[0], reverse=True)
+        return _first([card for _, card in rows[:READ_ROWS] if asked(card.key)], limit, len(rows) > READ_ROWS)
 
     async def history(self, realm: str, key: CardKey, *, may_read: MayRead,
                       limit: int = 20) -> "Found[CardState]":

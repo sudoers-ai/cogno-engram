@@ -538,7 +538,7 @@ class CardStore(Protocol):
     # From the NEW card to the old one. ``False``: there was such a link already, and it stays as it was.
     async def link(self, realm: str, source: CardKey, relation: str, target: CardKey, *, proof: str,
                    proof_ref: str, by: str, at: datetime) -> bool: ...
-    # The cards of one kind in their last state, the newest first. ``scope`` narrows them to a subtree.
+    # The cards of one kind in their last state, the newest first, and no bare key. ``scope``: only that subtree.
     async def cards(self, realm: str, kind: str, *, may_read: MayRead, scope: Optional[str] = None,
                     limit: int = 100) -> Found[Card]: ...
     # The states of one card, the last first.

@@ -8,7 +8,7 @@ A card is small: a **key**, **dated states**, and **links** to other cards, whic
 | --- | --- |
 | `CardKey(scope, kind, ref)` | what a card is known by. `scope` says whose it is, and an erasure goes by it. `ref` is your own id of the thing: a letter or a digit, and then up to 127 letters, digits, `:`, `.`, `_` or `-`. It takes no space, so neither a full name nor a sentence goes in as one. Make ids that say nothing about a person |
 | `CardField(value, origin, by)` | one thing that a state says. `origin` is `stated` (somebody said it), `derived` (code worked it out from what is there) or `predicted` (somebody guessed it), and `by` is who wrote it |
-| `CardState(n, fields, at, recorded_at)` | the `n`-th state of a card. `at` is the moment it is ABOUT, and `recorded_at` the one it was written, both in UTC |
+| `CardState(n, fields, at, recorded_at)` | the `n`-th state of a card. `at` is the moment it is ABOUT, and `recorded_at` the one it was written, both in UTC. The fields come in the order of their names |
 | `Card(key, state)` | a card in its last state. `state` is `None` when nothing was ever said of it, and it is only one end of a link |
 | `CardVocabulary(fields, relations, authors, guesses)` | your closed lists |
 | `CardStore` | the port, with two adapters: `InMemoryCardStore(vocabulary)`, and `PostgresCardStore(vocabulary, dsn=…)` or `pool=…`. What one refuses, the other refuses with the same word |

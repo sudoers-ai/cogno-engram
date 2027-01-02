@@ -140,7 +140,7 @@ class CardField:
 @dataclass(frozen=True)
 class CardState:
     """The ``n``-th state of a card, from 1. ``at`` is the moment it is ABOUT, and ``recorded_at`` the one it
-    was written."""
+    was written. The fields come in the order of their names, whatever the order a store keeps them in."""
     n: int
     fields: "Mapping[str, CardField]"
     at: datetime
@@ -149,7 +149,8 @@ class CardState:
     def __post_init__(self) -> None:
         must(isinstance(self.fields, Mapping) and len(self.fields) > 0
              and all(isinstance(one, CardField) for one in self.fields.values()), "bad_value")
-        object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
+        object.__setattr__(self, "fields", MappingProxyType(
+            dict(sorted(self.fields.items(), key=lambda one: str(one[0])))))
         object.__setattr__(self, "at", _moment(self.at))
         object.__setattr__(self, "recorded_at", _moment(self.recorded_at))
 

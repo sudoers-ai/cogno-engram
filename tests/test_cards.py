@@ -207,6 +207,18 @@ async def test_the_last_fields_again_write_nothing_and_a_written_state_never_cha
         kept[0].fields["title"] = None
 
 
+async def test_the_fields_come_in_the_order_of_their_names_from_every_store(store):
+    """A database may keep the keys of an object in an order of its own, the shortest first. Whoever writes the fields
+    out one by one, for a page or for a model, has to get from it the text that the store in memory gave."""
+    store.vocabulary = replace(FERRY, fields={**FERRY.fields, "notice": ("since", "to", "a_note")})
+    await put(fields=stated(since=1, to=2, a_note=3))(store)
+    await tie(store, key("times:3"), "replaces", NEW)
+    [written], [kept] = (await notices(store)).items, (await states(store, NEW)).items
+    [linked] = (await walk(store, key("times:3"))).items
+    for state in (written.state, kept, linked.card.state):
+        assert [(name, one.value) for name, one in state.fields.items()] == [("a_note", 3), ("since", 1), ("to", 2)]
+
+
 async def test_the_first_link_stays_with_its_proof_and_its_day(store):
     await put(OLD)(store)
     assert await tie(store, NEW, "replaces", OLD, 1, proof="answer", proof_ref="form-1") is True

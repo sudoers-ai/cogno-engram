@@ -6,6 +6,7 @@ These tests DROP the ``card_*`` tables, and one of them the tables of the memory
 * the health probe EXERCISES the tables: drop ANY column of ANY of them and it fails. Which columns there are is
   asked of the database, and not written here;
 * nothing but ``ensure_cards_schema`` creates them, and it may run again;
+* an erasure finds its cards by an index that serves a subtree, and a walk its links by both of their ends;
 * a link falls with either of its cards, and no read would tell: the one left behind points at nobody;
 * writers and erasures at once never deadlock, and leave no link without its two cards;
 * a walk sends one statement for each level, however many cards the level has;
@@ -77,6 +78,14 @@ async def test_only_its_own_function_creates_the_tables_and_it_may_run_again(pg,
         await ensure_cards_schema(conn)
         assert await pg.put(REALM, key("times:1"), stated(title="Times"), at=MORNING) == 1
         assert (await probe_cards_schema(pg)).status == "ok" and await _rows(conn) == [1, 0, 1]
+
+
+async def test_the_scope_of_a_card_and_the_far_end_of_a_link_have_an_index(pg, conn):
+    indexes = [how.split(" USING ")[1] for how, in await _all(
+        conn, "SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ANY(%s)",
+        list(CARD_TABLES))]
+    assert "btree (scope text_pattern_ops)" in indexes, indexes           # a plain one serves no LIKE, unless in "C"
+    assert "btree (target_id)" in indexes, indexes
 
 
 async def test_a_link_falls_with_either_of_its_cards(pg, conn):

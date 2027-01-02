@@ -86,8 +86,8 @@ def test_a_ref_is_an_id_and_a_scope_is_never_blank():
 
 def test_a_value_is_short_flat_and_on_one_line():
     for value in ("x" * 10_240, "x" * 601, "two\nlines", "a\ttab", "nul\x00", "half \ud83d", "a\u2028break",
-                  float("nan"), float("-inf"), 10 ** 400, {"a": {"b": 1}}, ["x"] * 21, ["x" * 121], [7], [["x"]],
-                  b"x", MORNING):
+                  "a\u2029break", float("nan"), float("-inf"), 10 ** 400, {"a": {"b": 1}}, ["x"] * 21, ["x" * 121], [7],
+                  [["x"]], b"x", MORNING):
         assert refusal(lambda: CardField(value, "stated", "clerk")) == "bad_value"
     assert refusal(lambda: CardField("x", "certain", "clerk")) == "bad_value"
     assert "private" not in repr(CardField("private", "stated", "clerk"))
@@ -97,8 +97,9 @@ def test_a_mistake_in_the_vocabulary_is_found_before_there_is_a_store():
     ours = CardRelation("replaces", ("notice",), ("notice",), ("receipt",))
     good = {"fields": {"notice": ("title",)}, "relations": (ours,), "authors": ("clerk",)}
     assert CardVocabulary(**good).relations == (ours,)
+    assert CardVocabulary(**{**good, "fields": {"notice": ("t" * 64,)}}).relations == (ours,)
     for wrong in ({"fields": {}}, {"fields": {"notice": "title"}}, {"fields": {" ": ()}}, {"authors": "clerk"},
-                  {"guesses": ("reader",)}, {"relations": (ours, ours)},
+                  {"fields": {"notice": ("t" * 65,)}}, {"guesses": ("reader",)}, {"relations": (ours, ours)},
                   *({"relations": (replace(ours, **other),)} for other in (
                       {"proofs": ()}, {"proofs": "receipt"}, {"sources": ("person",)},
                       {"targets": ("notice", "person")}))):
@@ -119,6 +120,7 @@ async def test_a_value_and_its_moment_come_back_as_they_were_kept(store):
         back, kept = state.fields["title"], CardField(value, "stated", "clerk")
         assert back == kept and type(back.value) is type(kept.value)
         assert state.at == at and state.at.utcoffset() == state.recorded_at.utcoffset() == timedelta(0)
+        assert abs(state.recorded_at - datetime.now(timezone.utc)) < timedelta(days=1)      # the clock's, not ``at``
 
 
 # ── what is refused, and what is beside it ───────────────────────────────────────────────

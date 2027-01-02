@@ -142,11 +142,11 @@ print([one.card.state.fields["title"].value for one in found.items])
 | `verdict` | What it means | What to do |
 | --- | --- | --- |
 | `one` | one document is ahead of all the others | answer from it |
-| `tied` | the first ones have the words equally well: the cards do not tell them apart | search the text, or ask which one |
+| `tied` | another one has as many of the words in its names as the first, or in the whole card when no name has any: the cards do not tell them apart | search the text, or ask which one |
 | `none` | no card that this reader may read has enough of the words | search the text |
 | `cut` | there is more than one read looks at, so the best may be another | search the text, or give a narrower `scope` |
 
-`found.separates` is `True` for `one` alone. It says that nothing else does better, and not that the document answers the question: that is in its text.
+`found.separates` is `True` for `one` alone. It says that nothing else does better, and not that the document answers the question: that is in its text. Of two documents with the same title, a word that only one summary has puts that one first, and the answer is still `tied`, even when the other one is below `floor`: a summary is a guess, and a document is not left out because of one.
 
 **`compare=True`** brings with each document the version that it took the place of, in `previous`: a `LinkedCard` with its proof. Before another document comes the version of the same one. It is `None` when there is none, and when this reader could not read it then. `read_version` of the document store gives the two texts:
 

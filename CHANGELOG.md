@@ -55,7 +55,8 @@ changes, and nothing that was there answers differently.
     It is the question of `cards.Erased`, read by `cards.was_erased`: with no answer before the writing, nothing is written.
   - `find(store, realm, question, *, may_read, profile, compare, scope, words, floor, limit)` gives the documents whose card
     has the words of the question, each in its last version, with no model and no embedding. Its `verdict` says whether one
-    is ahead (`one`), or the text has to be searched (`tied`, `none`, `cut`). `compare` brings the version before.
+    is ahead (`one`), or the text has to be searched (`tied`, `none`, `cut`). Two documents of one name are `tied`, whatever
+    their summaries say. `compare` brings the version before.
   - **A version is for whoever could read it then and may read the document now.** `may_read` answers the second half, and
     the labels on the card the first one (`could_read`), so to open a document to one more label does not open its past.
   - `VOCABULARY` has the words of these cards. `scope_of`, `version_key`, `document_of` and `one_line` are its helpers.

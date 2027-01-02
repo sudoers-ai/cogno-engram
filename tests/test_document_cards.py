@@ -646,6 +646,34 @@ async def test_the_order_is_by_the_words_then_by_the_name_then_the_newest(cards)
             await find(cards, "quay", **{name: wrong})
 
 
+async def test_a_word_of_a_summary_does_not_choose_between_two_documents_of_one_name(cards):
+    """``one`` sends the caller to the text of one document, and the other one of that name is not looked into. But a
+    summary is what a model guessed, and its word may be in the question by courtesy: «do me the favour»."""
+    for ref, title, said in (
+            ("doc-a", "Bakery contract", guessed(aliases=["flour contract"],
+                                                 summary="In favour of a bakery. Runs a year.")),
+            ("doc-b", "Bakery contract", guessed(summary="The rent of the shed.")),
+            ("doc-c", "Notice", guessed(summary="A bakery contract for the school."))):
+        await write(cards, version(1, ref, title=title), said=said)
+    for question, first, verdict in (
+            ("the bakery contract", "doc-a:1", "tied"), ("do me the favour: the bakery contract", "doc-a:1", "tied"),
+            ("until when does the bakery contract run", "doc-a:1", "tied"),
+            ("could somebody please send me tomorrow, as a favour, the bakery contract", "doc-a:1", "tied"),
+            ("the rent in the bakery contract", "doc-b:1", "tied"),
+            ("the bakery contract for the school", "doc-c:1", "tied"),            # a summary has it all, and no name
+            ("the flour contract", "doc-a:1", "one"), ("the rent of the shed", "doc-b:1", "one"),
+            ("the rent of the shed for a year", "doc-b:1", "one")):               # in no name: the words alone count
+        found = await find(cards, question)
+        assert (found.items[0].card.key.ref, found.verdict) == (first, verdict), question
+    alone = await find(cards, "the bakery contract", may_read=lambda one: one != key("doc-b:1"))
+    assert alone.separates and given(alone) == ["doc-a:1", "doc-c:1"]             # nor is she told of another
+    await cards.link(REALM, key("doc-a:1"), REPLACES, key("doc-b:1"), proof=ANSWER, proof_ref="form-9", by=SENDER,
+                     at=after(7))
+    for question in ("the bakery contract", "could somebody please send me tomorrow, as a favour, the bakery contract"):
+        found = await find(cards, question)                                       # one that lost its place is not in
+        assert found.separates and given(found)[0] == "doc-a:1", question         # the way, above ``floor`` or below
+
+
 async def test_the_words_are_cut_by_a_function_the_caller_may_change(cards):
     await shelf(cards)
     await write(cards, version(1, "doc-f", title="Расписание парома"))

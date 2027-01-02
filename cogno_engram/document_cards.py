@@ -47,8 +47,8 @@ VOCABULARY = CardVocabulary(
                CardRelation(CITES, (DOCUMENT,), (PERSON,), (FULL_NAME,))),
     authors=(CODE, SENDER, MODEL), guesses=(MODEL,))
 
-#: What :func:`find` says of its answer: one document is ahead of all the others, the first ones have the
-#: words equally well, none has enough of them, or there was more than one read looks at.
+#: What :func:`find` says of its answer: one document is ahead of all the others, another one is named as well as
+#: the first, none has enough of the words, or there was more than one read looks at.
 VERDICTS = ONE, TIED, NONE, CUT = "one", "tied", "none", "cut"
 
 _NUMBER = re.compile(r"[1-9][0-9]*")
@@ -386,15 +386,21 @@ def _nearest(link: LinkedCard) -> "tuple[bool, int]":
     return link.card.key.scope != link.reached_from.scope, -about[1] if about else 0
 
 
+def _as_good(one: FoundDocument, first: FoundDocument) -> bool:
+    """Whether ``first`` is not ahead of ``one``: as many of the words are in the names of ``one``, so only a word of
+    a summary, which a model may have guessed, would choose between them. Or none is in a name, and they are alike."""
+    return one.named >= first.named and (one.named > 0 or one.score == first.score)
+
+
 def _ranked(cards: "Iterable[Card]", wordings: "Sequence[frozenset[str]]",
-            words: "Callable[[str], Iterable[str]]", floor: float) -> "list[FoundDocument]":
-    """The cards that have enough of the words: by the score, then by what the names have, then the newest.
+            words: "Callable[[str], Iterable[str]]") -> "list[FoundDocument]":
+    """The cards that have any of the words: by the score, then by what the names have, then the newest.
     Those that are alike in all three stay in the order they came in, which is the one of their ``ref``."""
     rows = []
     for card in cards:
         names = _split(words, _written(card, TITLE, ALIASES, DOCUMENT_TYPE))
         score = lexical.relevance(names | _split(words, _written(card, SUMMARY)), wordings)
-        if score > 0 and score >= floor:
+        if score > 0:
             rows.append(FoundDocument(card, score, lexical.relevance(names, wordings)))
     return sorted(rows, key=lambda one: (one.score, one.named, _since(one.card)), reverse=True)
 
@@ -422,22 +428,23 @@ async def find(store: CardStore, realm: str, question: "Union[str, Sequence[str]
     keys = await store.keys(realm, DOCUMENT, may_read=asked, scope=scope)
     near = _last_ones(keys.items)
     cards = (await store.last(realm, near[:READ_ROWS], may_read=asked)).items if near else ()
-    rows = _ranked([card for card in cards if _was_open(card.state, labels)], wordings, words, floor)
-    best = rows[:_STARTS]
+    ranked = _ranked([card for card in cards if _was_open(card.state, labels)], wordings, words)
+    rows = [one for one in ranked if one.score >= floor]
+    best = ranked[:_STARTS] if rows else []                # one below ``floor`` may have the name all the same
     later = await store.linked(realm, [one.card.key for one in best], may_read=asked, relations=[REPLACES],
                                direction="forward", limit=100) if best else Found((), False)
     # Of one document the number says which is the last, so only another one is asked about here. What this
     # reader does not see takes nobody's place, and neither does a bare key: it says nothing yet.
     replaced = {one.reached_from for one in later.items
                 if _was_open(one.card.state, labels) and one.card.key.scope != one.reached_from.scope}
-    left = [one for one in best if one.card.key not in replaced]
-    rest = [*left[1:], *rows[_STARTS:]]                    # nobody asked what took the place of the last ones
-    if keys.truncated or later.truncated or len(near) > READ_ROWS or (rest and not left):
+    stay = [one for one in best if one.card.key not in replaced]
+    left = [one for one in stay if one.score >= floor]
+    if keys.truncated or later.truncated or len(near) > READ_ROWS or (len(rows) > _STARTS and not left):
         verdict = CUT
     elif not left:
         verdict = NONE
-    elif rest and (left[0].score, left[0].named) == (rest[0].score, rest[0].named):
-        verdict = TIED
+    elif any(_as_good(one, left[0]) for one in (*stay[1:], *ranked[_STARTS:])):
+        verdict = TIED                                     # nobody asked what took the place of the last ones
     else:
         verdict = ONE
     items, more = left[:limit], verdict == CUT or len(rows) > _STARTS or len(left) > limit

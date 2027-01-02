@@ -11,7 +11,7 @@ A card is small: a **key**, **dated states**, and **links** to other cards, whic
 | `CardState(n, fields, at, recorded_at)` | the `n`-th state of a card. `at` is the moment it is ABOUT, and `recorded_at` the one it was written, both in UTC |
 | `Card(key, state)` | a card in its last state. `state` is `None` when nothing was ever said of it, and it is only one end of a link |
 | `CardVocabulary(fields, relations, authors, guesses)` | your closed lists |
-| `CardStore` | the port. `InMemoryCardStore(vocabulary)` is the store in memory |
+| `CardStore` | the port, with two adapters: `InMemoryCardStore(vocabulary)`, and `PostgresCardStore(vocabulary, dsn=…)` or `pool=…`. What one refuses, the other refuses with the same word |
 
 The value of a field may be `None`, a bool, an `int`, a `float` (neither `nan` nor `inf`), a text on one line (600 characters), or a list of such texts (20 of them, 120 characters each). A day goes in as a text, `2031-03-01`. A longer text belongs in a document, and the card says where it is.
 
@@ -27,7 +27,7 @@ words = CardVocabulary(
     relations=(CardRelation("replaces", ("notice",), ("notice",), ("new_version",)),
                CardRelation("names", ("notice",), ("person",), ("role_line",))),
     authors=("clerk", "reader"), guesses=("reader",))
-store = InMemoryCardStore(words)
+store = InMemoryCardStore(words)                       # or PostgresCardStore(words, dsn=DSN)
 ```
 
 ## The wall
@@ -86,7 +86,21 @@ Every read answers `Found(items, truncated)`. `truncated` is `True` when there w
 
 ## Erasing
 
-`remove(realm, keys)` and `purge_subtree(prefix)` take out cards, with their states and with every link to or from them, and answer how many cards that was. `purge_subtree` goes by the scope, whatever the realm the card was written in. `remove` also takes out a card of a kind that is no longer in the vocabulary. No mark is left.
+`remove(realm, keys)` and `purge_subtree(prefix)` take out cards, with their states and with every link to or from them, in one transaction, and answer how many cards that was. `purge_subtree` goes by the scope, whatever the realm the card was written in. `remove` also takes out a card of a kind that is no longer in the vocabulary.
+
+No mark is left, and **the store does not know that somebody was erased while you were working**. A write that comes late would bring back the card of a person who is gone, so ask before every write. A link has two ends, and you ask about each:
+
+```python
+from cogno_engram import tombstones
+
+async def link_unless_erased(marks, began, realm, source, relation, target, **said):
+    for key in (source, target):
+        if await tombstones.purged_since(marks, key.scope, since=began):
+            return False
+    return await store.link(realm, source, relation, target, **said)
+```
+
+A mark is about ONE scope. If you erase a whole realm under one mark, ask for the realm too.
 
 ## Why one was refused
 
@@ -113,3 +127,17 @@ Everything else is a plain `ValueError` (a blank realm, scope or prefix, or one 
 ## A store of your own
 
 `cards.CardStoreBase` is the body of every store: the wall, the closed lists, `may_read`, the order of an answer and the cut. A store of your own writes the seven methods it names, which are given only what passed there and never decide who may read.
+
+## In Postgres
+
+`ensure_cards_schema(conn)`, in `cogno_engram.adapters.postgres`, creates three tables and may run again. **You call it**: `ensure_schema` does not.
+
+| Table | What a row is |
+| --- | --- |
+| `card_keys` | one card: its realm, scope, kind and ref |
+| `card_links` | one link, with its proof, its author and its day. It falls with either of its cards |
+| `card_states` | one state of one card. It falls with the card |
+
+They need no extension and no other table, so they may live in a separate database, where a purge of the other stores does not reach them. Writers and erasures take the rows of their cards in one order, so they may wait for each other and cannot deadlock. They count on READ COMMITTED, the level Postgres has by default.
+
+`schema_probe.probe_cards_schema(store)` sends every read of the store, about an empty realm (`cards.cards_probe`), and `report_cards_schema` and `refresh_cards_schema` are the ones the other stores have.

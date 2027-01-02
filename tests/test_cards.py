@@ -1,4 +1,8 @@
-"""The CardStore CONTRACT, over the store in memory.
+"""The CardStore CONTRACT: every test that takes a ``store`` runs over BOTH of them.
+
+The in-memory leg always runs; the Postgres leg runs when a test database answers (``tests/conftest.py`` says
+which ones may be touched, and the fixture DROPs the card tables). One body, two stores: parity is not a second
+suite that can drift, it is the same assertions.
 
 Each refusal has beside it the nearest thing that is NOT refused. A «never» whose opposite does not happen
 either proves nothing: the store could be refusing, or answering, everything.
@@ -8,21 +12,30 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import logging
 import re
+import time
 from dataclasses import FrozenInstanceError, replace
 from datetime import datetime, timedelta, timezone
 from itertools import product
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from cogno_engram import tombstones
 from cogno_engram.adapters.in_memory import InMemoryCardStore
 from cogno_engram.cards import (READ_ROWS, REASONS, Card, CardField, CardKey, CardRefused, CardRelation,
                                 CardVocabulary, Found)
 from cogno_engram.ports import CardStore
+from cogno_engram.schema_probe import (REPROBE_INTERVAL_S, probe_cards_schema, refresh_cards_schema,
+                                       report_cards_schema)
 
-from cards_support import ANA, BOARD, FERRY, MORNING, REALM, STUDIO, after, anybody, key, refs, stated, tie
+from cards_support import ANA, BOARD, FERRY, MORNING, REALM, STUDIO, after, anybody, fresh, key, refs, stated, tie
+from conftest import resolve_test_dsn  # noqa: E402 — the sibling conftest, on pytest's path
 
+# ENGRAM_TEST_DSN, else `engram_test` on the local server. Module-level ON PURPOSE: see `tests/conftest.py`.
+DSN = resolve_test_dsn()
 PAGE = (Path(__file__).resolve().parents[1] / "docs" / "CARDS.md").read_text(encoding="utf-8")
 NOTHING = Found((), False)
 NEW, OLD, PERSON = key("times:2"), key("times:1"), key("ana-example", "person", ANA)
@@ -31,9 +44,9 @@ NO_ZONE, WEST = datetime(2031, 3, 1, 9, 30), timezone(timedelta(hours=-3))
 FIRST, LAST = datetime(2, 1, 1, tzinfo=timezone.utc), datetime(9998, 12, 31, 20, 59, tzinfo=WEST)
 
 
-@pytest.fixture
-def store():
-    return InMemoryCardStore(FERRY)
+@pytest.fixture(params=["memory", "postgres"])
+async def store(request):
+    return await fresh(request.param, DSN)
 
 
 async def notices(store, may_read=anybody, **how) -> Found:
@@ -484,8 +497,9 @@ async def test_the_story_is_read_from_the_person_from_the_fact_and_from_the_requ
 
 
 @pytest.mark.parametrize("words, realm", [(FERRY, "north-ferry"), (STUDIO, "clay-example")], ids=["ferry", "studio"])
-async def test_the_words_are_the_callers(words, realm):
-    store = InMemoryCardStore(words)
+@pytest.mark.parametrize("kind", ["memory", "postgres"])
+async def test_the_words_are_the_callers(kind, words, realm):
+    store = await fresh(kind, DSN, words)
     assert isinstance(store, CardStore) and store.vocabulary == words
     for theirs in (STUDIO if words is FERRY else FERRY, words):
         rule = theirs.relations[0]
@@ -501,7 +515,7 @@ async def test_the_words_are_the_callers(words, realm):
                 await call
 
 
-# ── the page ─────────────────────────────────────────────────────────────────────────────
+# ── the page, and the probe ──────────────────────────────────────────────────────────────
 
 async def test_the_examples_of_the_page_run_and_its_list_of_reasons_is_whole(capsys):
     names: "dict[str, object]" = {}
@@ -510,5 +524,36 @@ async def test_the_examples_of_the_page_run_and_its_list_of_reasons_is_whole(cap
         if waiting is not None:
             await waiting
     assert capsys.readouterr().out.splitlines() == re.findall(r"^# (\d .+)$", PAGE, re.M) != []
-    reasons = PAGE.split("## Why one was refused")[1]
+    reasons = PAGE.split("## Why one was refused")[1].split("## In Postgres")[0]
     assert re.findall(r"^\| `(\w+)` \|", reasons, re.M) == ["reason", *REASONS]
+    # Whoever is at either end of a link may be erased in the meantime, and the caller asks about each.
+    now, late = time.time(), CardKey("acme/p-18", "person", "p-18")
+    for erased, written in (("acme/board", False), ("acme/p-18", False), ("acme/p-17", True)):
+        marks = tombstones.InMemoryScopeTombstones()
+        await marks.mark(erased, purged_at=now)
+        assert await names["link_unless_erased"](
+            marks, now - 60, "acme", names["new"], "names", late, proof="role_line", proof_ref="upload-8", by="clerk",
+            at=names["day"]) is written
+
+
+async def test_the_probe_runs_every_read_writes_nothing_and_says_what_it_met(caplog):
+    healthy = InMemoryCardStore(FERRY)
+    assert (await probe_cards_schema(healthy)).status == "ok" and await healthy.purge_subtree("__cards_probe__") == 0
+    assert (await probe_cards_schema(None)).status == "absent"
+
+    async def gone(*_):
+        raise LookupError("no such table")
+    for read in ("_cards", "_states", "_level"):
+        broken = InMemoryCardStore(FERRY)
+        setattr(broken, read, gone)
+        verdict = await probe_cards_schema(broken)
+        assert (verdict.status, verdict.public) == ("stale", "cards: error")
+    setattr(broken, "_cards", lambda *_: asyncio.Event().wait())
+    assert (await probe_cards_schema(broken, timeout=0.01)).status == "unverified"
+    state = SimpleNamespace(cards_schema=verdict, cards_schema_probed_at=0.0, cards_schema_lock=asyncio.Lock(),
+                            cards_schema_reprobe=lambda: probe_cards_schema(healthy))
+    with caplog.at_level(logging.INFO):
+        report_cards_schema(verdict)
+        assert (await refresh_cards_schema(state, now=REPROBE_INTERVAL_S + 1)).status == "ok"
+    assert [(one.levelname, one.getMessage().split(" ")[1]) for one in caplog.records] == [
+        ("ERROR", "event=cards_schema_stale"), ("INFO", "event=cards_schema_ok")]

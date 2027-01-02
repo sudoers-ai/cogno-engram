@@ -11,7 +11,8 @@ The third kind of knowledge this library keeps, beside the two it already had:
 
 They share no table and no read, on purpose. A document is published to a GROUP of readers; a
 memory belongs to one contact; a graph edge is somebody's private relation. One search over the
-three would force a publisher to open the graph in order to publish a timetable.
+three would force a publisher to open the graph in order to publish a timetable. That one document takes the
+place of another, or names a person, is said by a card (``cogno_engram.cards``), which points at no table here.
 
 **The owner is an OPAQUE key.** ``owner_key`` is to this store what ``scope`` is to the others:
 the host composes it, this library never interprets it. It follows the SAME subtree convention

@@ -2,8 +2,8 @@
 
 ## Unreleased — cards that point at each other, each link with its proof
 
-One port more, with its store in memory, and one module. Nothing in the library calls them, and nothing that was there
-answers differently.
+One port more, with its two stores, and one module. Nothing in the library calls them, `ensure_schema` does not create
+their tables, and nothing that was there answers differently.
 
 ### Added
 
@@ -21,6 +21,12 @@ answers differently.
 - **`Found(items, truncated)`** is what every read answers, so an answer that was cut says so.
 - **`CardRefused`**, a `ValueError` whose `reason` is one of thirteen words (`cards.REASONS`). Its message is that word
   alone, without the value. Every one of them is in `docs/CARDS.md`.
+- **`PostgresCardStore(vocabulary, dsn=…)`, or `pool=…`**, over `card_keys`, `card_links` and `card_states`, which
+  **`ensure_cards_schema(conn)`** creates. They need no other table, and may live in a separate database.
+- **`schema_probe.probe_cards_schema`, `report_cards_schema` and `refresh_cards_schema`**, and `cards.cards_probe`, which
+  sends every read of a store, about an empty realm.
+
+An erasure that comes while you are writing is yours to notice: `docs/CARDS.md` shows how, for both ends of a link.
 
 ## Unreleased — the name a model wrote is checked with the one that was typed
 

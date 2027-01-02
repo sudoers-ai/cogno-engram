@@ -23,6 +23,8 @@ remember**.
 | --- | --- |
 | Perception / routing / execution / voicing | **cogno-anima** |
 | Sessions, turns, memories, knowledge graph, short-term buffer | **cogno-engram** |
+| Cards: keys, links with their proof, dated states (`CardStore`) | **cogno-engram** |
+| The words of the cards, and who may read each one | **host** |
 | Sleep-time consolidation (the *steps*) | **cogno-engram** (`hypnos`) |
 | The consolidation **worker loop**, cadence, billing | **host** |
 | Retention: the pass and its loop (`retention`) | **cogno-engram** |
@@ -560,6 +562,23 @@ in `error` with `internal`, and nothing of it is indexed.
 
 `event=kb_text_withheld` says the document, the version and how many characters stayed out, and nothing else.
 
+## Cards — the words, the reader and the erasure are yours
+
+`CardStore` (`cogno_engram.cards`) says which thing comes from which: a notice and the one it takes the place of, a fact
+and the message it was said in. The contract is in [CARDS.md](CARDS.md). Nothing here calls it, so what is yours is:
+
+- **The tables.** `ensure_schema` does not create them. Call `ensure_cards_schema(conn)` from your migration, on the
+  database where the cards live.
+- **The words.** One `CardVocabulary` for each kind of business: its kinds, its fields, its relations with their proofs,
+  and its authors. A model is an author in `guesses`: it writes `predicted` fields, and never a link.
+- **The realm** is the tenant, and the `scope` of a card whoever it belongs to. Take the realm from the session and never
+  from the arguments of a model.
+- **Who may read.** `may_read(key)` is asked for every card, and must answer from what you already know: it is not
+  `async`. Read the rights of the reader before, and close over them.
+- **The erasure.** The purge of a contact or of a tenant calls `purge_subtree(prefix)` beside the ones of the other stores,
+  and a writer that began before asks for BOTH ends of its link ([how](CARDS.md#erasing)).
+- **What was cut.** Show `truncated` wherever you show the cards.
+
 ## Retention: start it dry, read the number, then arm it
 
 ```python
@@ -656,6 +675,9 @@ sp.report_graph_schema(state.graph_schema, note="The health endpoint serves this
 
 verdict = await sp.refresh_graph_schema(state)       # /health: show verdict.status, verdict.public
 ```
+
+The documents and the cards have the same three: `probe_cards_schema(cards)`, `report_cards_schema` and
+`refresh_cards_schema`, under the key `cards_schema`.
 
 Yours: the switch that skips the refusal (`skip=`, a `bool` you computed, because only the literal
 `True` skips; and its name in `skip_switch=`), the migration command, and `hide_secrets`, which takes

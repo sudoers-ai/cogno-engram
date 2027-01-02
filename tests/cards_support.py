@@ -1,11 +1,19 @@
-"""Shared helpers for the card-store tests. Every company, person and notice is invented."""
+"""Shared helpers for the card-store tests. Every company, person and notice is invented.
+
+Not a test module (no ``test_`` prefix): the modules that use a database expose their own module-level ``DSN``,
+which is what the collection guard in ``conftest.py`` inspects before any of them may DROP a table.
+"""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
+from cogno_engram.adapters.in_memory import InMemoryCardStore
 from cogno_engram.cards import CardField, CardKey, CardRelation, CardVocabulary
 
+CARD_TABLES = ("card_states", "card_links", "card_keys")
 REALM, BOARD, ANA = "north-ferry", "north-ferry/board", "north-ferry/ana-example"
 MORNING = datetime(2031, 3, 1, 9, 30, tzinfo=timezone.utc)
 
@@ -53,3 +61,24 @@ async def tie(store, source: CardKey, relation: str, target: CardKey, day: float
 def refs(found) -> "list[str]":
     """The refs of what a read gave, in its order: of cards, or of the card at the far end of each link."""
     return [getattr(one, "card", one).key.ref for one in found.items]
+
+
+async def fresh_postgres(dsn: str, vocabulary: CardVocabulary = FERRY):
+    """A ``PostgresCardStore`` over freshly created ``card_*`` tables, or a SKIP."""
+    psycopg = pytest.importorskip("psycopg")
+    if not dsn:
+        pytest.skip("no test Postgres answers — the in-memory leg ran")
+    from cogno_engram.adapters.postgres import PostgresCardStore, ensure_cards_schema
+    try:
+        conn = await psycopg.AsyncConnection.connect(dsn, autocommit=True, connect_timeout=3)
+    except Exception as exc:                            # noqa: BLE001
+        pytest.skip(f"test Postgres unreachable: {type(exc).__name__}")
+    for table in CARD_TABLES:
+        await conn.execute(f"DROP TABLE IF EXISTS {table} CASCADE")
+    await ensure_cards_schema(conn)
+    await conn.close()
+    return PostgresCardStore(vocabulary, dsn=dsn)
+
+
+async def fresh(kind: str, dsn: str, vocabulary: CardVocabulary = FERRY):
+    return InMemoryCardStore(vocabulary) if kind == "memory" else await fresh_postgres(dsn, vocabulary)

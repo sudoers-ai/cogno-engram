@@ -18,7 +18,7 @@ A single abstraction over relational + key-value + graph collapses to a lowest-c
 | `ConversationBuffer` | sliding short-term window (+ TTL) | Redis |
 | `KnowledgeGraph` | typed nodes + directed edges + multi-hop walk | Postgres (recursive CTE) |
 | `DocumentStore` | published documents: versions, chunks, hybrid search | Postgres + pgvector |
-| `CardStore` | cards that point at each other, each link with its proof, and dated states | in memory |
+| `CardStore` | cards that point at each other, each link with its proof, and dated states | Postgres |
 
 Vector search is an **optional capability** (`SupportsVectorSearch`) — a store without it degrades retrieval to lexical/chronological instead of breaking.
 
@@ -265,7 +265,9 @@ found = await cards.linked("acme", [kim], may_read=lambda key: key.scope.startsw
   nothing changes a state.
 - **An answer that was cut says so**, in `found.truncated`.
 
-The contract, and the thirteen reasons for a refusal, are in [docs/CARDS.md](docs/CARDS.md).
+`PostgresCardStore` keeps them in three tables of their own, which `ensure_cards_schema(conn)` creates and `ensure_schema`
+does not. An erasure that comes while you are writing is yours to notice, at both ends of a link. How, the contract and the
+thirteen reasons for a refusal are in [docs/CARDS.md](docs/CARDS.md).
 
 ## Edge curation — who asserted it decides whether it is spoken
 
@@ -404,6 +406,7 @@ quoted, through your `redact` when you pass one. An error raised before the serv
 reported by its class, and a text that looks like a connection string by its class and SQLSTATE.
 `enforce_store_schema(..., skip=True)` starts anyway, and only the literal `True` does.
 `refresh_graph_schema(app.state)` asks again while the answer is bad, less and less often.
+`probe_documents_schema` and `probe_cards_schema` are the same for whoever wired one of those stores.
 
 ### What takes out of a graph — `cogno_engram.map_upkeep`
 

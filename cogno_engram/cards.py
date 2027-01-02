@@ -353,3 +353,13 @@ class CardStoreBase:
                     walked.add(far)
                     near.append(far)
         return _first(found, limit, more)
+
+
+async def cards_probe(store: Any) -> None:
+    """Send EVERY read of a card store, about an empty realm: a table or a column that was never created fails
+    whatever rows there are. It writes nothing, and raises what the store raised."""
+    realm, kind = "__cards_probe__", next(iter(store.vocabulary.fields))
+    key = CardKey(realm, kind, "probe")
+    await store.cards(realm, kind, may_read=lambda _: True, limit=1)
+    await store.history(realm, key, may_read=lambda _: True, limit=1)
+    await store.linked(realm, [key], may_read=lambda _: True, limit=1)

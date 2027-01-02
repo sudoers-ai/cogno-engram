@@ -25,6 +25,8 @@ remember**.
 | Sessions, turns, memories, knowledge graph, short-term buffer | **cogno-engram** |
 | Cards: keys, links with their proof, dated states (`CardStore`) | **cogno-engram** |
 | The words of the cards, and who may read each one | **host** |
+| The card of a document: its key, its links, and finding it by its words (`document_cards`) | **cogno-engram** |
+| Who a document names, what a model says of it, and when its card is written | **host** |
 | Sleep-time consolidation (the *steps*) | **cogno-engram** (`hypnos`) |
 | The consolidation **worker loop**, cadence, billing | **host** |
 | Retention: the pass and its loop (`retention`) | **cogno-engram** |
@@ -628,6 +630,31 @@ again. The contract, and what a link does not know, is in [ORIGINS.md](ORIGINS.m
 - **The erasure** of a person calls `cards.purge_subtree(scope)` beside `store.purge_scope(scope)`.
 - **The ids.** `store.save_memory` answers with the id of the row. A store of your own has to do the same.
 - **What you say of a day.** «On» that day only when the link is `exact`, and «by» that day when it is not.
+
+## The card of a document — the people, the model and the moment are yours
+
+`document_cards` gives every version of a document a card that points at the version before it and at the people it names,
+and finds a document by the words of its card, with no model. The contract is in [DOCUMENT_CARDS.md](DOCUMENT_CARDS.md).
+Yours to do:
+
+- **Call `write` after every `ready`** of `ingest`, `commit` and `reindex`, and after `set_profiles`. Read the version in
+  use right before the job and hand it over as `before`: by it the card of a document that was indexed again moves to the
+  new number. A job that stopped is run again.
+- **Find the people by code.** A full name that is written in the text, and that one person has, becomes her key and the id
+  of the passage. The library is given no name.
+- **Ask the model outside of a turn**, once for each version, and read the document again before you write what it said: it
+  goes on the card only when `sha256` is still the one it read. Everything it says is `predicted`.
+- **Say who was erased.** `write` needs `erased(key)`. A delete leaves its mark first, then deletes the document, and then
+  calls `purge_subtree(scope_of(owner, document))`. The purge of a person and the one of a tenant reach the cards too. And
+  an old version that is taken out goes with its card, after a mark of its own:
+  `remove(realm, [version_key(owner, document, number)])`.
+- **Read the rights before you search.** `may_read` answers from the ids of `readable_documents`, read once for the turn:
+  that is who may read a document now. `profile` is the label of the reader, and the card says whether it could read that
+  version then. Both have to be true. So never take the number of an old version from anywhere but `found`:
+  `read_version` asks only the first question.
+- **When `found.separates` is `False`, search the text.** The card of what the search finds is one call away:
+  `last(realm, [version_key(owner, hit.document_id, hit.version)], may_read=may_read)`. It is of the version in use, which
+  the search has already given to this reader.
 
 ## Retention: start it dry, read the number, then arm it
 

@@ -15,7 +15,7 @@ import re
 import sys
 import unicodedata
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import lru_cache
 from types import MappingProxyType
@@ -34,6 +34,8 @@ ORIGINS = ("stated", "derived", "predicted")
 DIRECTIONS = ("both", "back", "forward")
 #: The most rows that one statement of a read looks at.
 READ_ROWS = 1000
+#: The most keys that ``keys`` gives: a key is small, and no state is read to give it.
+KEY_ROWS = 10_000
 
 T = TypeVar("T")
 Value = Union[None, bool, int, float, str, Sequence[str]]
@@ -43,6 +45,8 @@ Erased = Callable[["CardKey"], Awaitable[bool]]
 Said = tuple[str, str, str, datetime]          #: of a link: its proof, the id of the proof, its author, its moment
 
 _REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,127}")
+#: What no store can hold on one line: a control character, half of a surrogate pair, a break of a line.
+BREAKS = ("Cc", "Cs", "Zl", "Zp")
 _FIRST, _LAST = (datetime(year, 1, 1, tzinfo=timezone.utc) for year in (2, 9999))
 
 
@@ -61,10 +65,9 @@ def must(good: bool, reason: str) -> None:
 
 
 def _text(value: object, most: int) -> bool:
-    """Whether ``value`` is a text of at most ``most`` characters that any store can hold on one line: no
-    control character, no line break, no half of a surrogate pair."""
+    """Whether ``value`` is a text of at most ``most`` characters, with none of :data:`BREAKS`."""
     return isinstance(value, str) and len(value) <= most and not any(
-        unicodedata.category(char) in ("Cc", "Cs", "Zl", "Zp") for char in value)
+        unicodedata.category(char) in BREAKS for char in value)
 
 
 def _words(raw: "Iterable[str]") -> "tuple[str, ...]":
@@ -119,7 +122,7 @@ class CardKey:
 class CardField:
     """One thing a state says, how it is known (:data:`ORIGINS`) and who wrote it. The value may be ``None``, a
     bool, a number (neither ``nan`` nor ``inf``), a text on one line (600 characters), or a list of such texts
-    (20 of them, 120 characters each). A whole number is kept as an ``int`` and a list as a ``tuple``, so every
+    (200 of them, 120 characters each). A whole number is kept as an ``int`` and a list as a ``tuple``, so every
     store gives back the same. When nobody knows it, leave the field out."""
     value: Value = field(repr=False)           # what a person wrote goes into no log by way of a repr
     origin: str
@@ -129,7 +132,7 @@ class CardField:
         value: Any = self.value
         if isinstance(value, (list, tuple)):
             value = tuple(value)
-            good = len(value) <= 20 and all(_text(item, 120) for item in value)
+            good = len(value) <= 200 and all(_text(item, 120) for item in value)
         elif isinstance(value, (int, float)) and not isinstance(value, bool):
             good = abs(value) <= sys.float_info.max          # NaN is not, nor an int no float can hold
             value = int(value) if good and value == int(value) else value
@@ -265,17 +268,31 @@ def _first(items: "Sequence[T]", limit: int, more: bool = False) -> "Found[T]":
     return Found(tuple(items[:limit]), more or len(items) > limit)
 
 
+def keeping(state: CardState, last: "Optional[CardState]", names: "Collection[str]") -> CardState:
+    """``state``, and in it the fields of ``names`` that ``last`` says, as ``last`` says them."""
+    stay = {name: one for name, one in last.fields.items() if name in names} if last is not None else {}
+    return replace(state, fields={**state.fields, **stay})
+
+
+def joined(state: CardState, other: "Optional[CardState]") -> CardState:
+    """``state``, and with it the fields that only ``other`` says."""
+    return state if other is None else replace(state, fields={**other.fields, **state.fields})
+
+
 class CardStoreBase:
     """What every store does alike: an input that one refuses is refused by all, with the same word, and with
-    nothing written. :class:`cogno_engram.ports.CardStore` says what each call is for. A store writes the seven
+    nothing written. :class:`cogno_engram.ports.CardStore` says what each call is for. A store writes the ten
     below: they are given only what passed here, and never decide who may read."""
 
     vocabulary: CardVocabulary
-    _put: "Callable[[str, CardKey, CardState], Awaitable[int]]"
+    _put: "Callable[[str, CardKey, CardState, tuple[str, ...]], Awaitable[int]]"
     _link: "Callable[[str, CardKey, str, CardKey, Said], Awaitable[bool]]"
+    _rename: "Callable[[str, CardKey, CardKey], Awaitable[bool]]"
     _remove: "Callable[[str, list[CardKey]], Awaitable[int]]"
     _purge: "Callable[[str], Awaitable[int]]"
     _cards: "Callable[[str, str, str], Awaitable[list[Card]]]"
+    _keys: "Callable[[str, str, str], Awaitable[list[CardKey]]]"
+    _last: "Callable[[str, list[CardKey]], Awaitable[list[Card]]]"
     _states: "Callable[[str, CardKey, int], Awaitable[list[CardState]]]"
     _level: "Callable[[str, list[CardKey], list[str], tuple[str, ...], int], Awaitable[list[LinkedCard]]]"
 
@@ -284,14 +301,24 @@ class CardStoreBase:
         must(all(key.kind in self.vocabulary.fields for key in keys), "unknown_kind")
         return keys
 
-    async def put(self, realm: str, key: CardKey, fields: "Mapping[str, CardField]", *, at: datetime) -> int:
+    def _under(self, realm: str, kind: str, scope: Optional[str]) -> str:
+        """Where a read of one kind looks: in the realm, or in the ``scope`` of it that was asked for."""
+        under = _place(realm, "realm") if scope is None else _place(scope)
+        must(owner_in_subtree(under, _place(realm, "realm")), "other_realm")
+        must(kind in tuple(self.vocabulary.fields), "unknown_kind")
+        return under
+
+    async def put(self, realm: str, key: CardKey, fields: "Mapping[str, CardField]", *, at: datetime,
+                  keep: "Iterable[str]" = ()) -> int:
         self._known(realm, (key,))
         state, words = CardState(0, fields, at, at), self.vocabulary
         for name, one in state.fields.items():
             must(name in words.fields[key.kind], "unknown_field")
             must(one.by in words.authors, "unknown_author")
             must((one.by in words.guesses) == (one.origin == "predicted"), "guessed")
-        return await self._put(realm, key, state)
+        stay = _words(keep)
+        must(set(stay) <= set(words.fields[key.kind]), "unknown_field")
+        return await self._put(realm, key, state, stay)
 
     async def link(self, realm: str, source: CardKey, relation: str, target: CardKey, *, proof: str,
                    proof_ref: str, by: str, at: datetime) -> bool:
@@ -307,6 +334,13 @@ class CardStoreBase:
         must(proof in rule.proofs, "wrong_proof")
         return await self._link(realm, source, relation, target, (proof, _ref(proof_ref), by, _moment(at)))
 
+    async def rename(self, realm: str, old: CardKey, new: CardKey) -> bool:
+        self._known(realm, (old, new))
+        must(old.kind == new.kind, "wrong_kinds")
+        must(old.ref != new.ref, "itself")
+        must(old.scope == new.scope, "scope_moved")
+        return await self._rename(realm, old, new)
+
     async def remove(self, realm: str, keys: "Iterable[CardKey]") -> int:
         return await self._remove(realm, _in_realm(realm, keys))
 
@@ -315,9 +349,7 @@ class CardStoreBase:
 
     async def cards(self, realm: str, kind: str, *, may_read: MayRead, scope: Optional[str] = None,
                     limit: int = 100) -> "Found[Card]":
-        under = _place(realm, "realm") if scope is None else _place(scope)
-        must(owner_in_subtree(under, _place(realm, "realm")), "other_realm")
-        must(kind in tuple(self.vocabulary.fields), "unknown_kind")
+        under = self._under(realm, kind, scope)
         _bounded(limit, 100, "limit")
         asked = _asking(may_read)
         # Not a bare key: to whoever may read it, and not the card that points at it, it tells that there is one.
@@ -325,6 +357,20 @@ class CardStoreBase:
         rows.sort(key=lambda row: row[1].key.ref)
         rows.sort(key=lambda row: row[0], reverse=True)
         return _first([card for _, card in rows[:READ_ROWS] if asked(card.key)], limit, len(rows) > READ_ROWS)
+
+    async def keys(self, realm: str, kind: str, *, may_read: MayRead,
+                   scope: Optional[str] = None) -> "Found[CardKey]":
+        under, asked = self._under(realm, kind, scope), _asking(may_read)
+        rows = sorted(await self._keys(realm, kind, under), key=lambda key: key.ref)
+        return Found(tuple(key for key in rows[:KEY_ROWS] if asked(key)), len(rows) > KEY_ROWS)
+
+    async def last(self, realm: str, keys: "Iterable[CardKey]", *, may_read: MayRead) -> "Found[Card]":
+        near = list(dict.fromkeys(self._known(realm, keys)))
+        _bounded(len(near), READ_ROWS, "the number of keys")
+        asked = _asking(may_read)
+        near = [key for key in near if asked(key)]
+        said = {card.key: card for card in await self._last(realm, near)} if near else {}
+        return Found(tuple(said[key] for key in near if key in said), False)
 
     async def history(self, realm: str, key: CardKey, *, may_read: MayRead,
                       limit: int = 20) -> "Found[CardState]":
@@ -375,5 +421,7 @@ async def cards_probe(store: Any) -> None:
     realm, kind = "__cards_probe__", next(iter(store.vocabulary.fields))
     key = CardKey(realm, kind, "probe")
     await store.cards(realm, kind, may_read=lambda _: True, limit=1)
+    await store.keys(realm, kind, may_read=lambda _: True)
+    await store.last(realm, [key], may_read=lambda _: True)
     await store.history(realm, key, may_read=lambda _: True, limit=1)
     await store.linked(realm, [key], may_read=lambda _: True, limit=1)

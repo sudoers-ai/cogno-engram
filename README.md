@@ -286,7 +286,7 @@ thirteen reasons for a refusal are in [docs/CARDS.md](docs/CARDS.md).
 
 ### What each memory was made of
 
-`cogno_engram.origins` is the one that writes cards here. Hand an `Origins` to a pass of `hypnos`, and every memory it
+`cogno_engram.origins` writes cards of its own. Hand an `Origins` to a pass of `hypnos`, and every memory it
 saves points at the last message that was read to make it. A memory that is said again gets one link more. A link that is
 `exact` is the message it came from. Any other says by when it had been said, and which turns were read:
 
@@ -301,6 +301,29 @@ found = await origins_of(cards, "acme", memories, may_read=lambda key: key.scope
 
 The cards have keys and no text, no model is asked where a memory is from, and the rows of the memories stay as they are.
 What a link proves, and the five things it does not know, are in [docs/ORIGINS.md](docs/ORIGINS.md).
+
+### The card of a document — what it is, what it took the place of, and whom it names
+
+`document_cards` has the words of one kind of card ready. Each version of a document gets a card: its title, when it was
+sent, when it came into use, and what you say of it, with a link to the version before it and one to each person it names.
+
+```python
+from cogno_engram import document_cards
+
+await document_cards.write(cards, "acme", document_cards.DocumentVersion.of(document, before=before), erased=erased)
+found = await document_cards.find(cards, "acme", "the summer timetable", may_read=may_read, profile="GUEST",
+                                  compare=True)
+if not found.separates:                                         # two alike, or none: now search the text
+    ...
+```
+
+- **The last version answers**, and the one before it comes along when you ask to compare.
+- **An old version is for whoever could read it then** and may read the document now. Its card keeps the labels it had.
+- **What nobody knows is not there.** A date that a document does not write is left out. It is never today.
+- **No model is asked.** What one guessed is on the card as `predicted`, and a guess links nobody.
+- **To write it again changes nothing**, and who was erased while it was being written stays erased.
+
+Nothing calls it for you. What a host has to do is in [docs/DOCUMENT_CARDS.md](docs/DOCUMENT_CARDS.md).
 
 ## Edge curation — who asserted it decides whether it is spoken
 

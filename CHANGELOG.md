@@ -35,6 +35,47 @@ and that the person said it again, when the pass was told what is recorded and n
   with a `superseded` tombstone, and the document was in no search until the newer one was committed. `ingest.commit`
   never got there, because it answers `unchanged` first. Only who calls the store directly did.
 
+## Unreleased — the card of a document, and finding one by its words
+
+One module more, and three calls and one argument more in the card store. Nothing in the library calls the module, no table
+changes, and what was there answers as before, but for a list of more than 20 texts: a card now takes it.
+
+### Added
+
+- **`cogno_engram.document_cards`**: a card for each version of a document that came into use, in a `CardStore`. It has the
+  title, the media type, the labels that may read it, when the file was sent and when the version came into use. The caller
+  adds the day the document declares, its type, a summary and other names, each with its origin. What nobody knows is left
+  out.
+  - `DocumentVersion.of(document, text, *, before, owner)` takes the version in use from what the document store answers,
+    and `describe(version, *, said, cites, by)` gives its card without writing it. A version is linked to the one it took
+    the place of, and to each person it names, by the key the caller has for her and the passage where the name is.
+  - `write(store, realm, version, *, erased, said, cites, by)` writes it. The same call is for a new version, a re-index,
+    which moves the card to the new number with the moments it had, and other labels, and it may be repeated. It needs
+    `erased(key)`, asked before and after: who is erased in the meantime is not written back, nor is a version taken out.
+    It is the question of `cards.Erased`, read by `cards.was_erased`: with no answer before the writing nothing is written,
+    and with none after it no card stays that was not there before. What another call linked to it does.
+  - `find(store, realm, question, *, may_read, profile, compare, scope, words, floor, limit)` gives the documents whose card
+    has the words of the question, each in its last version, with no model and no embedding. Its `verdict` says whether one
+    is ahead (`one`), or the text has to be searched (`tied`, `none`, `cut`). Two documents of one name are `tied`, whatever
+    their summaries say; a word that is in an alias or in the type of one alone does choose. `compare` brings the version
+    before.
+  - **A version is for whoever could read it then and may read the document now.** `may_read` answers the second half, and
+    the labels on the card the first one (`could_read`), so to open a document to one more label does not open its past.
+  - `VOCABULARY` has the words of these cards. `scope_of`, `version_key`, `document_of` and `one_line` are its helpers.
+- **In `CardStore`**: `put` takes `keep`, the fields that stay as the last state has them, so two writers of one card lose
+  nothing of each other. `rename` gives a card another `ref`, with its states and the links of both its sides. `keys` gives
+  the keys of a kind, at most 10 000 of them, and `last` the last state of up to 1 000 cards. `cards_probe` sends the two
+  new reads.
+
+### Changed
+
+- A store built on `CardStoreBase` has three methods more to write, `_rename`, `_keys` and `_last`, and its `_put` is given
+  the fields to keep.
+- A list in a field of a card takes 200 texts, and it took 20. A document that many may read has more labels than that, when
+  a label is a pair such as `STAFF@DESK`, and it could have no card.
+
+What a host has to do, and what an erasure leaves, is in `docs/DOCUMENT_CARDS.md`.
+
 ## Unreleased — an old version of a document can stay
 
 One option more in both document stores, off unless asked, one read and one removal. Without the option every answer is

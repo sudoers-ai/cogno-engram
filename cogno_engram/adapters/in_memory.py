@@ -19,7 +19,8 @@ from uuid import uuid4
 
 
 from cogno_engram import lexical, textfold
-from cogno_engram.cards import Card, CardKey, CardState, CardStoreBase, CardVocabulary, LinkedCard, Said, must
+from cogno_engram.cards import (Card, CardKey, CardState, CardStoreBase, CardVocabulary, LinkedCard, Said,
+                                joined, keeping, must)
 from cogno_engram.folding import fold_label, has_diacritics, squeeze_label
 from cogno_engram.documents import (
     COMMIT_DELETED,
@@ -1725,13 +1726,18 @@ class InMemoryCardStore(CardStoreBase):
         must(all(self._kept.get(slot, [Card(key)])[0].key == key for slot, key in zip(slots, keys)), "scope_moved")
         return slots
 
-    async def _put(self, realm: str, key: CardKey, state: CardState) -> int:
-        [slot] = self._slots(realm, [key])
-        kept = self._kept.setdefault(slot, [Card(key)])
+    @staticmethod
+    def _say(kept: "list[Card]", state: CardState) -> int:
+        """``state`` becomes the last one of a card, unless the last one says the same."""
         last = kept[-1].state
         if last is None or last.text() != state.text():
-            kept.append(Card(key, replace(state, n=len(kept), recorded_at=_now())))
+            kept.append(Card(kept[0].key, replace(state, n=len(kept), recorded_at=_now())))
         return len(kept) - 1
+
+    async def _put(self, realm: str, key: CardKey, state: CardState, keep: "tuple[str, ...]") -> int:
+        [slot] = self._slots(realm, [key])
+        kept = self._kept.setdefault(slot, [Card(key)])
+        return self._say(kept, keeping(state, kept[-1].state, keep))
 
     async def _link(self, realm: str, source: CardKey, relation: str, target: CardKey, said: Said) -> bool:
         ends = self._slots(realm, [source, target])
@@ -1741,6 +1747,26 @@ class InMemoryCardStore(CardStoreBase):
         written = link not in self._links
         self._links.setdefault(link, said)
         return written
+
+    async def _rename(self, realm: str, old: CardKey, new: CardKey) -> bool:
+        here, there = self._slots(realm, [old, new])
+        mine, was = self._kept.get(here, [Card(old)]), self._kept.get(there, [Card(new)])
+        last = mine[-1].state
+        if last is None and not any(here in link for link in self._links):
+            return False
+        kept = was                             # a card that said nothing leaves what was said there
+        if last is not None:
+            kept = [Card(new, card.state) for card in mine]
+            self._say(kept, joined(last, was[-1].state))
+        self._kept.pop(here, None)
+        self._kept[there] = kept
+        links: "dict[tuple[tuple, str, tuple], Said]" = {}
+        for link, said in sorted(self._links.items(), key=lambda one: here not in one[0]):
+            source, target = (there if end == here else end for end in (link[0], link[2]))
+            if source != target:               # its own links come first: of two that are now one, its own stays
+                links.setdefault((source, link[1], target), said)
+        self._links = links
+        return True
 
     def _drop(self, gone: "set[tuple[str, str, str]]") -> int:
         self._kept = {slot: kept for slot, kept in self._kept.items() if slot not in gone}
@@ -1756,6 +1782,13 @@ class InMemoryCardStore(CardStoreBase):
     async def _cards(self, realm: str, kind: str, scope: str) -> "list[Card]":
         return [kept[-1] for slot, kept in self._kept.items()
                 if slot[:2] == (realm, kind) and owner_in_subtree(kept[0].key.scope, scope)]
+
+    async def _keys(self, realm: str, kind: str, scope: str) -> "list[CardKey]":
+        return [card.key for card in await self._cards(realm, kind, scope) if card.state]
+
+    async def _last(self, realm: str, keys: "list[CardKey]") -> "list[Card]":
+        rows = (self._kept.get((realm, key.kind, key.ref), [Card(key)])[-1] for key in keys)
+        return [card for card in rows if card.state]
 
     async def _states(self, realm: str, key: CardKey, most: int) -> "list[CardState]":
         kept = self._kept.get((realm, key.kind, key.ref), [])

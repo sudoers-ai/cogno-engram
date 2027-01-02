@@ -1,6 +1,6 @@
 """cogno-engram — persistence substrate for the Cogno cognitive pipeline."""
 
-from cogno_engram import cards, chunking, documents, hypnos, ingest, maintenance, write_loss
+from cogno_engram import cards, chunking, document_cards, documents, hypnos, ingest, maintenance, write_loss
 from cogno_engram.adapters.in_memory import (
     InMemoryBuffer,
     InMemoryCardStore,
@@ -104,6 +104,8 @@ __all__ = [
     # cards that point at each other (see cogno_engram.cards)
     "cards", "Card", "CardField", "CardKey", "CardRefused", "CardRelation", "CardState", "CardStore",
     "CardVocabulary", "InMemoryCardStore",
+    # the card of a document, and finding a document by it (see cogno_engram.document_cards)
+    "document_cards",
     # types
     "Session", "TurnRecord", "TurnTrace", "MemoryRecord", "GraphNode", "GraphEdge", "NodeContext", "GraphStats",
     "RetrievalQuery", "HybridWeights", "SessionSummary",

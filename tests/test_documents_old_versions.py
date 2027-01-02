@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import random
-from dataclasses import fields
+from dataclasses import fields, replace
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from itertools import product
@@ -28,11 +28,12 @@ from uuid import uuid4
 
 import pytest
 
+import cogno_engram
 from cogno_engram import documents as kb
 from cogno_engram import ports
 from cogno_engram.adapters.in_memory import InMemoryDocumentStore
 from cogno_engram.documents import (COMMIT_READY, COMMIT_SUPERSEDED, DISCARD_MISSING, DISCARD_NOT_A_DRAFT,
-                                    KB_READY)
+                                    KB_READY, MEDIA_PDF)
 from cogno_engram.ingest import commit, documents_probe, ingest, prepare, reindex
 from cogno_engram.marked import without_marked
 
@@ -79,6 +80,7 @@ def test_what_is_not_a_number_of_versions_is_refused(built, bad):
 
 
 def test_it_is_off_unless_it_is_asked_for(built):
+    assert type(built()).keep_old_versions == 0          # the CLASS says that this library knows the option
     assert built().keep_old_versions == 0
     for room in (0, 1, kb.MAX_OLD_VERSIONS):
         assert built(keep_old_versions=room).keep_old_versions == room
@@ -95,7 +97,7 @@ async def test_it_is_a_capability_of_its_own_and_the_health_probe_asks_only_who_
     names = ["embedding_dim", *(name for name in vars(ports.DocumentStore) if not name.startswith("_"))]
     before = SimpleNamespace(**{name: getattr(keeps, name) for name in names})  # a store written before this
     assert isinstance(keeps, ports.DocumentStore)
-    assert isinstance(keeps, ports.SupportsOldVersions)
+    assert isinstance(keeps, cogno_engram.SupportsOldVersions)
     assert isinstance(before, ports.DocumentStore) and not isinstance(before, ports.SupportsOldVersions)
     asked, real = [], type(keeps).read_version
 
@@ -210,6 +212,7 @@ async def test_whether_it_keeps_or_not_they_all_answer_the_same(make, seed):
 # ── the one read that gives an old version ───────────────────────────────────────────────
 
 async def test_a_version_is_read_by_its_number_with_its_dates_and_the_one_before_it(keeps):
+    await notice(keeps, "acme-2/bruno-example", *WORDS[3:6])          # the same numbers, of somebody else
     d, seen = await notice(keeps, ANA), {}
     for n, word in enumerate(WORDS[:3], start=1):
         await publish(keeps, ANA, d, word)
@@ -226,11 +229,24 @@ async def test_a_version_is_read_by_its_number_with_its_dates_and_the_one_before
     assert len({was.finished_at for _, was in seen.values()} - {None}) == 3          # CONTROL
 
 
+async def test_an_old_version_has_its_own_pages(keeps):
+    d = (await keeps.create_document(ANA, title="Notice", profiles=["GUEST"], media_type=MEDIA_PDF)).id
+    for word, pages in (("copper", 3), ("willow", 5)):
+        v = await begin(keeps, ANA, d, word)
+        paged = [replace(c, page=pages - n) for n, c in enumerate(passages_of(word))]
+        assert await keeps.add_chunks(ANA, d, v.version, paged)
+        assert await keeps.commit_version(ANA, d, v.version, pages=pages) == COMMIT_READY
+    for number, pages in ((1, 3), (2, 5)):
+        one = await keeps.read_version(ANA, d, number, profile="GUEST")
+        assert isinstance(one, cogno_engram.KbPublishedText)
+        assert (one.pages, [c.page for c in one.chunks]) == (pages, [pages, pages - 1])
+
+
 async def test_one_none_for_everything_that_may_not_be_read(keeps):
     d = await notice(keeps, ANA, "copper", "willow")
     staff = await notice(keeps, ANA, "saffron", "marble", profiles=("STAFF",))
     empty = await notice(keeps, ANA)
-    assert "copper" in await text(keeps, ANA, d, 1)          # CONTROL
+    assert "copper" in await text(keeps, ANA, d, 1, profile=" GUEST ")          # CONTROL
     assert "saffron" in await text(keeps, ANA, staff, 1, profile="STAFF")          # CONTROL
     for number in (1, 2):
         assert await text(keeps, ANA, staff, number) is None                       # published to others
@@ -507,10 +523,11 @@ async def test_nothing_is_left_of_any_version(keeps, what):
     assert await rows(keeps, docs[0]) == whole and await rows(keeps, other) == full(2)          # CONTROL
 
     gone = {"document": [docs[0]], "person": [docs[0], other], "company": [docs[0], other, docs[1]]}[what]
+    eraser = told(keeps, 0)                # whoever erases may have the option off: what it hides goes as well
     if what == "document":
-        assert await keeps.delete_document(ANA, docs[0])
+        assert await eraser.delete_document(ANA, docs[0])
     else:
-        assert await keeps.purge_owner_subtree(ANA if what == "person" else "acme") == len(gone)
+        assert await eraser.purge_owner_subtree(ANA if what == "person" else "acme") == len(gone)
     for who, d in (*zip(people, docs), (ANA, other)):
         assert await rows(keeps, d) == (NOTHING if d in gone else full(2) if d == other else whole)
         assert (await text(keeps, who, d, 1) is None) is (d in gone)

@@ -6,6 +6,7 @@ answers. These tests DROP the ``kb_*`` tables.
 * the option changes no table: it works over the ones that were there, and none of them is written again;
 * publications at once leave one version in use and, behind it, only what was in use before;
 * an erasure among publications leaves nothing behind;
+* the same file sent twice at once is one version, and a re-index at the same time as an upload leaves no copy;
 * old versions taken out among publications take with them nothing but old versions;
 * so does the command that the guide gives for the whole database;
 * whoever reads an old version while others publish gets one version whole, or ``None``, never a mixture;
@@ -24,10 +25,10 @@ from pathlib import Path
 import pytest
 
 from cogno_engram.documents import COMMIT_READY, COMMIT_SUPERSEDED
-from cogno_engram.ingest import documents_probe
+from cogno_engram.ingest import documents_probe, reindex
 
 from conftest import resolve_test_dsn  # noqa: E402 — the sibling conftest, on pytest's path
-from documents_support import EMB_DIM, KB_TABLES, MODEL_A, fresh_postgres
+from documents_support import EMB_DIM, KB_TABLES, MODEL_A, MODEL_B, StubEmbedder, fresh_postgres
 from old_versions_support import (NOTHING, WORDS, attempt, begin, chain, full, notice, passages_of, publish,
                                   rows, stones, text, told)
 
@@ -110,6 +111,32 @@ async def test_an_erasure_among_publications_leaves_nothing_behind(off):
         erase = on.delete_document(ANA, d) if turn % 2 else on.purge_owner_subtree("acme")
         *ended, erased = await asyncio.gather(*(_sends(on, d, word) for word in WORDS[2:6]), erase)
         assert erased == 1 and await rows(on) == NOTHING, ended
+
+
+async def test_the_same_file_sent_twice_at_once_is_one_version(off):
+    on, in_use = told(off, 20), "copper"
+    d = await notice(on, ANA, in_use)
+    for turn, word in enumerate(WORDS[1:], start=2):
+        assert set(await asyncio.gather(*(_sends(on, d, word) for _ in range(3)))) == {(turn, COMMIT_READY)}
+        assert await chain(on, ANA, d) == list(range(turn, 0, -1)) and await rows(on, d) == full(turn)
+    assert await stones(on, ANA) == []
+
+
+async def test_a_re_index_at_the_same_time_as_an_upload_leaves_no_copy(off):
+    """Which of the two ends in use depends on who began last, and a re-index that had read the file before
+    the other one was published takes its place. In no order is a version right behind one of its own file."""
+    on = told(off, 20)
+    for _ in range(12):
+        d = await notice(on, ANA, "copper", "willow")
+        ended = await asyncio.gather(_sends(on, d, "saffron"),
+                                     reindex(on, ANA, d, embedder=StubEmbedder(), embed_model=MODEL_B))
+        numbers = await chain(on, ANA, d)
+        texts = [await text(on, ANA, d, number) for number in numbers]
+        files = [next(word for word in WORDS if word in one) for one in texts]
+        assert files in (["saffron", "willow", "copper"], ["willow", "copper"],
+                         ["willow", "saffron", "willow", "copper"]), (numbers, ended)
+        held = await rows(on, d)
+        assert [held[table] for table in ("kb_versions", "kb_originals", "kb_drafts")] == [len(numbers)] * 2 + [0]
 
 
 async def test_old_ones_taken_out_among_publications_take_nothing_else(off):

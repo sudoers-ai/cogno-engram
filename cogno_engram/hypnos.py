@@ -55,6 +55,8 @@ from cogno_engram.write_loss import scope_digest
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from cogno_synapse import Embedder, LLMBackend
 
+    from cogno_engram.origins import Origins
+
 logger = logging.getLogger("cogno_engram.hypnos")
 
 
@@ -168,6 +170,13 @@ ABANDONED_GOAL = "Abandoned goal: "
 BECAME_FRUSTRATED = "User became frustrated."
 EXPOSED_PII = "User exposed PII: "
 INTERESTED_IN_DOMAIN = "Interested in domain: "
+
+
+def only_counts(content: str) -> bool:
+    """Whether this is a sentence that ``micro_consolidate`` writes only to count: a domain somebody asked
+    about, a kind of personal data, a frustration. Only its own sentences are: «Interested in domain-driven
+    design» is not."""
+    return content == BECAME_FRUSTRATED or content.startswith((EXPOSED_PII, INTERESTED_IN_DOMAIN))
 
 
 def micro_consolidate(turn: TurnRecord, prev: Optional[TurnRecord] = None) -> list[MemoryRecord]:
@@ -374,12 +383,27 @@ def _short_transcript(turns: list[TurnRecord]) -> str:
     return "\n".join(lines)
 
 
-async def _embed_and_save(store: MemoryStore, mems: list[MemoryRecord], embedder: Any) -> None:
+async def _embed_and_save(store: MemoryStore, mems: list[MemoryRecord], embedder: Any,
+                          origins: "Optional[Origins]" = None, turns: Sequence[TurnRecord] = (),
+                          notes: bool = False) -> None:
+    """Save what a pass found in ``turns``. Each memory leaves with the id of its row, and with a link to those
+    turns when there is an ``origins`` to write it. ``notes``: the model was handed more than the turns."""
+    read = None
+    if origins is not None:
+        from cogno_engram.origins import READ_SET, READ_WITH_NOTES, TurnsRead     # which reads this module
+        read = TurnsRead.of(turns, READ_WITH_NOTES if notes else READ_SET)
     for m in mems:
         if embedder is not None:
             vec = await embedder.embed(m.content)
             m.embedding = vec or None
-        await store.save_memory(m)
+        if origins is None:
+            await store.save_memory(m)
+        else:
+            await origins.keep(store, m, read)
+    if origins is not None and mems:
+        logger.info("stage=hypnos event=memories_linked scope_sha=%s origin=%d again=%d known=%d unlinked=%d",
+                    scope_digest(mems[0].scope), *(origins.outcomes[word] for word in
+                                                   ("origin", "again", "known", "unlinked")))
 
 
 def _node_type(node: dict) -> str:
@@ -587,11 +611,14 @@ async def periodic_consolidate(
     node_filter: Optional[Callable[[str], bool]] = None,
     edge_rule: "Optional[Callable[[EdgeCandidate], Optional[EdgeDecision]]]" = None,
     relation_goal: str = "",
+    origins: "Optional[Origins]" = None,
 ) -> list[MemoryRecord]:
     """Tier 2 — periodic LLM extraction over the last ``batch_n`` (non-disliked) turns.
 
     Extracts durable memories (embedding + upserting them) and, if a graph is
     given, KG relations tagged with ``session_id`` (for later feedback pruning).
+    With ``origins`` (``cogno_engram.origins.Origins``, one for each pass) every memory
+    is linked to the turns it came from. ``None`` links nothing.
     The graph is often shared at a BROADER scope than the memories (e.g. the host
     keeps memories per identity but the knowledge graph per tenant) — pass
     ``kg_scope`` to aim the graph writes there; default is ``scope``.
@@ -662,7 +689,7 @@ async def periodic_consolidate(
         return []
     text = await _generate(backend, system, prompt.format(count=len(turns), transcript=_transcript(turns)))
     mems = _parse_memories(text, scope, confidence, _sole_voice(turns))
-    await _embed_and_save(store, mems, embedder)
+    await _embed_and_save(store, mems, embedder, origins, turns)
     if extract_relations and kg is not None:
         await _extract_relations(kg, backend, scope=kg_scope or scope, session_id=session_id,
                                  turns=turns, embedder=embedder,
@@ -696,6 +723,7 @@ async def consolidate_session(
     prior_summary: str = "",
     known: Sequence[str] = (),
     short_replies: bool = False,
+    origins: "Optional[Origins]" = None,
 ) -> SessionSummary:
     """Tier 3 — holistic consolidation at session close/idle.
 
@@ -734,6 +762,12 @@ async def consolidate_session(
     so a host measures before turning it on. It goes with ``since``, ``prior_summary`` and ``known``
     or without them, and changes none of the three. Only the value ``True`` turns it on: with anything
     else the prompt is byte-for-byte the one without the option.
+
+    **Where each memory came from (``origins``).** With a ``cogno_engram.origins.Origins``, one for each
+    pass, every memory is linked to the turns this pass read. It changes nothing the model reads. Two
+    things it cannot tell: a pass over the whole conversation reads again what another one had read, so a
+    memory that is there already gets no link from it; and a model that is told not to repeat what is
+    ``known`` does not say that the person said it again.
     """
     all_turns = await store.load_turns(session.id, scope=session.scope)   # isolate to this session's scope
     # ``since`` narrows ONLY what the LLM reads and extracts: an undateable turn is KEPT (never
@@ -771,7 +805,7 @@ async def consolidate_session(
             turn_count=len(active), transcript=render(active)))
         mems = _parse_memories(text, session.scope, confidence, _sole_voice(active))
         narrative = _parse_narrative(text)
-        await _embed_and_save(store, mems, embedder)
+        await _embed_and_save(store, mems, embedder, origins, active, notes=bool(preamble))
 
     # The narrative recap (same LLM call) is what a host can inject as EARLIER CONTEXT on the next
     # session. When the model omits/garbles the summary, the saved summary falls back to the PRIOR

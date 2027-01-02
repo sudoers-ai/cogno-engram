@@ -25,14 +25,7 @@ from dataclasses import replace
 from datetime import datetime, timezone, tzinfo
 from typing import Any, Optional
 
-from cogno_engram.hypnos import (
-    ABANDONED_GOAL,
-    BECAME_FRUSTRATED,
-    COMPLETED_GOAL,
-    EXPOSED_PII,
-    INTERESTED_IN_DOMAIN,
-    STARTED_GOAL,
-)
+from cogno_engram.hypnos import ABANDONED_GOAL, COMPLETED_GOAL, STARTED_GOAL, only_counts
 from cogno_engram.ports import MemoryStore
 from cogno_engram.types import HybridWeights, MemoryRecord, RetrievalQuery
 
@@ -100,7 +93,7 @@ def tidy(records: Iterable[MemoryRecord]) -> list[MemoryRecord]:
     kept: dict[tuple[bool, str], MemoryRecord] = {}
     for record in records:
         content = record.content or ""
-        if content == BECAME_FRUSTRATED or content.startswith((EXPOSED_PII, INTERESTED_IN_DOMAIN)):
+        if only_counts(content):
             continue
         sentence = _sentence(content)
         if sentence not in kept or _later(record, kept[sentence]):
@@ -168,7 +161,8 @@ def lines(records: Iterable[MemoryRecord], *, dated: bool = True,
 
     **What the day is not**: the last time the person said it. ``created_at`` is not renewed when the same
     sentence is said again. An address given in January, changed in February and given again in March
-    still reads January, and a goal finished and then started again reads finished."""
+    still reads January, and a goal finished and then started again reads finished. The messages that said
+    it are in its links, for whoever keeps them (``cogno_engram.origins``)."""
     written = []
     for record in records:
         line, at = " ".join((record.content or "").translate(_ROUND).split()), _when(record)

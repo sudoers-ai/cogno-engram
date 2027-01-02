@@ -421,7 +421,7 @@ class InMemoryStore:
         return rows[offset:offset + limit], len(rows)
 
     # ── memories ─────────────────────────────────────────────────────────
-    async def save_memory(self, memory: MemoryRecord) -> None:
+    async def save_memory(self, memory: MemoryRecord) -> Optional[str]:
         _require_scope(memory.scope)
         for existing in self._memories:  # upsert by (scope, category, content)
             if (existing.scope == memory.scope and existing.category == memory.category
@@ -435,12 +435,15 @@ class InMemoryStore:
                 # here to "match the other fields" would make this double disagree with the real
                 # store, and the tests that pass against it would stop saying anything about
                 # production.
-                return
+                memory.id = memory.id or existing.id
+                memory.created_at = memory.created_at or existing.created_at
+                return existing.id
         if memory.created_at is None:
             memory.created_at = _now()
         if memory.id is None:
             memory.id = str(uuid4())
         self._memories.append(memory)
+        return memory.id
 
     async def load_memories(self, scope: str, *, query: Optional[RetrievalQuery] = None,
                             limit: int = 50,

@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased — the message each memory came from, and the last one that said it
+
+One module, one option in two passes, and an answer where there was none. With the option absent every pass reads, writes
+and logs what it did.
+
+### Added
+
+- **`cogno_engram.origins`**: each memory points at the message it came from, with a link between two cards. When it is said
+  again it gets one link more, so the first link is its origin and the last one is when it was last said. The cards have
+  keys and no text, and no column is added. `Origins(cards, realm, erased=…)` links the memories of one pass,
+  `TurnsRead.of(turns)` is what proves it, and `origins_of(cards, realm, memories, may_read=…)` reads it back.
+  `VOCABULARY` has the words a card store needs for it.
+- **`origins=`** in `hypnos.periodic_consolidate` and `hypnos.consolidate_session`. The model reads the same with it or
+  without it, and is never asked where a memory is from: what proves a link is which turns the code had read. A link that
+  cannot be written never costs the memory. One line more for each pass, `event=memories_linked`, and
+  `event=origin_not_linked` when something went wrong.
+- **`MemoryStore.save_memory` answers with the id of the row**, the new one or the one that was there, in both stores. The
+  record takes the id and the day of that row where it had none, and the memories that the two passes give back have
+  their ids. A store of your own that answers `None` works as before, and gets no links.
+- **`hypnos.only_counts(content)`**: whether a sentence is one that `micro_consolidate` writes only to count.
+
+What a link does not know is in `docs/ORIGINS.md`. The first of the four: a pass that is told what is recorded, and not to
+repeat it, does not see that the person said it again.
+
 ## Unreleased — a repeated commit does not take out the version in use
 
 ### Fixed

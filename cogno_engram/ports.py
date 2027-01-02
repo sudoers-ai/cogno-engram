@@ -417,8 +417,9 @@ class DocumentStore(Protocol):
     # The ATOMIC SWAP: in one transaction the version becomes ``ready`` and served, and every
     # OLDER version (its chunks and its original) is removed, leaving ONE tombstone
     # (``superseded``) that names them. A version whose commit arrives after a newer one was
-    # begun is removed the same way (``COMMIT_SUPERSEDED``, and a tombstone naming it). A store
-    # told to keep old versions removes fewer of them (``SupportsOldVersions``). Returns
+    # begun is removed the same way (``COMMIT_SUPERSEDED``, and a tombstone naming it), unless it
+    # is the one already in use: that commit is a repeat, ``COMMIT_READY``, and removes nothing. A
+    # store told to keep old versions removes fewer of them (``SupportsOldVersions``). Returns
     # ``documents.COMMIT_*``.
     async def commit_version(self, owner_key: str, document_id: str, version: int, *,
                              pages: int) -> str: ...

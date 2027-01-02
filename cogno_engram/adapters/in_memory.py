@@ -1349,13 +1349,13 @@ class InMemoryDocumentStore:
         v = self._versions.get((row.id, int(version)))
         if v is None or is_old_version(v.version, row.active_version):
             return COMMIT_SUPERSEDED              # a newer version's swap discarded it, or kept it
+        if v.state == KB_READY and row.active_version == v.version:
+            return COMMIT_READY                   # a repeat, whatever was begun after it
         newest = self._versions_of(row.id)[-1].version
         if v.version != newest:
             self._drop_version(row.id, v.version)
             self._supersede_tombstone(row, (v.version,), _now())
             return COMMIT_SUPERSEDED
-        if v.state == KB_READY and row.active_version == v.version:
-            return COMMIT_READY
         if v.state != KB_PROCESSING:
             return COMMIT_SUPERSEDED
         staged = self._chunks.get((row.id, v.version), {})

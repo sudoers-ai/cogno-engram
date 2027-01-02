@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — a repeated commit does not take out the version in use
+
+### Fixed
+
+- **`commit_version` of the version that is already in use answers `ready` and changes nothing**, in both document
+  stores, also while a newer version is being built. It used to take it for a late one: the version in use was removed,
+  with a `superseded` tombstone, and the document was in no search until the newer one was committed. `ingest.commit`
+  never got there, because it answers `unchanged` first. Only who calls the store directly did.
+
 ## Unreleased — an old version of a document can stay
 
 One option more in both document stores, off unless asked, one read and one removal. Without the option every answer is

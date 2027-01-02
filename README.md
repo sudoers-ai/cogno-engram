@@ -10,7 +10,7 @@
 
 ## Philosophy: ports, not a universal store
 
-A single abstraction over relational + key-value + graph collapses to a lowest-common-denominator that throws away vector search and graph traversal. Instead, `cogno-engram` defines **four capability-scoped ports**, each backed by the storage engine that fits it:
+A single abstraction over relational + key-value + graph collapses to a lowest-common-denominator that throws away vector search and graph traversal. Instead, `cogno-engram` defines **five capability-scoped ports**, each backed by the storage engine that fits it:
 
 | Port | Shape | Reference adapter |
 | --- | --- | --- |
@@ -18,6 +18,7 @@ A single abstraction over relational + key-value + graph collapses to a lowest-c
 | `ConversationBuffer` | sliding short-term window (+ TTL) | Redis |
 | `KnowledgeGraph` | typed nodes + directed edges + multi-hop walk | Postgres (recursive CTE) |
 | `DocumentStore` | published documents: versions, chunks, hybrid search | Postgres + pgvector |
+| `CardStore` | cards that point at each other, each link with its proof, and dated states | Postgres |
 
 Vector search is an **optional capability** (`SupportsVectorSearch`) — a store without it degrades retrieval to lexical/chronological instead of breaking.
 
@@ -235,6 +236,39 @@ an owner that holds nothing, for a host's health check: a missing table or colum
 **A purge cannot reach the database's backups** — they keep an original until their own
 retention expires; that retention is the operator's decision.
 
+## Cards — which thing comes from which, and the proof of it
+
+`CardStore` (`cogno_engram.cards`) keeps what a memory, the graph and a document cannot: which notice replaced which, or
+the message that told us a fact. A card has a **key**, **dated states**, and **links** to other cards, which exist only
+with a proof. Nothing in the library calls it. It uses no model and no embedding, and it does not search text.
+
+```python
+from datetime import datetime, timezone
+
+from cogno_engram import CardField, CardKey, CardRelation, CardVocabulary, InMemoryCardStore
+
+cards = InMemoryCardStore(CardVocabulary(                       # the words are yours: there is no default list
+    fields={"notice": ("title",), "person": ("role",)}, authors=("clerk",),
+    relations=(CardRelation("names", ("notice",), ("person",), ("role_line",)),)))
+notice, kim = CardKey("acme/board", "notice", "times:2"), CardKey("acme/p-17", "person", "p-17")
+day = datetime(2031, 3, 1, 9, 30, tzinfo=timezone.utc)
+
+await cards.put("acme", notice, {"title": CardField("Summer times", "stated", "clerk")}, at=day)
+await cards.link("acme", notice, "names", kim, proof="role_line", proof_ref="upload-7", by="clerk", at=day)
+found = await cards.linked("acme", [kim], may_read=lambda key: key.scope.startswith("acme/"))
+```
+
+- **A wall.** A call begins with a `realm`, and takes no key from outside it, not even to read.
+- **You say who may read.** Every read needs `may_read(key)`, and only `True` lets a card through. One that this reader may
+  not see is left out, and no walk passes through it.
+- **What is written stays as it is.** The same link again changes neither the proof nor the day of the first one, and
+  nothing changes a state.
+- **An answer that was cut says so**, in `found.truncated`.
+
+`PostgresCardStore` keeps them in three tables of their own, which `ensure_cards_schema(conn)` creates and `ensure_schema`
+does not. An erasure that comes while you are writing is yours to notice, at both ends of a link. How, the contract and the
+thirteen reasons for a refusal are in [docs/CARDS.md](docs/CARDS.md).
+
 ## Edge curation — who asserted it decides whether it is spoken
 
 A graph edge becomes a sentence the agent states about a person **as if it knew**. "Your son Pedro" is either a kindness or an invention, and nothing downstream can tell which — so the difference rides on the edge:
@@ -372,6 +406,7 @@ quoted, through your `redact` when you pass one. An error raised before the serv
 reported by its class, and a text that looks like a connection string by its class and SQLSTATE.
 `enforce_store_schema(..., skip=True)` starts anyway, and only the literal `True` does.
 `refresh_graph_schema(app.state)` asks again while the answer is bad, less and less often.
+`probe_documents_schema` and `probe_cards_schema` are the same for whoever wired one of those stores.
 
 ### What takes out of a graph — `cogno_engram.map_upkeep`
 

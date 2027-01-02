@@ -64,6 +64,7 @@ __all__ = [
     "DEFAULT_TIMEOUT_S", "REPROBE_INTERVAL_S", "REPROBE_MAX_INTERVAL_S", "REPROBE_TIMEOUT_S",
     "graph_reads", "store_reads",
     "probe_graph_schema", "probe_store_schema", "probe_documents_schema",
+    "probe_cards_schema", "refresh_cards_schema", "report_cards_schema",
     "wants_reprobe", "refresh_schema", "refresh_graph_schema", "refresh_documents_schema",
     "report_graph_schema", "report_store_schema", "report_documents_schema",
     "StaleSchemaError", "stale_schema_message", "enforce_store_schema",
@@ -246,6 +247,16 @@ async def probe_documents_schema(store: Optional[Any], *, embed_model: str,
     return await _bounded(_run(reads, redact), timeout=timeout, subject="the document store")
 
 
+async def probe_cards_schema(store: Optional[Any], *, timeout: float = DEFAULT_TIMEOUT_S,
+                             redact: "Optional[Redact]" = None) -> ProbeVerdict:
+    """Exercise the card store's reads (:func:`cogno_engram.cards.cards_probe`), under ONE hard deadline."""
+    if store is None:
+        return ProbeVerdict("absent")
+    from cogno_engram.cards import cards_probe
+    return await _bounded(_run([("cards", lambda: cards_probe(store))], redact), timeout=timeout,
+                          subject="the card store")
+
+
 # ── the store ────────────────────────────────────────────────────────────────────────────────
 
 def store_reads(store: Any, embedding_dim: Optional[int] = None) -> "list[Read]":
@@ -345,6 +356,12 @@ async def refresh_documents_schema(state: Any, *, now: Optional[float] = None,
                                 report=report or report_documents_schema, now=now)
 
 
+async def refresh_cards_schema(state: Any, *, now: Optional[float] = None,
+                               report: Any = None) -> Optional[ProbeVerdict]:
+    """:func:`refresh_schema` with the card store's key, ``cards_schema``."""
+    return await refresh_schema(state, key="cards_schema", report=report or report_cards_schema, now=now)
+
+
 # ── saying it ────────────────────────────────────────────────────────────────────────────────
 #
 # Once at start, and once more when a re-ask changes the answer, at the level the state deserves.
@@ -387,6 +404,15 @@ def report_documents_schema(verdict: ProbeVerdict, *, stage: str = "boot",
             unverified="the document store did not answer; nothing is known about its schema",
             stale="the document store cannot answer a read; no document is served until this is "
                   "fixed (a pending migration is the usual cause)")
+
+
+def report_cards_schema(verdict: ProbeVerdict, *, stage: str = "boot", previous: Optional[str] = None,
+                        note: str = "") -> None:
+    """The card store's line. ``note``: see :func:`report_graph_schema`."""
+    _report("cards", verdict, stage=stage, previous=previous, note=note, absent="no card store wired",
+            unverified="the card store did not answer; nothing is known about its schema",
+            stale="the card store cannot answer a read; no card is given until this is fixed (tables that "
+                  "were never created are the usual cause)")
 
 
 def report_store_schema(verdict: ProbeVerdict, *, stage: str = "boot",

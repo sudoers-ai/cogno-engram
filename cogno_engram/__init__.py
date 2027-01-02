@@ -1,16 +1,19 @@
 """cogno-engram — persistence substrate for the Cogno cognitive pipeline."""
 
-from cogno_engram import chunking, documents, hypnos, ingest, maintenance, write_loss
+from cogno_engram import cards, chunking, documents, hypnos, ingest, maintenance, write_loss
 from cogno_engram.adapters.in_memory import (
     InMemoryBuffer,
+    InMemoryCardStore,
     InMemoryDocumentStore,
     InMemoryGraph,
     InMemoryStore,
 )
+from cogno_engram.cards import Card, CardField, CardKey, CardRefused, CardRelation, CardState, CardVocabulary
 from cogno_engram.graph_context import format_graph_context, ingest_entities
 from cogno_engram.knowledge_index import EngramIndex, ingest_catalog
 from cogno_engram.reranker import RerankConfig, recency_score, rerank, rerank_scores
 from cogno_engram.ports import (
+    CardStore,
     ConversationBuffer,
     DocumentStore,
     KnowledgeGraph,
@@ -96,6 +99,9 @@ __all__ = [
     "KbDocument", "KbVersion", "KbChunk", "KbHit", "KbSearchResult", "KbTombstone",
     "KbVersionText", "KbTextChunk", "KbServedText",
     "TextExtractor", "embed_model_label", "KB_EMBED_SPACE_UNAVAILABLE",
+    # cards that point at each other (see cogno_engram.cards)
+    "cards", "Card", "CardField", "CardKey", "CardRefused", "CardRelation", "CardState", "CardStore",
+    "CardVocabulary", "InMemoryCardStore",
     # types
     "Session", "TurnRecord", "TurnTrace", "MemoryRecord", "GraphNode", "GraphEdge", "NodeContext", "GraphStats",
     "RetrievalQuery", "HybridWeights", "SessionSummary",

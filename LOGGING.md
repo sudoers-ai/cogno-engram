@@ -48,7 +48,7 @@ veja `cogno/core/logging.py` no host como referência.
   (`event=retired_index_kept`, with the class of the error): the lock did not come in time, or the
   database refused the drop for another reason. The start went on, and the next one tries again.
 - **Schema probe** (`schema_probe`): `graph_schema_ok|absent|unverified|stale`, and the same four for
-  `documents_schema_*` and `store_schema_*`, with `stage=` and, when a re-ask changed the answer,
+  `documents_schema_*`, `cards_schema_*` and `store_schema_*`, with `stage=` and, when a re-ask changed the answer,
   `previous=`. `schema_check_skipped` (WARNING) when a stale store was started anyway. **`stale` is
   an ERROR**, an exception to rule 3: the process goes on, and every turn is worse until somebody
   migrates. `reason=` quotes the SERVER, about this library's own statements over a

@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased — cards that point at each other, each link with its proof
+
+One port more, with its two stores, and one module. Nothing in the library calls them, `ensure_schema` does not create
+their tables, and nothing that was there answers differently.
+
+### Added
+
+- **`cogno_engram.cards`**: cards with a key, with dated states, and with links to other cards, which exist only with a
+  proof. They keep what a memory, the graph and a document cannot: that one thing replaced another, or came from it. The
+  words are `CardKey`, `CardField`, `CardState`, `Card`, `CardRelation` and `CardVocabulary`. The last one has the closed
+  lists of the caller, and there is no default one: the kinds with their fields, the relations with what may prove them,
+  the authors, and the authors whose word is only a guess.
+- **The port `CardStore`**, and `InMemoryCardStore(vocabulary)`. `put` writes a state, and nothing when it says what the
+  last one says. `link` goes from the new card to the old one, and a second one like it changes nothing. `cards`,
+  `history` and `linked` read. `remove` and `purge_subtree` take out cards, with every link to or from them.
+- **The `realm` is a wall**: a call begins with one and takes no key from outside it, not even to read.
+- **Every read needs `may_read(key)`**, and there is no default. No card is asked about twice. Only `True` lets one
+  through, an answer that is not a bool raises a `TypeError`, and no walk passes through a card this reader may not see.
+  `cards` gives no bare key, which would tell whoever may read it that some other card points at it.
+- **`Found(items, truncated)`** is what every read answers, so an answer that was cut says so.
+- **`CardRefused`**, a `ValueError` whose `reason` is one of thirteen words (`cards.REASONS`). Its message is that word
+  alone, without the value. Every one of them is in `docs/CARDS.md`.
+- **`PostgresCardStore(vocabulary, dsn=…)`, or `pool=…`**, over `card_keys`, `card_links` and `card_states`, which
+  **`ensure_cards_schema(conn)`** creates. They need no other table, and may live in a separate database.
+- **`schema_probe.probe_cards_schema`, `report_cards_schema` and `refresh_cards_schema`**, and `cards.cards_probe`, which
+  sends every read of a store, about an empty realm.
+
+An erasure that comes while you are writing is yours to notice: `docs/CARDS.md` shows how, for both ends of a link.
+
 ## Unreleased — the name a model wrote is checked with the one that was typed
 
 One function more in `cogno_engram.names`. Nothing that was there answers differently.

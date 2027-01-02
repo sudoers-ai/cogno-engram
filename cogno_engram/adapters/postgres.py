@@ -34,6 +34,8 @@ import psycopg
 from psycopg.rows import dict_row
 
 from cogno_engram import lexical, retrieval, write_loss
+from cogno_engram.cards import (READ_ROWS, Card, CardField, CardKey, CardState, CardStoreBase, CardVocabulary,
+                                LinkedCard, Said, must)
 from cogno_engram.documents import (
     CLAIM_EXPIRED,
     CLAIM_MISSING,
@@ -988,6 +990,29 @@ async def ensure_documents_schema(conn, *, embedding_dim: int = DEFAULT_EMBEDDIN
                      "— until then questions are parsed with one configuration over chunks "
                      "indexed with another, and words silently stop matching",
                      built_with, config, ts_config, unaccent)
+
+
+async def ensure_cards_schema(conn) -> None:
+    """Create the tables of ``PostgresCardStore`` idempotently. **Nothing here calls it**, ``ensure_schema``
+    included. They need no other table and no extension, so they may live in a separate database."""
+    for ddl in (
+        """CREATE TABLE IF NOT EXISTS card_keys (
+            id bigserial PRIMARY KEY, realm text NOT NULL, scope text NOT NULL, kind text NOT NULL,
+            ref text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (realm, kind, ref))""",
+        """CREATE TABLE IF NOT EXISTS card_links (
+            source_id bigint NOT NULL REFERENCES card_keys(id) ON DELETE CASCADE, relation text NOT NULL,
+            target_id bigint NOT NULL REFERENCES card_keys(id) ON DELETE CASCADE, proof text NOT NULL,
+            proof_ref text NOT NULL, said_by text NOT NULL, at timestamptz NOT NULL,
+            created_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (source_id, relation, target_id), CHECK (source_id <> target_id))""",
+        """CREATE TABLE IF NOT EXISTS card_states (
+            card_id bigint NOT NULL REFERENCES card_keys(id) ON DELETE CASCADE, n integer NOT NULL,
+            fields jsonb NOT NULL, digest text NOT NULL, at timestamptz NOT NULL,
+            recorded_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (card_id, n))""",
+        "CREATE INDEX IF NOT EXISTS idx_card_keys_scope ON card_keys (scope text_pattern_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_card_links_target ON card_links (target_id)",
+    ):
+        await conn.execute(ddl)
 
 
 async def _installed_fold_definition(conn) -> "str | None":
@@ -3570,3 +3595,128 @@ class PostgresDocumentStore(_PgBase):
                 "WHERE v.embed_model <> %s ORDER BY d.created_at, d.id LIMIT %s",
                 (embed_model, int(limit)))
             return await self._records(conn, await cur.fetchall())
+
+
+# ── the card store ────────────────────────────────────────────────────────────────────
+
+# `k` is a key and `s` a state. `digest`, and the `created_at` of a key and of a link, reach no answer: a read
+# names them because the health probe only reads, and would not notice them missing.
+_STATE_COLS = "s.n, s.fields, s.digest, s.at, s.recorded_at"
+_LAST_STATE = ("LEFT JOIN LATERAL (SELECT * FROM card_states WHERE card_id = k.id ORDER BY n DESC LIMIT 1) s "
+               "ON TRUE")
+_CARD_SUBTREE = "(k.scope = %s OR k.scope LIKE %s ESCAPE '\\')"
+
+
+def _state_from_row(r: Any) -> CardState:
+    return CardState(r["n"], {name: CardField(**one) for name, one in r["fields"].items()}, r["at"],
+                     r["recorded_at"])
+
+
+def _card_from_row(r: Any) -> Card:
+    return Card(CardKey(r["scope"], r["kind"], r["ref"]), _state_from_row(r) if r["n"] else None)
+
+
+class PostgresCardStore(CardStoreBase, _PgBase):
+    """Reference ``CardStore`` over the ``card_*`` tables (:func:`ensure_cards_schema`). Every write is ONE
+    transaction. It takes the rows of its keys first, in ONE order (realm, kind, ref), and an erasure then takes
+    its links, in one order too, so that two of them never deadlock."""
+
+    def __init__(self, vocabulary: CardVocabulary, *, dsn: Optional[str] = None, pool=None) -> None:
+        super().__init__(dsn=dsn, pool=pool)
+        self.vocabulary = vocabulary
+
+    async def _hold(self, conn, realm: str, keys: "list[CardKey]") -> "list[int]":
+        """The ids of ``keys``, their rows locked, and written when they are new."""
+        ids: "dict[CardKey, int]" = {}
+        for key in sorted(keys, key=lambda key: (key.kind, key.ref)):
+            row = await (await conn.execute(     # DO UPDATE locks the row that is there, and gives it back
+                "INSERT INTO card_keys (realm, scope, kind, ref) VALUES (%s, %s, %s, %s) "
+                "ON CONFLICT (realm, kind, ref) DO UPDATE SET scope = card_keys.scope RETURNING id, scope",
+                (realm, key.scope, key.kind, key.ref))).fetchone()
+            must(row["scope"] == key.scope, "scope_moved")
+            ids[key] = row["id"]
+        return [ids[key] for key in keys]
+
+    async def _put(self, realm: str, key: CardKey, state: CardState) -> int:
+        text = state.text()
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        async with self._conn() as conn, conn.transaction():
+            [card] = await self._hold(conn, realm, [key])
+            last = await (await conn.execute("SELECT n, digest FROM card_states WHERE card_id = %s "
+                                             "ORDER BY n DESC LIMIT 1", (card,))).fetchone()
+            if last is not None and last["digest"] == digest:
+                return last["n"]
+            n = last["n"] + 1 if last is not None else 1
+            await conn.execute("INSERT INTO card_states (card_id, n, fields, digest, at) "
+                               "VALUES (%s, %s, %s::jsonb, %s, %s)", (card, n, text, digest, state.at))
+            return n
+
+    async def _link(self, realm: str, source: CardKey, relation: str, target: CardKey, said: Said) -> bool:
+        async with self._conn() as conn, conn.transaction():
+            here, there = await self._hold(conn, realm, [source, target])
+            return (await conn.execute(
+                "INSERT INTO card_links (source_id, relation, target_id, proof, proof_ref, said_by, at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (source_id, relation, target_id) DO NOTHING",
+                (here, relation, there, *said))).rowcount > 0
+
+    async def _erase(self, which: str, params: "tuple[Any, ...]") -> int:
+        """The cards that ``which`` selects leave, with their states and every link to or from them."""
+        async with self._conn() as conn, conn.transaction():
+            rows = await (await conn.execute(
+                f'{which} ORDER BY k.realm COLLATE "C", k.kind COLLATE "C", k.ref COLLATE "C" FOR UPDATE OF k',
+                params)).fetchall()
+            must(all(row["here"] for row in rows), "scope_moved")
+            ids = [row["id"] for row in rows]
+            await conn.execute("SELECT 1 FROM card_links WHERE source_id = ANY(%s::bigint[]) "
+                               "OR target_id = ANY(%s::bigint[]) "
+                               'ORDER BY source_id, relation COLLATE "C", target_id FOR UPDATE', (ids, ids))
+            return (await conn.execute("DELETE FROM card_keys WHERE id = ANY(%s::bigint[])", (ids,))).rowcount
+
+    async def _remove(self, realm: str, keys: "list[CardKey]") -> int:
+        return await self._erase(
+            "SELECT k.id, k.scope = f.scope AS here FROM card_keys k "
+            "JOIN jsonb_to_recordset(%s::jsonb) AS f(scope text, kind text, ref text) "
+            "  ON f.kind = k.kind AND f.ref = k.ref WHERE k.realm = %s",
+            (json.dumps([vars(key) for key in keys]), realm))
+
+    async def _purge(self, prefix: str) -> int:
+        return await self._erase(f"SELECT k.id, TRUE AS here FROM card_keys k WHERE {_CARD_SUBTREE}",
+                                 (prefix, PostgresStore._subtree_like(prefix)))
+
+    async def _read(self, sql: str, params: "tuple[Any, ...]") -> "list[Any]":
+        async with self._conn() as conn:
+            return await (await conn.execute(sql, params)).fetchall()
+
+    async def _cards(self, realm: str, kind: str, scope: str) -> "list[Card]":
+        return [_card_from_row(r) for r in await self._read(
+            f"SELECT k.scope, k.kind, k.ref, k.created_at, {_STATE_COLS} FROM card_keys k {_LAST_STATE} "
+            f"WHERE k.realm = %s AND k.kind = %s AND {_CARD_SUBTREE} AND s.n IS NOT NULL "
+            f'ORDER BY s.at DESC, k.ref COLLATE "C" LIMIT {READ_ROWS + 1}',
+            (realm, kind, scope, PostgresStore._subtree_like(scope)))]
+
+    async def _states(self, realm: str, key: CardKey, most: int) -> "list[CardState]":
+        return [_state_from_row(r) for r in await self._read(
+            f"SELECT {_STATE_COLS} FROM card_keys k JOIN card_states s ON s.card_id = k.id "
+            "WHERE k.realm = %s AND k.scope = %s AND k.kind = %s AND k.ref = %s ORDER BY s.n DESC LIMIT %s",
+            (realm, key.scope, key.kind, key.ref, most))]
+
+    async def _level(self, realm: str, near: "list[CardKey]", relations: "list[str]", ways: "tuple[str, ...]",
+                     step: int) -> "list[LinkedCard]":
+        halves = " UNION ALL ".join(
+            f"SELECT '{way}' AS way, near.*, l.*, l.{far} AS far_id FROM near JOIN card_links l ON l.{at} = near.id"
+            for way, at, far in (("back", "source_id", "target_id"), ("forward", "target_id", "source_id"))
+            if way in ways)
+        rows = await self._read(      # cut first: a card with many links costs 1 001 last states, and not all
+            "WITH near AS (SELECT k.id, k.scope AS near_scope, k.kind AS near_kind, k.ref AS near_ref "
+            "    FROM card_keys k JOIN jsonb_to_recordset(%s::jsonb) AS f(scope text, kind text, ref text) "
+            "      ON f.scope = k.scope AND f.kind = k.kind AND f.ref = k.ref WHERE k.realm = %s), "
+            "hop AS (SELECT h.way, h.near_scope, h.near_kind, h.near_ref, h.relation, h.proof, h.proof_ref, "
+            "    h.said_by, h.at AS said_at, h.created_at AS linked_at, k.id, k.scope, k.kind, k.ref "
+            f"  FROM ({halves}) h JOIN card_keys k ON k.id = h.far_id AND k.realm = %s "
+            "  WHERE h.relation = ANY(%s::text[]) "
+            f'  ORDER BY h.at DESC, k.kind COLLATE "C", k.ref COLLATE "C", h.relation, h.way LIMIT {READ_ROWS + 1}) '
+            f"SELECT k.*, {_STATE_COLS} FROM hop k {_LAST_STATE}",
+            (json.dumps([vars(key) for key in near]), realm, realm, relations))
+        return [LinkedCard(_card_from_row(r), CardKey(r["near_scope"], r["near_kind"], r["near_ref"]),
+                           r["relation"], r["way"], step, r["proof"], r["proof_ref"], r["said_by"], r["said_at"])
+                for r in rows]

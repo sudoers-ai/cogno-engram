@@ -1,7 +1,7 @@
 """
 cogno_engram.adapters.in_memory — zero-dependency reference adapters.
 
-Pure-Python implementations of all four ports, for tests, local dev, and as the
+Pure-Python implementations of all five ports, for tests, local dev, and as the
 executable proof that the Protocols are honest. They implement the same hybrid
 retrieval fusion and multi-hop graph walk as the Postgres adapter, just over
 in-process structures (no persistence, single-process).
@@ -19,6 +19,7 @@ from uuid import uuid4
 
 
 from cogno_engram import lexical, textfold
+from cogno_engram.cards import Card, CardKey, CardState, CardStoreBase, CardVocabulary, LinkedCard, Said, must
 from cogno_engram.folding import fold_label, has_diacritics, squeeze_label
 from cogno_engram.documents import (
     COMMIT_DELETED,
@@ -1645,3 +1646,63 @@ class InMemoryDocumentStore:
                 rows.append(row)
         rows.sort(key=lambda d: (d.created_at or _now(), d.id))
         return [self._document(r) for r in rows[:limit]]
+
+
+class InMemoryCardStore(CardStoreBase):
+    """Reference ``CardStore`` (``cogno_engram.cards``), and the double a host codes against. No ``await``
+    happens inside a method, so each one is whole for every other coroutine."""
+
+    def __init__(self, vocabulary: CardVocabulary) -> None:
+        self.vocabulary = vocabulary
+        # (realm, kind, ref) is ONE card: its bare key, and then the card in each of its states.
+        self._kept: "dict[tuple[str, str, str], list[Card]]" = {}
+        self._links: "dict[tuple[tuple, str, tuple], Said]" = {}          # by source, relation and target
+
+    def _slots(self, realm: str, keys: "list[CardKey]") -> "list[tuple[str, str, str]]":
+        slots = [(realm, key.kind, key.ref) for key in keys]
+        must(all(self._kept.get(slot, [Card(key)])[0].key == key for slot, key in zip(slots, keys)), "scope_moved")
+        return slots
+
+    async def _put(self, realm: str, key: CardKey, state: CardState) -> int:
+        [slot] = self._slots(realm, [key])
+        kept = self._kept.setdefault(slot, [Card(key)])
+        last = kept[-1].state
+        if last is None or last.text() != state.text():
+            kept.append(Card(key, replace(state, n=len(kept), recorded_at=_now())))
+        return len(kept) - 1
+
+    async def _link(self, realm: str, source: CardKey, relation: str, target: CardKey, said: Said) -> bool:
+        ends = self._slots(realm, [source, target])
+        for slot, key in zip(ends, (source, target)):
+            self._kept.setdefault(slot, [Card(key)])
+        link = (ends[0], relation, ends[1])
+        written = link not in self._links
+        self._links.setdefault(link, said)
+        return written
+
+    def _drop(self, gone: "set[tuple[str, str, str]]") -> int:
+        self._kept = {slot: kept for slot, kept in self._kept.items() if slot not in gone}
+        self._links = {link: said for link, said in self._links.items() if not {link[0], link[2]} & gone}
+        return len(gone)
+
+    async def _remove(self, realm: str, keys: "list[CardKey]") -> int:
+        return self._drop({slot for slot in self._slots(realm, keys) if slot in self._kept})
+
+    async def _purge(self, prefix: str) -> int:
+        return self._drop({at for at, kept in self._kept.items() if owner_in_subtree(kept[0].key.scope, prefix)})
+
+    async def _cards(self, realm: str, kind: str, scope: str) -> "list[Card]":
+        return [kept[-1] for slot, kept in self._kept.items()
+                if slot[:2] == (realm, kind) and owner_in_subtree(kept[0].key.scope, scope)]
+
+    async def _states(self, realm: str, key: CardKey, most: int) -> "list[CardState]":
+        kept = self._kept.get((realm, key.kind, key.ref), [])
+        return [card.state for card in kept[:0:-1] if card.state and card.key == key][:most]
+
+    async def _level(self, realm: str, near: "list[CardKey]", relations: "list[str]", ways: "tuple[str, ...]",
+                     step: int) -> "list[LinkedCard]":
+        here = set(near)
+        return [LinkedCard(self._kept[far][-1], self._kept[at][0].key, relation, way, step, *said)
+                for (source, relation, target), said in self._links.items() if relation in relations
+                for way, at, far in (("back", source, target), ("forward", target, source))
+                if way in ways and at[0] == realm and self._kept[at][0].key in here]

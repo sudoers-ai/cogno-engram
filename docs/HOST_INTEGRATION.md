@@ -646,7 +646,8 @@ Yours to do:
   goes on the card only when `sha256` is still the one it read. Everything it says is `predicted`.
 - **Say who was erased.** `write` needs `erased(key)`. A delete leaves its mark first, then deletes the document, and then
   calls `purge_subtree(scope_of(owner, document))`. The purge of a person and the one of a tenant reach the cards too. And
-  an old version that is taken out goes with its card: `remove(realm, [version_key(owner, document, number)])`.
+  an old version that is taken out goes with its card, after a mark of its own:
+  `remove(realm, [version_key(owner, document, number)])`.
 - **Read the rights before you search.** `may_read` answers from the ids of `readable_documents`, read once for the turn:
   that is who may read a document now. `profile` is the label of the reader, and the card says whether it could read that
   version then. Both have to be true. So never take the number of an old version from anywhere but `found`:

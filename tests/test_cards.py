@@ -719,6 +719,15 @@ async def test_the_examples_of_the_page_run_and_its_list_of_reasons_is_whole(cap
             marks, now - 60, "acme", names["new"], "names", late, proof="role_line", proof_ref="upload-8", by="clerk",
             at=names["day"]) is written
 
+    class Unreadable(tombstones.InMemoryScopeTombstones):
+        async def get(self, scope):
+            raise ConnectionError("no marks")
+    later = CardKey("acme/p-19", "person", "p-19")                     # nobody can say that she is still here
+    with pytest.raises(ConnectionError):
+        await names["link_unless_erased"](Unreadable(), now - 60, "acme", names["new"], "names", later,
+                                          proof="role_line", proof_ref="upload-8", by="clerk", at=names["day"])
+    assert await names["store"].remove("acme", [later]) == 0
+
 
 async def test_the_probe_runs_every_read_writes_nothing_and_says_what_it_met(caplog):
     healthy = InMemoryCardStore(FERRY)

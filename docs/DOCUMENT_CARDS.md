@@ -80,7 +80,7 @@ read = await publish(timetable, b"# Summer\n\nFrom March 2031 the first boat lea
 * A field that `said` does not name stays as it was. Name it with `None` to take it out.
 * A document that you had before the cards gets one by the same call, for the version in use. Its older versions get none: nobody knows who could read them then, so they are not compared with.
 
-**What a model says comes later, and it is about one text.** Ask it after the publication, outside of any turn, and once for each version. By the time it answers, another text may be in use, so look before you write:
+**What a model says comes later, and it is about one text.** Ask it after the publication, outside of any turn, and once for each version. Give it the text that is served (`read_served`) and not the file: what `withhold` kept out of the index is still in the file, and a summary could tell it. By the time it answers, another text may be in use, so look before you write:
 
 ```python
 answer = {"summary": "When the boats leave, from the north quay,\nin summer.", "aliases": ["boat times", "sailings"]}
@@ -137,7 +137,7 @@ print([one.card.state.fields["title"].value for one in found.items])
 #> ['Prices and fares']
 ```
 
-`find` reads the keys of the documents, keeps the highest number of each, and compares the words of the question with the card of that version: its title, aliases, type and summary. An old version is never an answer. Neither is a document that another one took the place of. `score` is the share of the words of the question that the card has, and `named` is the share that is in its title, aliases or type. The best score comes first, then the best `named`, then the version that came into use last. Below `floor` a card is no answer.
+`find` reads the keys of the documents, keeps the highest number of each, and compares the words of the question with the card of that version: its title, aliases, type and summary. An old version is never an answer. Neither is a document that another one took the place of. `score` is the share of the words of the question that the card has, and `named` is the share that is in its title, aliases or type. The best score comes first, then the best `named`, then the version that came into use last. Below `floor` a card is no answer. `floor` and `limit` are those that the library has for ranking, and nobody measured them on cards: measure them with your documents.
 
 | `verdict` | What it means | What to do |
 | --- | --- | --- |
@@ -184,6 +184,7 @@ print([one.card.key.ref for one in who.items], len(then))
 
 * **Who may read.** There are two questions, and neither has a default. `may_read(key)` says whether she may read the document **now**: it is asked of each card once, and it is not `async`, so read the rights of the reader before and close over them. `profile` is her label, or a list of hers, and the card says whether it could read that version **then**. Nothing stands for «anybody»: whoever administers the documents, and has no label, reads the cards with `keys`, `last`, `history` and `linked`.
 * **What she may not see** changes neither the order nor the verdict. Only `truncated` and `cut` may, when there are very many cards.
+* **What nobody is to find.** The cards do not know of a document that you hide whatever its labels say, such as an answer key. `may_read` answers `False` for it. One that is hidden from everybody gets no card: do not call `write` for it, and purge the one it has.
 * **The words.** The types of document, and the authors. What a person asks around the name of a document, the date in the question and the people in it are yours to take apart. With a date or a person, read the cards and choose by their fields and links.
 * **The owner.** The scope of a card is `<owner>/<document>`, and `DocumentVersion.of(document, owner=…)` gives it another owner than the document has. The cards of one company go under one of its own, and not under a person.
 * **The state of the card.** The card is written after the publication, so for a moment the last one is of the version before, and it is given only to whoever could read that one. Compare its number with `document.active.version` where that matters.
@@ -208,7 +209,7 @@ print(await cards.remove("acme", old))
 #> 1
 ```
 
-The version that took its place then points at nothing, and that is no error.
+Leave a mark on each of them before, `<scope>/<ref>` of its key, as the next example reads it: a job that is late would write that card again. The version that took its place then points at nothing, and that is no error.
 
 **An erasure may come while a card is being written**, and the store does not know of it. So `write` **needs** `erased(key)`, an `async` function of yours that answers whether what a key stands for was erased since this work began: this version, the one before it, and each person. It is asked before the writing and after it, and nothing is left of whatever is gone. When that is this version, the answer is `None`. A call that stopped in the middle is made again with the same `erased`; if the document is not there any more, purge its scope instead. Leave a mark first, and delete after:
 
@@ -241,7 +242,7 @@ Three things stay until you take them out:
 
 * **The key of each person the document named.** It says nothing and no read gives it. It goes with the person.
 * **The card of an old version whose text is gone.** The document store keeps so many of them, and the cards are not told. It says what there was, and it is given to nobody who could not read it then.
-* **A name that is written in a title, a summary or an alias.** The erasure of a person takes the link, and not the word. Keep the names of people out of these fields.
+* **A name that is written in a title, a summary or an alias.** The erasure of a person takes the link, and not the word. Keep the names of people out of these fields. To write another summary does not take it out either, because the state before keeps it: remove the card, and write it again.
 
 ## What it does not do
 

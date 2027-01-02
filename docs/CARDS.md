@@ -97,16 +97,19 @@ Every read answers `Found(items, truncated)`. `truncated` is `True` when there w
 No mark is left, and **the store does not know that somebody was erased while you were working**. A write that comes late would bring back the card of a person who is gone, so ask before every write. A link has two ends, and you ask about each:
 
 ```python
+import time
+
 from cogno_engram import tombstones
 
 async def link_unless_erased(marks, began, realm, source, relation, target, **said):
     for key in (source, target):
-        if await tombstones.purged_since(marks, key.scope, since=began):
+        mark = await marks.get(key.scope)                # it raises when nobody can read the marks: then no link
+        if tombstones.refuses(mark, since=began, now=time.time(), ttl_s=tombstones.ttl_seconds()):
             return False
     return await store.link(realm, source, relation, target, **said)
 ```
 
-A mark is about ONE scope. If you erase a whole realm under one mark, ask for the realm too. An erasure that comes between the question and the write is not seen by it. Ask again after you wrote, and erase again when the answer is yes: [the card of a document](DOCUMENT_CARDS.md#erasing) is written like that.
+Do not ask `tombstones.purged_since` here. It never raises, so when the marks cannot be read it answers that nobody was erased. A mark is about ONE scope. If you erase a whole realm under one mark, ask for the realm too. An erasure that comes between the question and the write is not seen by it. Ask again after you wrote, and erase again when the answer is yes: [the card of a document](DOCUMENT_CARDS.md#erasing) is written like that.
 
 ## Why one was refused
 

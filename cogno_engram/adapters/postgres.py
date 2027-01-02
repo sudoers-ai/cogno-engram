@@ -3224,9 +3224,9 @@ class PostgresDocumentStore(_PgBase):
                     return CLAIM_MISSING, None
                 if row["expires_at"] is not None and row["expires_at"] <= now:
                     return CLAIM_EXPIRED, None
-                await conn.execute(
-                    "DELETE FROM kb_drafts WHERE document_id = %s AND version = %s",
-                    (doc, int(version)))
+                for table in ("kb_drafts", "kb_chunks"):       # the chunks of a commit that died half-way
+                    await conn.execute(
+                        f"DELETE FROM {table} WHERE document_id = %s AND version = %s", (doc, int(version)))
                 await conn.execute(
                     f"UPDATE kb_versions SET state = '{KB_PROCESSING}', claimed_at = %s "
                     "WHERE document_id = %s AND version = %s", (now, doc, int(version)))

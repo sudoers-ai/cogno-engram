@@ -35,6 +35,10 @@ veja `cogno/core/logging.py` no host como referência.
   exception quotes the text it was raised on. No label, relation, message or document text, at any
   level. `tests/test_no_log_line_carries_third_party_text.py` reads every logging call and holds
   the short list of exceptions, each with its reason.
+- **Documents** (`ingest`): `kb_text_withheld` (INFO, and only when something stayed out: `document=`,
+  `version=` and `chars=`, how many characters). When the caller's `withhold` fails, the line is
+  `kb_extract_failed` with `reason=internal`, and `detail=` has the class of its error or a count of
+  pages: its message may quote the text.
 - **Write losses** (`write_loss`): `turn_discarded_conflict`, `turn_allocation_exhausted` and
   `trace_overwrite_refused` are an **ERROR**, an exception to rule 3: the turn goes on, and a row of
   it was not written. The fields are `scope_sha`, `session_sha` (the same digest, taken of the

@@ -163,6 +163,14 @@ rules live in one module, `cogno_engram.documents`:
   older (a crashed prepare, a commit that died after claiming its draft) as
   `error`/`interrupted`, so no version stays `processing` beyond its process. `ingest()` is
   `prepare()` + `commit()` back to back.
+- **What an author marked as not to be told is never indexed.** `prepare(..., withhold=f)`, and
+  `ingest` and `reindex` with it, hands the extracted text to `f` before it is cut, and cuts what
+  comes back. `cogno_engram.marked.without_marked` is a ready one: a passage that opens with one of
+  YOUR marks goes, to the end of its paragraph, of its list item or of its section, and a sentence
+  quoted right after one of your orders («say only: «…»») is all that stays of it. An `f` that raises
+  fails the version: the text is not indexed as it came. The stored original is whole.
+  `docs/HOST_INTEGRATION.md`, «A passage nobody is to be told», has the rules and what an author has to
+  know.
 - **Every removal leaves a tombstone** (`tombstones(owner_prefix)`): ids, version numbers, when,
   who and why (`kind`; a `failed` one also carries the version's closed-alphabet `reason`) —
   never a title, a byte or a line of text.

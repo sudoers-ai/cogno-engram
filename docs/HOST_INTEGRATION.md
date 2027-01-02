@@ -157,7 +157,7 @@ for m in hypnos.micro_consolidate(turn, prev_turn):             # LLM-free
     await store.save_memory(m)
 ```
 
-To keep the message each one came from too, see [below](#the-message-each-memory-came-from).
+To keep the message each one came from too, see [below](#what-each-memory-was-made-of).
 
 ## Sleep-time consolidation (host schedules)
 
@@ -613,10 +613,10 @@ what is yours is:
   and a writer that began before asks for BOTH ends of its link ([how](CARDS.md#erasing)).
 - **What was cut.** Show `truncated` wherever you show the cards.
 
-### The message each memory came from
+### What each memory was made of
 
-`cogno_engram.origins` links every memory to the message it came from, and to each later one that says it again. The
-contract, and what a link does not know, is in [ORIGINS.md](ORIGINS.md). Yours:
+`cogno_engram.origins` links every memory to the last message that was read to make it, and to each later one that says it
+again. The contract, and what a link does not know, is in [ORIGINS.md](ORIGINS.md). Yours:
 
 - **The words** of `origins.VOCABULARY`, in the vocabulary of your card store. With no other cards, it is the whole of it.
 - **One `Origins` for each pass**, with the company as its `realm`, and `erased`, which reads the mark of `card.scope` with
@@ -627,6 +627,7 @@ contract, and what a link does not know, is in [ORIGINS.md](ORIGINS.md). Yours:
 - **The memories you write yourself**, such as a note or a reminder, come from no turn. Save them as before.
 - **The erasure** of a person calls `cards.purge_subtree(scope)` beside `store.purge_scope(scope)`.
 - **The ids.** `store.save_memory` answers with the id of the row. A store of your own has to do the same.
+- **What you say of a day.** «On» that day only when the link is `exact`, and «by» that day when it is not.
 
 ## Retention: start it dry, read the number, then arm it
 

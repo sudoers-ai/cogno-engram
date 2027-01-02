@@ -1,8 +1,8 @@
-# Where a memory came from — `cogno_engram.origins`
+# What a memory was made of — `cogno_engram.origins`
 
-A memory has the day it was recorded, and not the message it came from. And when the same sentence is said again its row stays as it was, so what somebody said once, a year ago, looks like what they say every week.
+A memory has the day it was recorded, and not the messages it was made of. And when the same sentence is said again its row stays as it was, so what somebody said once, a year ago, looks like what they say every week.
 
-`origins` keeps both as links between [cards](CARDS.md). The card of a memory points at the card of a message, and a memory that is said again gets one link more. **The first link is where it came from, and the last one is when it was last said.** The cards have keys and no text. Nothing is written in the rows of the memories or of the turns, no column is added, and without it every pass does what it did.
+`origins` keeps both as links between [cards](CARDS.md). The card of a memory points at the card of a message, and a memory that is said again gets one link more. **That message is the last one that was read.** When it was the only one, the memory came from it. When there were more, the memory was said in one of them, so it had been said **by** then, and nobody knows that it was said **on** that day. The cards have keys and no text. Nothing is written in the rows of the memories or of the turns, no column is added, and without it every pass does what it did.
 
 | Card | `kind` | `scope` | `ref` |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@ One relation joins them, `derived_from`, from the memory to the message, and its
 | `read_set` | a model was handed these turns and nothing else, and wrote the memory |
 | `read_with_notes` | it was handed these turns, and with them a summary of what came before or the list of what is recorded. It may have copied from there |
 
-A pass that read several turns points at the LAST of them: the memory had been said by then, and in which of them nobody knows. The link says which they were, the first, the last and how many, so turns that were left out are missed. Its moment is when that message was said, never when the pass ran.
+A pass that read several turns points at the LAST of them, and the link says which they were: the first, the last and how many, so turns that were left out are missed. Its moment is when that message was said, never when the pass ran.
 
 ## Wiring it
 
@@ -78,9 +78,11 @@ found = await origins_of(cards, realm, memories, may_read=lambda key: key.scope 
 for memory in memories:
     origin = found.get(memory.id)
     if origin is not None:
-        came_from = origin.first                       # None when it is not known
-        last_said = origin.last                        # .session_id, .turn_n, .at, .proof and .read
+        first, last = origin.first, origin.last        # .session_id, .turn_n, .at, .proof, .read and .exact
+        day = "on" if last.exact else "by"             # said on that day, or at any time until that day
 ```
+
+**Ask `exact` before you show a day, or open a message as the source.** It is `True` when one turn was read and nothing else. With `False` the message may say nothing of the memory: it is the last of `read`, and the memory may have been said months before it.
 
 `origin.said` has every message, the oldest first. `may_read` is the one of the card store. It is asked about the memory and about each message, so a link never shows a message to somebody who may not read it.
 
@@ -94,9 +96,10 @@ The sentences that `micro_consolidate` writes only to count (a domain, a kind of
 
 ## What a link does not know
 
+- **Which of the turns, when more than one was read.** A pass over a whole conversation reads every turn of it, a year of them if there is a year. A sentence that it writes in other words than before is a new memory to the store, and its first link goes to the turn of today. Only a link that is `exact` says which message it was.
 - **What the model was told not to repeat.** A pass that is given `known` tells the model not to repeat what is recorded. When the person does say it again and the model obeys, no memory reaches the store, and the last link stays where it was. The one that suffers most is an old value that comes back: an address of January, changed in March, and given again in June. Leaving `known` out closes this, and it changes what the model reads, so measure it first.
 - **What a pass over the whole conversation found again.** It reads every turn again, so it cannot tell «said again» from «read again», and adds nothing to a memory that has a link in that conversation. Another conversation, a periodic pass and a pass with `since` can.
-- **Which of the turns, and who.** The turns that were read have two voices. An assistant that repeats a memory in its answer, and a model that finds it there, look like the person saying it again.
+- **Who said it.** The turns that were read have two voices. An assistant that repeats a memory in its answer, and a model that finds it there, look like the person saying it again.
 - **That two sentences are one.** «Lives by the harbour» and «Moved back to the harbour» are two memories, each with its own links.
 
 ## Erasing

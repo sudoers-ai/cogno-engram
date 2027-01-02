@@ -284,11 +284,11 @@ found = await cards.linked("acme", [kim], may_read=lambda key: key.scope.startsw
 does not. An erasure that comes while you are writing is yours to notice, at both ends of a link. How, the contract and the
 thirteen reasons for a refusal are in [docs/CARDS.md](docs/CARDS.md).
 
-### The message each memory came from
+### What each memory was made of
 
 `cogno_engram.origins` is the one that writes cards here. Hand an `Origins` to a pass of `hypnos`, and every memory it
-saves points at the last message that was read to make it. A memory that is said again gets one link more, so the first
-link is where it came from and the last one is when it was last said:
+saves points at the last message that was read to make it. A memory that is said again gets one link more. A link that is
+`exact` is the message it came from. Any other says by when it had been said, and which turns were read:
 
 ```python
 from cogno_engram.origins import VOCABULARY, Origins, origins_of
@@ -300,7 +300,7 @@ found = await origins_of(cards, "acme", memories, may_read=lambda key: key.scope
 ```
 
 The cards have keys and no text, no model is asked where a memory is from, and the rows of the memories stay as they are.
-What a link proves, and the four things it does not know, are in [docs/ORIGINS.md](docs/ORIGINS.md).
+What a link proves, and the five things it does not know, are in [docs/ORIGINS.md](docs/ORIGINS.md).
 
 ## Edge curation — who asserted it decides whether it is spoken
 

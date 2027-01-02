@@ -618,7 +618,7 @@ async def periodic_consolidate(
     Extracts durable memories (embedding + upserting them) and, if a graph is
     given, KG relations tagged with ``session_id`` (for later feedback pruning).
     With ``origins`` (``cogno_engram.origins.Origins``, one for each pass) every memory
-    is linked to the turns it came from. ``None`` links nothing.
+    is linked to the last of the turns this pass read. ``None`` links nothing.
     The graph is often shared at a BROADER scope than the memories (e.g. the host
     keeps memories per identity but the knowledge graph per tenant) — pass
     ``kg_scope`` to aim the graph writes there; default is ``scope``.
@@ -763,11 +763,11 @@ async def consolidate_session(
     or without them, and changes none of the three. Only the value ``True`` turns it on: with anything
     else the prompt is byte-for-byte the one without the option.
 
-    **Where each memory came from (``origins``).** With a ``cogno_engram.origins.Origins``, one for each
-    pass, every memory is linked to the turns this pass read. It changes nothing the model reads. Two
-    things it cannot tell: a pass over the whole conversation reads again what another one had read, so a
-    memory that is there already gets no link from it; and a model that is told not to repeat what is
-    ``known`` does not say that the person said it again.
+    **What each memory was made of (``origins``).** With a ``cogno_engram.origins.Origins``, one for each
+    pass, every memory is linked to the last of the turns this pass read. It changes nothing the model
+    reads. Three things it cannot tell: in which of those turns the memory was said; that a memory which is
+    there already was said again, when the pass reads the whole conversation once more; and that the person
+    said again what is ``known``, when the model is told not to repeat it.
     """
     all_turns = await store.load_turns(session.id, scope=session.scope)   # isolate to this session's scope
     # ``since`` narrows ONLY what the LLM reads and extracts: an undateable turn is KEPT (never

@@ -1,4 +1,4 @@
-"""A memory points at the message it came from, and at the last one that said it again.
+"""A memory points at the last message that was read to make it, and at each later one that said it again.
 
 Every test that takes ``stores`` runs over BOTH pairs of stores, as in ``test_cards.py``: the Postgres leg runs
 when a test database answers, and it DROPs the tables. The people, the company and what they say are invented.
@@ -144,7 +144,7 @@ async def test_a_pass_gives_back_its_memories_with_their_ids_and_links_nothing_u
     assert await cards.remove(REALM, [fact_key(row), message_key(ANA, CHAT, 1)]) == 0
 
 
-# ── where a memory came from, and when it was last said ─────────────────────────────────────
+# ── what a memory was made of, and when it was last said ────────────────────────────────────
 
 async def test_a_memory_of_one_turn_points_at_that_turn(stores):
     store, cards = stores
@@ -175,6 +175,29 @@ async def test_a_pass_points_at_the_last_turn_it_read_and_says_which_it_read(sto
     turns = await store.load_turns(CHAT, scope=ANA)
     assert said.at == turns[-1].created_at                           # when it was said, not when it was recorded
     assert links.outcomes == {ORIGIN: 1}
+
+
+@pytest.mark.parametrize("turns, proof, exact", [(1, THIS_TURN, True), (1, READ_SET, True), (1, READ_WITH_NOTES, False),
+                                                 (2, READ_SET, False), (2, READ_WITH_NOTES, False)])
+async def test_a_link_is_exact_only_when_one_turn_was_read_and_nothing_else(stores, turns, proof, exact):
+    store, cards = stores
+    await chat(store, turns)
+    read = TurnsRead.of(await store.load_turns(CHAT, scope=ANA), proof)
+    assert await linking(cards).keep(store, MemoryRecord(ANA, "fact", LUTE), read) == ORIGIN
+    [said] = (await known(stores)).said
+    assert said.exact is exact and (said.turn_n, said.read) == (turns, (1, turns, turns))
+
+
+async def test_what_an_old_turn_said_and_a_pass_writes_in_other_words_today_is_not_called_said_today(stores):
+    """To the store it is a new memory. The pass read the whole conversation, and the link goes to its last turn."""
+    store, _ = stores
+    await chat(store)
+    assert (await final(stores, LUTE)).outcomes == {ORIGIN: 1} and (await known(stores)).first.exact
+    await chat(store, 4)
+    again = "Has a lute of copper"
+    assert (await final(stores, again)).outcomes == {ORIGIN: 1}
+    [said] = (await known(stores, again)).said
+    assert (said.turn_n, said.read, said.exact) == (5, (1, 5, 5), False)
 
 
 async def test_what_is_said_again_gets_one_link_more_and_the_first_stays(stores):
@@ -650,10 +673,11 @@ async def test_the_oldest_is_the_one_said_first_and_not_the_one_recorded_first(s
     assert numbers(found[memory.id]) == [2, 4, 5] and found[memory.id].first.turn_n == 2
 
 
-async def test_a_link_in_the_words_of_somebody_else_is_left_out(stores):
+async def test_a_link_in_the_words_of_somebody_else_or_to_their_message_is_left_out(stores):
+    """Whoever writes in the store of the cards without this module may join two people. The reader here may read both."""
     _, cards = stores
     memory = MemoryRecord(ANA, "fact", LUTE, id=str(UUID(int=7)), created_at=MORNING)
-    for message, proof_ref in ((message_key(ANA, CHAT, 1), "receipt-7"),
+    for message, proof_ref in ((message_key(ANA, CHAT, 1), "receipt-7"), (message_key(BEA, CHAT, 3), f"{CHAT}:3-3:1"),
                                (CardKey(ANA, "message", "m-7"), f"{CHAT}:1-1:1"),
                                (CardKey(ANA, "message", message_key(BEA, CHAT, 2).ref), f"{CHAT}:2-2:1")):
         assert await cards.link(REALM, fact_key(memory), DERIVED_FROM, message, proof=READ_SET,
@@ -697,7 +721,7 @@ def test_the_page_says_every_word_there_is():
     [rule] = VOCABULARY.relations
     assert (rule.name, rule.sources, rule.targets, tuple(rule.proofs)) == (
         DERIVED_FROM, ("fact",), ("message",), PROOFS)
-    for word in (DERIVED_FROM, CONSOLIDATION, "fact", "message", "erased", "purge_subtree", "origin_not_linked"):
+    for word in (DERIVED_FROM, CONSOLIDATION, "fact", "message", "erased", "purge_subtree", "origin_not_linked", "exact"):
         assert re.search(rf"[`.=]{word}\b", PAGE), word
 
 
@@ -715,7 +739,7 @@ async def test_the_code_of_the_page_runs():
             await waiting
     assert {row.content for row in names["memories"]} == {hypnos.STARTED_GOAL + "tune the lute", LUTE, BOAT}
     assert [one.first.turn_n for one in names["found"].values()] == [1, 1, 1]
-    assert names["came_from"] == names["last_said"] is not None
+    assert names["first"] == names["last"] is not None and names["day"] == "on"
 
 
 def test_the_words_of_this_module_go_into_a_bigger_vocabulary():

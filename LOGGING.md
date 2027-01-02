@@ -69,7 +69,7 @@ veja `cogno/core/logging.py` no host como referência.
   caller's `on_unavailable` took it), `purge_tombstone_sweep_started` and `purge_tombstones_swept`
   (INFO), `purge_tombstone_sweep_failed` and `housekeeping_rider_failed` (WARNING),
   `housekeeping_rider_swept` (INFO). A path outside the caller's closed set is written as `unknown`.
-- **Where a memory came from** (`origins`): `origin_not_linked` (WARNING, once per pass: the memory was saved and has no
+- **What a memory was made of** (`origins`): `origin_not_linked` (WARNING, once per pass: the memory was saved and has no
   link, and neither will the others of the pass; `scope_sha`, and `reason=` is `no_id`, `no_message`, `other_scope`,
   `erased`, a word of `cards.REASONS` or the class of the error), and, from `hypnos`, `memories_linked` (INFO, once per
   pass that was handed an `Origins` and found something: `origin=`, `again=`, `known=` and `unlinked=`, how many of each).

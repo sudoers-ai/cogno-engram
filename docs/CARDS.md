@@ -2,7 +2,7 @@
 
 Memories hold what one person said, the graph what is related to what, and documents what somebody wrote to be read. None of them keeps where a **thing** comes from: which notice replaced which, or the message that told us a fact. In the graph a node is known by its label, so two notices called «Summer times» would be merged.
 
-A card is small: a **key**, **dated states**, and **links** to other cards, which exist only with a proof. Nothing in this library calls the store unless you hand it one: `cogno_engram.origins` keeps in it the message each memory came from ([ORIGINS.md](ORIGINS.md)). It uses no model and no embedding, it does not search text, and it logs nothing.
+A card is small: a **key**, **dated states**, and **links** to other cards, which exist only with a proof. Nothing in this library calls the store unless you hand it one: `cogno_engram.origins` keeps in it the last message read to make each memory ([ORIGINS.md](ORIGINS.md)). It uses no model and no embedding, it does not search text, and it logs nothing.
 
 | Word | What it is |
 | --- | --- |

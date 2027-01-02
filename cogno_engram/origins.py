@@ -1,9 +1,10 @@
-"""cogno_engram.origins: the message each memory came from, and the last one that said it.
+"""cogno_engram.origins: what was read to make each memory, and the last message known to have said it.
 
-A memory has the day it was recorded, and not the message it came from. When the same sentence is said again
+A memory has the day it was recorded, and not the messages it was made of. When the same sentence is said again
 its row stays as it was, so what somebody said once looks like what they say every week. Here the card of a
 memory points at the card of a message (:mod:`cogno_engram.cards`), and a memory that is said again gets one
-link more: **the first link is where it came from, and the last one is when it was last said**.
+link more. **The message is the last one that was read**: with one turn read, the memory came from it, and with
+several it was said in one of them, so by then (:attr:`Said.exact`).
 
 The cards have keys and no text, and nothing is written in the rows of the memories or of the turns. What
 proves a link is which turns the code had read. The model that wrote the memory is never asked where it is
@@ -232,32 +233,38 @@ class Origins:
 @dataclass(frozen=True)
 class Said:
     """A message that a memory points at, and what proves it (:data:`PROOFS`). ``read`` is the turns that were
-    read: the first, the last and how many. When they are several, this message is the last of them, and the
-    memory was said by then."""
+    read: the first, the last and how many. This message is the last of them, and ``at`` is when it was said."""
     session_id: str
     turn_n: int
     at: datetime
     proof: str
     read: "tuple[int, int, int]"
 
+    @property
+    def exact(self) -> bool:
+        """Whether this is THE message: one turn was read and nothing else, so ``at`` is the day the memory was
+        said. When it is ``False`` that day is only one by which it had been said, a year before perhaps."""
+        return self.read[2] == 1 and self.proof != READ_WITH_NOTES
+
 
 @dataclass(frozen=True)
 class Origin:
-    """``first`` is the message a memory came from, or ``None`` when that is not known: the memory was recorded
-    before the oldest message that it points at. ``said`` has all of those messages, the oldest first."""
+    """``first`` is the last message of those the memory was made of, and the very one only when it is ``exact``.
+    It is ``None`` when that is not known: the memory was recorded before the oldest message that it points at.
+    ``said`` has all of those messages, the oldest first."""
     first: Optional[Said]
     said: "tuple[Said, ...]"
 
     @property
     def last(self) -> Said:
-        """The last message that is known to have said it."""
+        """The last message that is known to have said it, or the last of several that did."""
         return self.said[-1]
 
 
 def _said(link: LinkedCard) -> Optional[Said]:
     there, read = message_of(link.card.key), _READ.fullmatch(link.proof_ref)
-    if there is None or read is None:
-        return None                            # somebody else's link, in words of their own
+    if there is None or read is None or link.card.key.scope != link.reached_from.scope:
+        return None                            # somebody else's link, or one to the message of somebody else
     first, last, count = (int(number) for number in read.groups())
     return Said(*there, link.at, link.proof, (first, last, count))
 
@@ -267,7 +274,7 @@ async def origins_of(cards: CardStore, realm: str, memories: "Iterable[MemoryRec
     """The :class:`Origin` of each memory, by its id. One with no link that this reader may see is not there.
 
     ``may_read`` is the one of the card store: it is asked about the memory and about every message. Of a memory
-    with more than a hundred links the newest hundred are given, and where it came from is then not known."""
+    with more than a hundred links the newest hundred are given, and ``first`` is then not known."""
     found: "dict[str, Origin]" = {}
     for memory in memories:
         if memory.id is None:

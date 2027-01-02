@@ -1,17 +1,17 @@
 # Changelog
 
-## Unreleased — the message each memory came from, and the last one that said it
+## Unreleased — what was read to make each memory, and the last message known to have said it
 
 One module, one option in two passes, and an answer where there was none. With the option absent every pass reads, writes
 and logs what it did.
 
 ### Added
 
-- **`cogno_engram.origins`**: each memory points at the message it came from, with a link between two cards. When it is said
-  again it gets one link more, so the first link is its origin and the last one is when it was last said. The cards have
-  keys and no text, and no column is added. `Origins(cards, realm, erased=…)` links the memories of one pass,
-  `TurnsRead.of(turns)` is what proves it, and `origins_of(cards, realm, memories, may_read=…)` reads it back.
-  `VOCABULARY` has the words a card store needs for it.
+- **`cogno_engram.origins`**: each memory points at the last message that was read to make it, with a link between two cards,
+  and gets one link more when it is said again. A link that is `exact` is the message it came from: one turn was read. Any
+  other says by when it had been said, and which turns were read. The cards have keys and no text, and no column is added.
+  `Origins(cards, realm, erased=…)` links the memories of one pass, `TurnsRead.of(turns)` is what proves it, and
+  `origins_of(cards, realm, memories, may_read=…)` reads it back. `VOCABULARY` has the words a card store needs for it.
 - **`cards.Erased` and `cards.was_erased`**: the question of whoever writes a card long after the work began, `erased(key)`,
   and its answer. Only `True` and `False` are one. When nobody can answer after a link was written, it is taken back.
 - **`origins=`** in `hypnos.periodic_consolidate` and `hypnos.consolidate_session`. The model reads the same with it or
@@ -23,8 +23,8 @@ and logs what it did.
   their ids. A store of your own that answers `None` works as before, and gets no links.
 - **`hypnos.only_counts(content)`**: whether a sentence is one that `micro_consolidate` writes only to count.
 
-What a link does not know is in `docs/ORIGINS.md`. The first of the four: a pass that is told what is recorded, and not to
-repeat it, does not see that the person said it again.
+What a link does not know is in `docs/ORIGINS.md`. Two of the five: which of the turns said it, when more than one was read,
+and that the person said it again, when the pass was told what is recorded and not to repeat it.
 
 ## Unreleased — a repeated commit does not take out the version in use
 

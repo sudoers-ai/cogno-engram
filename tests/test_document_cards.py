@@ -495,6 +495,44 @@ async def test_a_call_that_stopped_takes_out_no_card_that_was_there_before_it(ca
     assert await watched(cards, Steps({11: stop}), set(), version(1)) == 1                   # CONTROL: that was all
 
 
+async def test_what_a_stopped_call_wrote_again_word_for_word_goes_out_too(cards):
+    """A purge took those words in the middle of the call, so now they are there by this call alone."""
+    gone: "set[str]" = set()
+    _, _, both = erasure(cards, REALM, gone)
+
+    async def stop() -> None:
+        raise ConnectionError("the database went away")
+    for stopped in range(7, 14):                                     # the card is the sixth thing, and then the links
+        gone.clear()
+        assert await watched(cards, Steps(), gone, version(2)) == 1
+        with pytest.raises(ConnectionError):
+            await watched(cards, Steps({6: both, stopped: stop}), gone, version(2))
+        assert await all_of_it(cards) == {}, stopped
+
+
+async def test_a_call_that_stopped_while_two_cards_became_one_takes_out_neither(cards):
+    """Number 3 has a card of its own when somebody says that it is number 2, indexed again."""
+    async def stop() -> None:
+        raise ConnectionError("the database went away")
+    for at in range(1, 15):
+        await cards.purge_subtree(REALM)
+        await before_it(cards)
+        await write(cards, version(3), said=ABOUT)
+        with pytest.raises(ConnectionError):
+            await watched(cards, Steps({at: stop}), set())
+        both = {**await fields_of(cards, "doc-a:2"), **await fields_of(cards, "doc-a:3")}
+        assert both["summary"] and both["document_date"] == "2031-03", at
+
+
+async def test_a_new_version_gets_no_card_while_it_cites_a_key_that_lives_elsewhere(cards):
+    await write(cards, version(1, "doc-b"), cites=[Cited(KIM, "kb:doc-b.1.0")])
+    for _ in range(2):
+        with pytest.raises(CardRefused, match="^scope_moved$"):
+            await write(cards, version(1), cites=[Cited(replace(KIM, scope=f"{REALM}/crew/p-17"), "kb:doc-a.1.0")])
+        assert set(await all_of_it(cards)) == {"doc-b:1"}
+    assert await write(cards, version(1), cites=[Cited(KIM, "kb:doc-a.1.0")]) == 1
+
+
 async def linked_before_its_card(store) -> "dict[str, tuple]":
     """Number 2 has no card yet, and two links: number 3 was written first, and somebody said that it took the place of
     another document. Number 1 has its card."""
@@ -756,6 +794,7 @@ async def test_a_word_of_a_summary_does_not_choose_between_two_documents_of_one_
             ("could somebody please send me tomorrow, as a favour, the bakery contract", "doc-a:1", "tied"),
             ("the rent in the bakery contract", "doc-b:1", "tied"),
             ("the bakery contract for the school", "doc-c:1", "tied"),            # a summary has it all, and no name
+            ("as a favour: the bakery contract for the school", "doc-a:1", "tied"),         # the other one comes third
             ("the flour contract", "doc-a:1", "one"), ("the rent of the shed", "doc-b:1", "one"),
             ("the rent of the shed for a year", "doc-b:1", "one")):               # in no name: the words alone count
         found = await find(cards, question)

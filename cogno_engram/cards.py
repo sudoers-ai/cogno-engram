@@ -38,6 +38,8 @@ READ_ROWS = 1000
 T = TypeVar("T")
 Value = Union[None, bool, int, float, str, Sequence[str]]
 MayRead = Callable[["CardKey"], bool]
+#: ``async (key) -> bool``: was what the card ``key`` stands for erased since this work began? See :func:`was_erased`.
+Erased = Callable[["CardKey"], Awaitable[bool]]
 Said = tuple[str, str, str, datetime]          #: of a link: its proof, the id of the proof, its author, its moment
 
 _REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,127}")
@@ -248,6 +250,15 @@ def _asking(may_read: MayRead) -> MayRead:
         return answer
 
     return asked
+
+
+async def was_erased(erased: Erased, key: CardKey) -> bool:
+    """What ``erased`` says of ``key``, for whoever writes a card long after the work began. An answer that is not a
+    bool is refused, as in ``may_read``: nobody is known to be here because a question came back with nothing."""
+    answer = await erased(key)
+    if not isinstance(answer, bool):
+        raise TypeError(f"erased must answer True or False, not {type(answer).__name__}")
+    return answer
 
 
 def _first(items: "Sequence[T]", limit: int, more: bool = False) -> "Found[T]":

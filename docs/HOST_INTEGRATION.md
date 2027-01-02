@@ -619,8 +619,9 @@ what is yours is:
 contract, and what a link does not know, is in [ORIGINS.md](ORIGINS.md). Yours:
 
 - **The words** of `origins.VOCABULARY`, in the vocabulary of your card store. With no other cards, it is the whole of it.
-- **One `Origins` for each pass**, with the company as its `realm`, and `erased`, which asks `tombstones.purged_since` with
-  the moment that pass began. Hand it to `periodic_consolidate` and to `consolidate_session`.
+- **One `Origins` for each pass**, with the company as its `realm`, and `erased`, which reads the mark of `card.scope` with
+  the moment that pass began, and raises when it cannot ([why](ORIGINS.md#erasing)). Hand it to `periodic_consolidate` and
+  to `consolidate_session`.
 - **The first tier.** In the loop after each turn, `await links.keep(store, m, TurnsRead.of([turn], THIS_TURN))` in the
   place of `store.save_memory(m)`. When the person is waiting, `save` now, and `link` in the background.
 - **The memories you write yourself**, such as a note or a reminder, come from no turn. Save them as before.

@@ -15,15 +15,15 @@ import asyncio
 import logging
 import re
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 from uuid import uuid4
 
-from cogno_engram.cards import (REASONS, CardKey, CardRefused, CardRelation, CardVocabulary, LinkedCard,
-                                MayRead)
+from cogno_engram.cards import (REASONS, CardKey, CardRefused, CardRelation, CardVocabulary, Erased,
+                                LinkedCard, MayRead, was_erased)
 from cogno_engram.hypnos import only_counts
 from cogno_engram.ports import CardStore, MemoryStore
 from cogno_engram.types import MemoryRecord, TurnRecord
@@ -44,9 +44,6 @@ VOCABULARY = CardVocabulary(fields={FACT: (), MESSAGE: ()}, authors=(CONSOLIDATI
 #: What became of one memory: it was recorded now, and has its first link; it was there, was said again, and has
 #: one link more; there was nothing to add; or it has no link and should have, which the log says.
 OUTCOMES = ORIGIN, AGAIN, KNOWN, UNLINKED = "origin", "again", "known", "unlinked"
-
-#: ``async (scope) -> bool``: was whoever ``scope`` stands for erased since this work began?
-Erased = Callable[[str], Awaitable[bool]]
 
 _READ = re.compile(r".+:([0-9]+)-([0-9]+):([0-9]+)")
 
@@ -135,14 +132,14 @@ class TurnsRead:
 class Origins:
     """Links the memories of ONE pass over ONE conversation. Make another for the next pass.
 
-    ``erased`` has no default. It is asked before a link is written and after it, and nothing is left of
-    somebody who was erased in between.
+    ``erased`` has no default. It is asked about the card of the memory, before a link is written and after it,
+    and nothing is left of somebody who was erased in between. When it cannot say, there is no link either.
 
     A memory is saved exactly as it is without this, and a link that cannot be written never costs it. The log
     says why, once (``event=origin_not_linked``), and the other memories of the pass are saved with no link:
     a store that is down is not asked again and again. ``patience`` is how many seconds one link may take, and
-    as many again to take back one that was cut short. ``outcomes`` counts what became of each memory, in the
-    words of :data:`OUTCOMES`."""
+    each of the two calls that take back one that was cut short. ``outcomes`` counts what became of each memory,
+    in the words of :data:`OUTCOMES`."""
 
     def __init__(self, cards: CardStore, realm: str, *, erased: Erased, patience: float = 5.0) -> None:
         self._cards, self._realm, self._erased, self._patience = cards, realm, erased, patience
@@ -186,7 +183,7 @@ class Origins:
         if memory.scope != read.scope:
             raise _NotLinked("other_scope")
         fact, recorded, at = fact_key(memory), _utc(memory.created_at), read.at
-        if await self._gone(read.scope):
+        if await was_erased(self._erased, fact):
             raise _NotLinked("erased")
         if not new and not await self._said_again(fact, recorded, read):
             return KNOWN
@@ -196,27 +193,24 @@ class Origins:
         try:
             written = await self._cards.link(self._realm, fact, DERIVED_FROM, read.message, proof=read.proof,
                                              proof_ref=read.proof_ref, by=CONSOLIDATION, at=at)
-            gone = await self._undo_if_gone(keys)
+            if gone := await was_erased(self._erased, fact):
+                await self._cards.remove(self._realm, keys)
         except BaseException:                  # a write that failed, or was cut short, may be there all the same
             with suppress(Exception):
-                await asyncio.wait_for(self._undo_if_gone(keys), self._patience)
+                await self._take_back(keys)
             raise
         if gone:
             raise _NotLinked("erased")
         return KNOWN if not written else ORIGIN if new else AGAIN
 
-    async def _undo_if_gone(self, keys: "tuple[CardKey, CardKey]") -> bool:
-        """An erasure in the middle of a write did not see what was written after it."""
-        gone = await self._gone(keys[0].scope)
+    async def _take_back(self, keys: "tuple[CardKey, CardKey]") -> None:
+        """The two cards go unless somebody says that the person is still here: an erasure in the middle of a write
+        did not see what was written after it, and nobody erases a person twice."""
+        gone = True
+        with suppress(Exception):
+            gone = await asyncio.wait_for(was_erased(self._erased, keys[0]), self._patience)
         if gone:
-            await self._cards.remove(self._realm, keys)
-        return gone
-
-    async def _gone(self, scope: str) -> bool:
-        answer = await self._erased(scope)
-        if not isinstance(answer, bool):
-            raise TypeError(f"erased must answer True or False, not {type(answer).__name__}")
-        return answer
+            await asyncio.wait_for(self._cards.remove(self._realm, keys), self._patience)
 
     async def _said_again(self, fact: CardKey, recorded: Optional[datetime], read: TurnsRead) -> bool:
         """Whether a memory that was there was SAID again in these turns, and not only read again.

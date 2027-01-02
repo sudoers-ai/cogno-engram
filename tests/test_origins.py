@@ -74,7 +74,7 @@ class Model:
         return json.dumps(answer) if isinstance(answer, dict) else answer
 
 
-async def nobody(_scope: str) -> bool:
+async def nobody(_card: CardKey) -> bool:
     return False
 
 
@@ -432,9 +432,9 @@ async def test_somebody_who_is_erased_during_the_pass_gets_no_link(stores, when,
     await chat(store, 2)
     marks = tombstones.InMemoryScopeTombstones()
 
-    async def erased(scope):
-        gone = await tombstones.purged_since(marks, scope, since=100.0, now=101.0)
-        if when == "in-the-middle":                                  # the mark comes right after the first answer
+    async def erased(card):
+        gone = await tombstones.purged_since(marks, card.scope, since=100.0, now=101.0)
+        if when == "in-the-middle" and not gone:                     # the erasure comes once, after the first answer
             await marks.mark(ANA, purged_at=100.5)
             await cards.purge_subtree(ANA)
         return gone
@@ -474,8 +474,8 @@ async def test_a_write_that_was_cut_short_leaves_nothing_of_somebody_who_is_eras
     await chat(store)
     gone, working = [], asyncio.Event()
 
-    async def erased(scope):
-        return scope in gone
+    async def erased(card):
+        return card.scope in gone
 
     async def the_erasure():
         gone.append(ANA)
@@ -498,12 +498,34 @@ async def test_an_answer_about_an_erasure_that_is_not_a_yes_or_a_no_links_nothin
     store, cards = stores
     await chat(store)
 
-    async def erased(_scope):
+    async def erased(_card):
         return answer
 
     links, _ = await periodic(stores, LUTE, links=linking(cards, erased=erased))
     assert links.outcomes == {UNLINKED: 1} and "reason=TypeError" in caplog.text
     assert await known(stores) is None
+
+
+@pytest.mark.parametrize("then", ["down", "no-answer", "never-answers"])
+async def test_a_link_stays_only_if_somebody_can_say_that_the_person_is_still_here(stores, then):
+    """There is an answer before the write, and none after it. An erasure between the two is done, and is not made again."""
+    store, cards = stores
+    await chat(store, 2)
+    asked = []
+
+    async def erased(card):
+        asked.append(card)
+        if len(asked) == 1:
+            return False
+        if then == "down":
+            raise OSError("the marks are down")
+        if then == "never-answers":
+            await asyncio.sleep(3600)
+
+    links, _ = await periodic(stores, LUTE, links=linking(cards, erased=erased, patience=0.5))
+    [memory] = await store.load_memories(ANA)
+    assert await cards.remove(REALM, [fact_key(memory), message_key(ANA, CHAT, 2)]) == 0
+    assert set(asked) == {fact_key(memory)} and links.outcomes == {UNLINKED: 1}
 
 
 # ── a link never costs a memory ─────────────────────────────────────────────────────────────

@@ -12,6 +12,8 @@ and logs what it did.
   keys and no text, and no column is added. `Origins(cards, realm, erased=…)` links the memories of one pass,
   `TurnsRead.of(turns)` is what proves it, and `origins_of(cards, realm, memories, may_read=…)` reads it back.
   `VOCABULARY` has the words a card store needs for it.
+- **`cards.Erased` and `cards.was_erased`**: the question of whoever writes a card long after the work began, `erased(key)`,
+  and its answer. Only `True` and `False` are one. When nobody can answer after a link was written, it is taken back.
 - **`origins=`** in `hypnos.periodic_consolidate` and `hypnos.consolidate_session`. The model reads the same with it or
   without it, and is never asked where a memory is from: what proves a link is which turns the code had read. A link that
   cannot be written never costs the memory. One line more for each pass, `event=memories_linked`, and

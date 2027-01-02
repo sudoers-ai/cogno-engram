@@ -24,14 +24,17 @@ A pass that read several turns points at the LAST of them: the memory had been s
 The cards need a store whose vocabulary has these words. `VOCABULARY` is that and nothing else. If you keep other cards too, make one vocabulary of both, out of `VOCABULARY.fields`, `.relations` and `.authors`.
 
 ```python
+import time
+
 from cogno_engram import InMemoryCardStore, hypnos, tombstones
 from cogno_engram.origins import THIS_TURN, VOCABULARY, Origins, TurnsRead, origins_of
 
 cards = InMemoryCardStore(VOCABULARY)                  # or PostgresCardStore(VOCABULARY, dsn=DSN)
 
 def links_of_this_pass(began):
-    async def erased(scope):                           # was this person erased since the pass began?
-        return await tombstones.purged_since(marks, scope, since=began)
+    async def erased(card):                            # was this person erased since the pass began?
+        mark = await marks.get(card.scope)             # it raises when nobody can read the marks: then, no link
+        return tombstones.refuses(mark, since=began, now=time.time(), ttl_s=tombstones.ttl_seconds())
     return Origins(cards, realm, erased=erased)
 ```
 
@@ -99,5 +102,7 @@ The sentences that `micro_consolidate` writes only to count (a domain, a kind of
 ## Erasing
 
 The cards hold whose they are, so an erasure takes them with the rest: `cards.purge_subtree(scope)`, beside `store.purge_scope(scope)`, and after the mark. `erased` is asked before each link and after it, so an erasure that comes in the middle leaves nothing behind.
+
+**No answer is no link.** `tombstones.purged_since` answers «not purged» when the marks cannot be read, because a memory is worth more than a rare race. A link is not: give an `erased` that raises then, as the one above does. Before the write, nothing is written. After it, the card of the memory and the one of the message are taken back, with the other links they had.
 
 A memory that is deleted alone, by hand or by its age, leaves its card, which is a key that leads nowhere. `cards.remove(realm, [fact_key(memory)])` takes it out.

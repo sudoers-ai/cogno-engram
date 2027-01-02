@@ -57,7 +57,8 @@ changes, and what was there answers as before, but for a list of more than 20 te
   - `find(store, realm, question, *, may_read, profile, compare, scope, words, floor, limit)` gives the documents whose card
     has the words of the question, each in its last version, with no model and no embedding. Its `verdict` says whether one
     is ahead (`one`), or the text has to be searched (`tied`, `none`, `cut`). Two documents of one name are `tied`, whatever
-    their summaries say. `compare` brings the version before.
+    their summaries say; a word that is in an alias or in the type of one alone does choose. `compare` brings the version
+    before.
   - **A version is for whoever could read it then and may read the document now.** `may_read` answers the second half, and
     the labels on the card the first one (`could_read`), so to open a document to one more label does not open its past.
   - `VOCABULARY` has the words of these cards. `scope_of`, `version_key`, `document_of` and `one_line` are its helpers.

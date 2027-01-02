@@ -111,7 +111,7 @@ await cards.link("acme", version_key("acme/kb", prices.id, new.version), "replac
                  proof="answer", proof_ref="form-9", by="sender", at=new.finished_at)
 ```
 
-What a store refuses is refused before anything is written, except `scope_moved`: only the store knows that a key lives somewhere else, and it says so when it comes to that key.
+What a store refuses is refused before anything is written, except `scope_moved`: only the store knows that a key lives somewhere else, and it says so when it comes to that key. A new version has no card then, until the call is made with the key that the store has, or without it.
 
 ## Finding a document
 
@@ -146,7 +146,7 @@ print([one.card.state.fields["title"].value for one in found.items])
 | `none` | no card that this reader may read has enough of the words | search the text |
 | `cut` | there is more than one read looks at, so the best may be another | search the text, or give a narrower `scope` |
 
-`found.separates` is `True` for `one` alone. It says that nothing else does better, and not that the document answers the question: that is in its text. Of two documents with the same title, a word that only one summary has puts that one first, and the answer is still `tied`, even when the other one is below `floor`: a summary is a guess, and a document is not left out because of one.
+`found.separates` is `True` for `one` alone. It says that nothing else does better, and not that the document answers the question: that is in its text. Of two documents with the same title, a word that only one summary has puts that one first, and the answer is still `tied`, even when the other one is below `floor`: a summary is a guess, and a document is not left out because of one. An alias and a type are names, even when a model guessed them: a word that only one of the two has there chooses it, and the answer is `one`. So it may be for a question that names two documents, when one of them has more of its words.
 
 **`compare=True`** brings with each document the version that it took the place of, in `previous`: a `LinkedCard` with its proof. Before another document comes the version of the same one. It is `None` when there is none, and when this reader could not read it then. `read_version` of the document store gives the two texts:
 
@@ -236,7 +236,7 @@ print(await document_cards.write(cards, "acme", DocumentVersion.of(now), erased=
 #> None
 ```
 
-**No answer is no card.** `tombstones.purged_since` answers «not purged» when the marks cannot be read, so give an `erased` that raises then, as the one above does. `write` raises the same, and a `TypeError` for an answer that is neither `True` nor `False` (`cards.was_erased`). Before the writing, nothing is written. After it, and wherever else the call is cut short, a card that is there by this call alone goes out again, and one that was there before stays. So does a link that another call made to its key, such as the answer of a person. Make the same call again either way: until then the link to a person who was erased in the meantime may be there, with her key. So may the card, if the store went away for good or the process died.
+**No answer is no card.** `tombstones.purged_since` answers «not purged» when the marks cannot be read, so give an `erased` that raises then, as the one above does. `write` raises the same, and a `TypeError` for an answer that is neither `True` nor `False` (`cards.was_erased`). Before the writing, nothing is written. After it, and wherever else the call is cut short, a card that is there by this call alone goes out again, and one that was there before stays. So does a link that another call made to its key, such as the answer of a person. Make the same call again either way: until then the link to a person who was erased in the meantime may be there, with her key, and so may the key of the version before. So may the card, if the store went away for good or the process died. Do not make two of these calls for one new version at the same time: the one that stops takes out the card of both, and then both have to be made again.
 
 Three things stay until you take them out:
 
